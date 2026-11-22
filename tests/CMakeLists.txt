@@ -325,6 +325,7 @@ add_executable(spade_tests
     test_x500_contact_model.cpp
     test_sensor_profiles.cpp
     test_openframe5f_build_table.cpp
+    test_flow_movie_blowup.cpp
     test_flow_movie_particles.cpp
     test_flow_movie_stream.cpp
     test_flow_movie_box_down.cpp
