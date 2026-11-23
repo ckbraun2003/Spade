@@ -101,7 +101,9 @@ TEST(FlowMovieBlowupLook, TheLadderIsTwoCoreTubesAndAFarFieldSheetFixedInThePape
         EXPECT_GT(levels[0], levels[1]);
         EXPECT_GT(levels[1], levels[2]);
         EXPECT_GT(levels[2], 0.0);
-        if (k == 0u) EXPECT_NEAR(levels[2], 0.1 * p, 1e-9 * p) << "the film starts on the level it always had";
+        if (k == 0u) {
+            EXPECT_NEAR(levels[2], 0.1 * p, 1e-9 * p) << "the film starts on the level it always had";
+        }
         const auto volume = flow_movie::sample_frame(f, k, levels);
         ASSERT_TRUE(volume.has_value()) << volume.error().context;
         // the far sheet's level channel is positive where q_hat is above the level and negative below it (clear of half precision's own step)
@@ -112,8 +114,12 @@ TEST(FlowMovieBlowupLook, TheLadderIsTwoCoreTubesAndAFarFieldSheetFixedInThePape
                 for (uint32_t ii = 0; ii < h.nx; ++ii) {
                     const double q = stored(*volume, ii, jj, kk, spade::kFlowQHat);
                     const double shifted = stored(*volume, ii, jj, kk, spade::kFlowLambda2Hat);
-                    if (q > 1.01 * levels[2]) EXPECT_GT(shifted, 0.0);
-                    if (q < 0.99 * levels[2]) EXPECT_LT(shifted, 0.0);
+                    if (q > 1.01 * levels[2]) {
+                        EXPECT_GT(shifted, 0.0);
+                    }
+                    if (q < 0.99 * levels[2]) {
+                        EXPECT_LT(shifted, 0.0);
+                    }
                     inside += shifted >= 0.0 ? 1u : 0u;
                     ++total;
                 }
