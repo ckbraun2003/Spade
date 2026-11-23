@@ -338,6 +338,7 @@ add_executable(spade_tests
     test_flow_movie_blowup_frames.cpp
     test_flow_movie_blowup_card.cpp
     test_flow_movie_blowup_captions.cpp
+    test_flow_movie_blowup_alias.cpp
     test_flow_movie_particles.cpp
     test_flow_movie_stream.cpp
     test_flow_movie_box_down.cpp
