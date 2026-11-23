@@ -90,7 +90,7 @@
 #   * REGENERATED 2026-11-23 -- the IMU emits the MEAN of its interval (Interface's PX4 dry runs 3 and 4b; the lead's ruling O167). ImuSensorRow grew by 32
 #     bytes (the interval's two running sums, a stored reciprocal and a pad: 128 to 160), which is registered state, so the walk's schema and every digest of
 #     every world moved, this scenario's IMU samples included. 
-#     No physics value moved: BodyState and every other array are as they were; only the IMU's samples (their mean) and the row's bytes differ.
+#     The IMU pass writes only sensor rows and rings (BodyState and every other array are as they were, by construction of the pass, not separately measured here); only the IMU's samples (their mean) and the row's bytes differ.
 #       previous digest 0x62704dc462d00bd1 (before the interval mean)
 
 scenario_version: 1
