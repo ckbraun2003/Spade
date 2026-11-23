@@ -42,22 +42,43 @@ inline constexpr std::size_t kBlowupCaptionWidth = 175;  // characters a line (S
     return lines;
 }
 
-// The card's lines: each paragraph of the card wrapped to the caption width, then the scaling line.
+// The lines kept on every frame, at the bottom: the stretch label when h is above the construction's bound, then the scaling line. (The card itself is the opening title card, below.)
 [[nodiscard]] inline std::vector<std::string> card_lines(double h, std::size_t width = kBlowupCaptionWidth) {
+    std::vector<std::string> lines;
+    if (h > kBlowupConstructionBoundH) {
+        for (std::string& line : wrap_words(kBlowupStretchLabel, width)) lines.push_back(std::move(line));
+    }
+    for (std::string& line : wrap_words(kBlowupScalingLine, width)) lines.push_back(std::move(line));
+    return lines;
+}
+
+// THE OPENING CARD (the lead, O186): the record's "What it is" and "How to cite it" TOGETHER (and the stretch label above the bound), shown as a title card at the film's start, not as a band on every
+// frame. Each paragraph wrapped to `width` characters (Segoe UI 42 at 1920 wide: about 88), one empty row between paragraphs.
+inline constexpr std::size_t kBlowupOpeningCardWidth = 88;
+[[nodiscard]] inline std::vector<std::string> opening_card_lines(double h, std::size_t width = kBlowupOpeningCardWidth) {
     std::vector<std::string> lines;
     const std::string card = blowup_card(h);
     for (std::size_t at = 0; at <= card.size();) {
         const std::size_t nl = card.find('\n', at);
-        const std::string paragraph = card.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
-        for (std::string& line : wrap_words(paragraph, width)) lines.push_back(std::move(line));
+        if (!lines.empty()) lines.emplace_back();
+        for (std::string& line : wrap_words(card.substr(at, nl == std::string::npos ? std::string::npos : nl - at), width)) lines.push_back(std::move(line));
         if (nl == std::string::npos) break;
         at = nl + 1;
     }
-    for (std::string& line : wrap_words(kBlowupScalingLine, width)) lines.push_back(std::move(line));  // the scaling line closes the band
     return lines;
 }
 
-// The frame's captions: the readout lines at rows 0, 1, 2 from the top (the first, with tau, a title row), and the card at the bottom, each paragraph wrapped to `width`, its last line on row -1.
+// The opening card's captions: large rows (42 px at a 58 px pitch from the top left), an empty paragraph-gap row skipped.
+[[nodiscard]] inline std::vector<Caption> opening_card_captions(double h) {
+    std::vector<Caption> captions;
+    const std::vector<std::string> lines = opening_card_lines(h);
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].empty()) captions.push_back(Caption{.row = static_cast<int>(i), .text = lines[i], .title = false, .large = true});
+    }
+    return captions;
+}
+
+// The frame's captions: the readout lines at rows 0, 1, 2, 3 from the top (the first, with tau, a title row), and at the bottom the stretch label (above the bound) and the scaling line, the last on row -1.
 [[nodiscard]] inline std::vector<Caption> frame_captions(double h, const BlowupReadout& readout, std::size_t width = kBlowupCaptionWidth) {
     std::vector<Caption> captions;
     const std::vector<std::string> top = readout_lines(readout);
@@ -69,7 +90,7 @@ inline constexpr std::size_t kBlowupCaptionWidth = 175;  // characters a line (S
     return captions;
 }
 
-// THE LAYOUT (O186, Oversight): both card paragraphs stay on screen on every frame and never cover the picture. The card is laid out in a BAND at the bottom of the frame, on black; the picture is
+// THE LAYOUT (O186, Oversight; the card itself moved to the opening title card): the scaling line (and the stretch label) stay on screen on every frame and never cover the picture. They sit in a BAND at the bottom of the frame, on black; the picture is
 // drawn in the frame above it, so the band's height is the card's lines times the recorder's line pitch (recorder.cpp write_ass: row -1 sits 30 px above the bottom, each row above it 42 px higher,
 // text about 36 px tall) plus a margin.
 inline constexpr uint32_t kBlowupLinePitch = 42;

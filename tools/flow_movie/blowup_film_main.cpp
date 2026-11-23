@@ -2,7 +2,7 @@
 // world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
 // peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
 //
-//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E] [--margin M] [--cpu-sample]
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--card [--card-seconds S]] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E] [--margin M] [--cpu-sample]
 //                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
@@ -50,6 +50,8 @@ struct Options {
     std::vector<uint32_t> frame_list;  // --frame-list a,b,c: exactly these frames (stills), in this order
     uint32_t chunk_per = 0;    // --chunk-per N: the film is cut into chunks of at most N frames (blowup_chunks.hpp)
     int64_t chunk = -1;        // --chunk I: draw chunk I of the plan, to <out>/<its name>.mp4
+    bool card = false;         // --card: no drawing; write the opening title card (the record's two sections together) as <out>/card.mp4, --card-seconds long
+    double card_seconds = 9.0; // --card-seconds S: how long the opening card is held (about 9 s at 42 px reads on a phone); --join counts it in the frame check
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
     bool profile = false;      // --profile: no film; sqrt(Q) along a radial line at the last frame, by two difference steps (a diagnostic for the sheet's ripples)
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
@@ -72,7 +74,7 @@ struct Options {
 }
 
 [[nodiscard]] int usage(const char* why) {
-    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
+    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--card [--card-seconds S]] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
                          "                          [--zoom-exponent E] [--margin M] [--cpu-sample] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
     return 1;
 }
@@ -169,6 +171,11 @@ int main(int argc, char** argv) {
             }
         } else if (arg == "--join") {
             o.join = true;
+        } else if (arg == "--card") {
+            o.card = true;
+        } else if (arg == "--card-seconds" && value(v)) {
+            if (v < 1.0 || v > 30.0) return usage("--card-seconds wants 1 to 30");
+            o.card_seconds = v;
         } else if (arg == "--first-frame" && value(v)) {
             o.first_frame = static_cast<uint32_t>(v);
         } else if (arg == "--chunk-per" && value(v)) {
@@ -319,6 +326,16 @@ int main(int argc, char** argv) {
     std::error_code made;
     fs::create_directories(o.out, made);
 
+    if (o.card) {  // the opening title card: the whole record text, large, on a dark slate; no GL
+        const auto card = flow_movie::title_card(encoder, o.out, "card", o.card_seconds, flow_movie::opening_card_captions(o.film.params.h));
+        if (!card) {
+            std::fprintf(stderr, "spade_blowup_film: %s\n", card.error().context.c_str());
+            return 1;
+        }
+        std::printf("opening card %s: %.1f s, %zu lines at 42 px\n", card->string().c_str(), o.card_seconds, flow_movie::opening_card_lines(o.film.params.h).size());
+        return 0;
+    }
+
     // The frames this run draws, and the clip's name.
     const std::vector<flow_movie::Chunk> plan = flow_movie::chunk_plan(o.film.clock.frames, o.chunk_per);
     if (o.join) {
@@ -331,6 +348,10 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
+        // the opening card first, when card.mp4 is in the folder
+        const bool with_card = fs::exists(o.out / "card.mp4");
+        if (with_card) clips.insert(clips.begin(), o.out / "card.mp4");
+        const uint32_t card_frames = with_card ? static_cast<uint32_t>(std::lround(o.card_seconds * o.fps)) : 0u;
         const fs::path joined = o.out / "blowup.mp4";
         if (auto ok = flow_movie::concatenate(encoder, clips, joined); !ok) {
             std::fprintf(stderr, "spade_blowup_film: %s\n", ok.error().context.c_str());
@@ -341,8 +362,9 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "spade_blowup_film: %s\n", info.error().context.c_str());
             return 1;
         }
-        std::printf("joined %zu clips into %s: %ux%u, %u frames (the film has %u)\n", clips.size(), joined.filename().string().c_str(), info->width, info->height, info->frames, o.film.clock.frames);
-        return info->frames == o.film.clock.frames ? 0 : 1;
+        std::printf("joined %zu clips into %s: %ux%u, %u frames (the film has %u%s)\n", clips.size(), joined.filename().string().c_str(), info->width, info->height, info->frames, o.film.clock.frames + card_frames,
+                    with_card ? ", counting the opening card" : "");
+        return info->frames == o.film.clock.frames + card_frames ? 0 : 1;
     }
     std::vector<uint32_t> frames;
     std::string clip_name = "blowup";

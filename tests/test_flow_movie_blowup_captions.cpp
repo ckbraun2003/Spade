@@ -36,84 +36,62 @@ TEST(FlowMovieBlowupCaptions, WrappingKeepsEveryWordInOrderAndNoLineIsPastTheWid
     EXPECT_TRUE(flow_movie::wrap_words("", 40).empty());
 }
 
-TEST(FlowMovieBlowupCaptions, ReadoutRowsRunDownFromTheTopAndTheCardRowsUpFromTheBottomInOrder) {
+TEST(FlowMovieBlowupCaptions, TheFramesCaptionsAreTheReadoutAtTheTopAndOnlyTheScalingLineAtTheBottomAndTheStretchLabelAboveBound) {
     flow_movie::BlowupReadout r;
     r.tau = 0.01;
     r.s = 4.605;
     r.peak_speed = 24.8;
     r.core_aspect = 1.84;
-    for (const double h : {0.005, 0.3}) {
+    for (const double h : {0.005, 0.01, 0.3}) {
         const std::vector<flow_movie::Caption> captions = flow_movie::frame_captions(h, r);
-        const std::vector<std::string> readout = flow_movie::readout_lines(r);
-        std::vector<std::string> top, card_lines;
-        std::vector<int> top_rows, card_rows;
+        std::vector<std::string> top, bottom;
+        std::vector<int> top_rows, bottom_rows;
         for (const flow_movie::Caption& c : captions) {
-            if (c.row >= 0) {
-                top.push_back(c.text);
-                top_rows.push_back(c.row);
-            } else {
-                card_lines.push_back(c.text);
-                card_rows.push_back(c.row);
-            }
-        }
-        EXPECT_EQ(top, readout) << "h " << h;
-        EXPECT_EQ(top_rows, (std::vector<int>{0, 1, 2, 3}));
-        // the card's rows end at -1 and count up in order, the first line highest
-        ASSERT_FALSE(card_lines.empty());
-        for (size_t i = 0; i < card_rows.size(); ++i) {
-            EXPECT_EQ(card_rows[i], -static_cast<int>(card_rows.size() - i)) << i;
-        }
-        // every card paragraph's words are the card's, in order: wrapping the card's own paragraphs gives these lines back
-        std::vector<std::string> expected;
-        const std::string card = flow_movie::blowup_card(h);
-        for (size_t at = 0; at <= card.size();) {
-            const size_t nl = card.find('\n', at);
-            const std::string paragraph = card.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
-            for (const std::string& line : flow_movie::wrap_words(paragraph, flow_movie::kBlowupCaptionWidth)) expected.push_back(line);
-            if (nl == std::string::npos) break;
-            at = nl + 1;
-        }
-        expected.push_back(flow_movie::kBlowupScalingLine);  // the scaling line is the last line of the card's band
-        EXPECT_EQ(card_lines, expected) << "h " << h;
-        for (const flow_movie::Caption& c : captions) {
+            (c.row >= 0 ? top : bottom).push_back(c.text);
+            (c.row >= 0 ? top_rows : bottom_rows).push_back(c.row);
             EXPECT_EQ(c.text.find("Users"), std::string::npos) << "no path on screen";
             EXPECT_EQ(c.text.find('\\'), std::string::npos);
         }
+        EXPECT_EQ(top, flow_movie::readout_lines(r)) << "h " << h;
+        EXPECT_EQ(top_rows, (std::vector<int>{0, 1, 2, 3}));
+        std::vector<std::string> want;
+        if (h > flow_movie::kBlowupConstructionBoundH) want.push_back(std::string(flow_movie::kBlowupStretchLabel));
+        want.push_back(std::string(flow_movie::kBlowupScalingLine));
+        EXPECT_EQ(bottom, want) << "h " << h << ": the card is not on the picture; the scaling line is, and the stretch label above the bound";
+        for (size_t i = 0; i < bottom_rows.size(); ++i) EXPECT_EQ(bottom_rows[i], -static_cast<int>(bottom_rows.size() - i)) << i;
     }
-    // the scaling line is the last line, on row -1; the stretch label is the one above it, on its own row, only above the bound
-    const std::vector<flow_movie::Caption> stretched = flow_movie::frame_captions(0.3, r);
-    EXPECT_EQ(stretched.back().text, std::string(flow_movie::kBlowupScalingLine));
-    EXPECT_EQ(stretched.back().row, -1);
-    EXPECT_EQ(stretched[stretched.size() - 2].text, std::string(flow_movie::kBlowupStretchLabel));
-    EXPECT_EQ(stretched[stretched.size() - 2].row, -2);
-    const std::vector<flow_movie::Caption> plain = flow_movie::frame_captions(0.005, r);
-    EXPECT_NE(plain[plain.size() - 2].text, std::string(flow_movie::kBlowupStretchLabel));
 }
 
-TEST(FlowMovieBlowupLayout, TheBandHoldsEveryCardLineBelowThePictureWithRoomForTheStretchLabel) {
+TEST(FlowMovieBlowupLayout, TheBandHoldsTheScalingLineAndTheStretchLabelAndTheyLeaveThePictureNearlyTheWholeFrame) {
+    EXPECT_EQ(flow_movie::card_line_count(0.005), 1u) << "the scaling line alone";
+    EXPECT_EQ(flow_movie::card_line_count(0.01), 1u);
+    EXPECT_EQ(flow_movie::card_line_count(0.3), 2u) << "and the stretch label above the bound";
     for (const double h : {0.005, 0.01, 0.3}) {
         const std::size_t lines = flow_movie::card_line_count(h);
-        const std::vector<std::string> expected = [&] {
-            std::vector<std::string> all;
-            const std::string card = flow_movie::blowup_card(h);
-            for (size_t at = 0; at <= card.size();) {
-                const size_t nl = card.find('\n', at);
-                for (std::string& l : flow_movie::wrap_words(card.substr(at, nl == std::string::npos ? std::string::npos : nl - at), flow_movie::kBlowupCaptionWidth)) all.push_back(std::move(l));
-                if (nl == std::string::npos) break;
-                at = nl + 1;
-            }
-            all.push_back(flow_movie::kBlowupScalingLine);
-            return all;
-        }();
-        EXPECT_EQ(lines, expected.size()) << "h " << h;
-        EXPECT_GE(lines, 4u);
         const uint32_t picture = flow_movie::picture_height(1080u, h);
-        // the top line of the card (row -lines) starts at 1080 - bottom margin - pitch (lines - 1) - text height; the picture must end above it by the gap
-        const int top_of_card = 1080 - static_cast<int>(flow_movie::kBlowupBottomMargin) - static_cast<int>(flow_movie::kBlowupLinePitch) * static_cast<int>(lines - 1) - static_cast<int>(flow_movie::kBlowupTextHeight);
-        EXPECT_LE(static_cast<int>(picture) + static_cast<int>(flow_movie::kBlowupBandGap), top_of_card) << "h " << h << ": the picture ends above the card";
-        EXPECT_GE(picture, 620u) << "the picture keeps at least 57% of the frame (the record's three-sentence quotation made the card nine lines; it was 2/3 with the earlier wording), h " << h;
+        const int top_of_band = 1080 - static_cast<int>(flow_movie::kBlowupBottomMargin) - static_cast<int>(flow_movie::kBlowupLinePitch) * static_cast<int>(lines - 1) - static_cast<int>(flow_movie::kBlowupTextHeight);
+        EXPECT_LE(static_cast<int>(picture) + static_cast<int>(flow_movie::kBlowupBandGap), top_of_band) << "h " << h << ": the picture ends above the band";
+        EXPECT_GE(picture, 940u) << "the picture keeps 87% of the frame or more, h " << h;
     }
-    EXPECT_GT(flow_movie::card_line_count(0.3), flow_movie::card_line_count(0.005)) << "the stretch label is one more line, and the band makes room for it";
+}
+
+TEST(FlowMovieBlowupLayout, TheOpeningCardIsTheRecordsTwoSectionsTogetherWrappedWithAGapAndFitsTheFrameAt42Px) {
+    for (const double h : {0.005, 0.3}) {
+        const std::vector<std::string> lines = flow_movie::opening_card_lines(h);
+        ASSERT_FALSE(lines.empty()) << "h " << h;
+        std::string text;
+        for (const std::string& l : lines) {
+            EXPECT_LE(l.size(), flow_movie::kBlowupOpeningCardWidth) << l;
+            if (!l.empty()) text += (text.empty() ? "" : " ") + l;
+        }
+        std::string want = flow_movie::blowup_card(h);
+        for (char& c : want) {
+            if (c == '\n') c = ' ';
+        }
+        EXPECT_EQ(text, want) << "every word of the card, in order, the paragraphs and the stretch label together (h " << h << ")";
+        EXPECT_EQ(std::count(lines.begin(), lines.end(), std::string()), h > flow_movie::kBlowupConstructionBoundH ? 2 : 1) << "one empty row between the paragraphs (and one before the stretch label)";
+        EXPECT_LE(lines.size(), 17u) << "h " << h << ": 40 px + 58 px a row stays inside 1080";
+    }
 }
 
 TEST(FlowMovieBlowupLayout, TheComposedFrameHasThePictureOnTopAndOpaqueBlackBelow) {
