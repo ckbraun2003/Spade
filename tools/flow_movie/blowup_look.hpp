@@ -2,9 +2,9 @@
 //  * THE SURFACES are q_hat tubes at 0.5, 0.25 and 0.1 of EACH FRAME'S OWN peak, so the picture is the self-similar shape at every frame and the core is always the subject. (A far-field sheet at a level
 //    fixed in the paper's units was tried and withdrawn: it sat at Q of about 2e-5 against the core's 1918, where the finite-difference Q is not accurate, and the real exterior leaves the zoomed window.)
 //    Because the surfaces are scaled to each frame, their shape alone does not show the growth: the readout's numbers and the colour do.
-//  * THE COLOUR. The vorticity map is FIXED for the whole film (so a colour means the same in every frame): its top is kBlowupColourTopFraction of the LAST frame's peak vorticity. The last frame's core
-//    tube (the 0.5-of-peak level) sits at 0.64 to 0.67 of that peak (measured at 128^3, frames 0 to 297), so with the top at 0.6 the last frames' cores reach the top colour and clamp there; the early
-//    frames, whose vorticity is thousands of times lower on this linear map, are the dark end.
+//  * THE COLOUR. The vorticity map is FIXED for the whole film (so a colour means the same in every frame): its top is the LAST frame's peak vorticity, so no surface is clamped. (Rendered both ways,
+//    with the top at 0.6 of that peak, which clamps the last frames' cores, and at 1.0, the last frames read alike; 1.0 needs no caveat on screen.) The early frames, whose vorticity is thousands of
+//    times lower on this linear map, are the dark end.
 #pragma once
 
 #include <cmath>
@@ -19,7 +19,7 @@
 
 namespace flow_movie {
 
-inline constexpr double kBlowupColourTopFraction = 0.6;
+inline constexpr double kBlowupColourTopFraction = 1.0;
 
 struct BlowupLook {
     float vorticity_top = 0.0f;  // the colour map's top, in the volume's stored (value_scale) units, the same for every frame
