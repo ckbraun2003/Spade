@@ -148,3 +148,9 @@ TEST(FlowMovieBlowupFrames, TheLastFramesVorticityPassesHalfPrecisionAtUnitScale
     ASSERT_FALSE(bad.has_value());
     EXPECT_NE(bad.error().context.find("value_scale"), std::string::npos) << bad.error().context;
 }
+
+TEST(FlowMovieBlowupFrames, TheDefaultBoxMarginClearsTheOuterTubesOfTheFirstFrames) {
+    // measured (spade_blowup_film, 256 cells, exponent 0.45, frame 5): the lowest tube (10% of the peak) reached the box's face at margin 1.5 and was clear at 2.0 (the guard in the tool refuses a cut frame)
+    const flow_movie::BlowupFilm f;
+    EXPECT_GE(f.margin, 2.0);
+}
