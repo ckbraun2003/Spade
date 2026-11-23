@@ -35,6 +35,9 @@ constexpr double kWRelative = 1.0e-5;
 constexpr double kProfileRelative = 1.0e-5;
 constexpr double kV0RelativeToTerms = 2.0e-6;
 constexpr double kProfileFloor = 1.0e-12;
+// The velocity's cylindrical components, each against the larger of itself and kVelocityScaleFloor of the velocity's magnitude (u_r and u_z are far smaller than u_theta at most points).
+constexpr double kVelocityRelative = 2.0e-5;
+constexpr double kVelocityScaleFloor = 1.0e-3;
 
 class GpuBlowupField : public ::testing::Test {
   protected:
@@ -85,7 +88,7 @@ TEST_F(GpuBlowupField, TheSimilarityCoordinatesMatchTheCpuLibraryAtThePinnedPoin
         spade::blowup_viz::Params params;
         params.h = h;
         const spade::blowup_viz::Field field{params};
-        auto gpu = flow_movie::BlowupGpu::create(loader(), params);
+        auto gpu = flow_movie::BlowupGpu::create(loader(), field);
         ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
         const auto got = (*gpu)->similarity(points);
         ASSERT_TRUE(got.has_value()) << got.error().context;
@@ -138,7 +141,7 @@ TEST_F(GpuBlowupField, TheSmoothStepAndTheAxialProfilePiecesMatchTheCpuLibraryAt
         spade::blowup_viz::Params params;
         params.h = h;
         const spade::blowup_viz::Field field{params};
-        auto gpu = flow_movie::BlowupGpu::create(loader(), params);
+        auto gpu = flow_movie::BlowupGpu::create(loader(), field);
         ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
         const auto got = (*gpu)->profile(points);
         ASSERT_TRUE(got.has_value()) << got.error().context;
@@ -161,5 +164,35 @@ TEST_F(GpuBlowupField, TheSmoothStepAndTheAxialProfilePiecesMatchTheCpuLibraryAt
             EXPECT_LE(dv, kV0RelativeToTerms) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") v0 gpu " << have.v0 << " cpu " << want_v0;
         }
         std::printf("profile parity h %.3f over %zu points: worst w %.3e, U %.3e, v0 %.3e (relative)\n", h, points.size(), worst_w, worst_u, worst_v0);
+    }
+}
+
+TEST_F(GpuBlowupField, TheVelocityMatchesTheCpuLibraryAtThePinnedPointsForBothH) {
+    const auto points = pinned_points();
+    for (const double h : {0.005, 0.3}) {
+        spade::blowup_viz::Params params;
+        params.h = h;
+        const spade::blowup_viz::Field field{params};
+        auto gpu = flow_movie::BlowupGpu::create(loader(), field);
+        ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
+        const auto got = (*gpu)->velocity(points);
+        ASSERT_TRUE(got.has_value()) << got.error().context;
+        ASSERT_EQ(got->size(), points.size());
+        double worst_r = 0.0, worst_theta = 0.0, worst_z = 0.0;
+        for (size_t i = 0; i < points.size(); ++i) {
+            const spade::blowup_viz::Cyl want = field.velocity_cyl(points[i][0], points[i][1], points[i][2]);
+            const flow_movie::GpuVelocity& have = (*got)[i];
+            const double magnitude = std::sqrt(want.r * want.r + want.theta * want.theta + want.z * want.z);
+            const auto err = [&](double a, double b) { return std::fabs(a - b) / std::max({std::fabs(b), kVelocityScaleFloor * magnitude, 1.0e-30}); };
+            const double dr = err(have.r, want.r), dt = err(have.theta, want.theta), dz = err(have.z, want.z);
+            worst_r = std::max(worst_r, dr);
+            worst_theta = std::max(worst_theta, dt);
+            worst_z = std::max(worst_z, dz);
+            const std::string where = "h " + std::to_string(h) + " (r, z, tau) = (" + std::to_string(points[i][0]) + ", " + std::to_string(points[i][1]) + ", " + std::to_string(points[i][2]) + ")";
+            EXPECT_LE(dr, kVelocityRelative) << where << " u_r gpu " << have.r << " cpu " << want.r;
+            EXPECT_LE(dt, kVelocityRelative) << where << " u_theta gpu " << have.theta << " cpu " << want.theta;
+            EXPECT_LE(dz, kVelocityRelative) << where << " u_z gpu " << have.z << " cpu " << want.z;
+        }
+        std::printf("velocity parity h %.3f over %zu points: worst u_r %.3e, u_theta %.3e, u_z %.3e (relative)\n", h, points.size(), worst_r, worst_theta, worst_z);
     }
 }

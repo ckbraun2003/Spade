@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -47,16 +48,59 @@ struct GpuProfile {
     float v0 = 0.0f;
 };
 
+struct GpuVelocity {
+    float r = 0.0f;
+    float theta = 0.0f;
+    float z = 0.0f;
+};
+
+// The library's two heat tables (log (1 - H) for Z <= 1, log H for Z > 1, at ln Z = kUMin + k kDu, read by 6-point Lagrange) and the kappa(d) nodes and values, for upload. Rebuilt here from the
+// library's PUBLIC functions (a node's table value is what heat_defect / heat_h return at it; kappa(d) is F(0, eta)) because the tables are private to Field; Field::gpu_tables() (Physics,
+// coming with q_criterion) replaces this with the tables themselves.
+inline constexpr double kBlowupGpuTableUMin = -40.0;  // ln Z of the library's tables (Field::kUMin, kUMax, kDu)
+inline constexpr double kBlowupGpuTableUMax = 35.0;
+inline constexpr double kBlowupGpuTableDu = 0.04;
+inline constexpr int kBlowupGpuKappaNodes = 25;  // the library's Chebyshev-Lobatto kappa nodes (n = 24)
+
+struct GpuTables {
+    std::vector<float> defect;  // log(1 - H) at the nodes
+    std::vector<float> heat;    // log H at the nodes
+    std::vector<float> kappa;   // kappa_nodes_count d nodes, then as many kappa values
+};
+
+[[nodiscard]] inline GpuTables gpu_tables_of(const spade::blowup_viz::Field& field) {
+    GpuTables tables;
+    const int n = static_cast<int>(std::lround((kBlowupGpuTableUMax - kBlowupGpuTableUMin) / kBlowupGpuTableDu)) + 1;
+    for (int k = 0; k < n; ++k) {
+        const double z = std::exp(kBlowupGpuTableUMin + kBlowupGpuTableDu * k);
+        const double defect = z <= 1.0 ? field.heat_defect(z) : 1.0 - field.heat_h(z);
+        const double heat = z > 1.0 ? field.heat_h(z) : 1.0 - field.heat_defect(z);
+        tables.defect.push_back(static_cast<float>(std::log(defect)));
+        tables.heat.push_back(static_cast<float>(std::log(heat)));
+    }
+    constexpr int m = kBlowupGpuKappaNodes - 1;
+    std::vector<float> values;
+    for (int j = 0; j <= m; ++j) {
+        const double d = 0.5 * (1.0 - std::cos(3.14159265358979323846 * j / m));
+        tables.kappa.push_back(static_cast<float>(d));
+        values.push_back(static_cast<float>(field.F(0.0, std::sqrt(std::fmax(0.0, 1.0 - d)))));  // w = 0 at X = 0, so F(0, eta) = kappa(d)
+    }
+    tables.kappa.insert(tables.kappa.end(), values.begin(), values.end());
+    return tables;
+}
+
 class BlowupGpu {
   public:
     // Refused (Code::unavailable) where the context lacks the entry points; Code::internal with the driver's log where the shader does not build.
-    [[nodiscard]] static spade::Result<std::unique_ptr<BlowupGpu>> create(GlLoader loader, const spade::blowup_viz::Params& params);
+    [[nodiscard]] static spade::Result<std::unique_ptr<BlowupGpu>> create(GlLoader loader, const spade::blowup_viz::Field& field);
     ~BlowupGpu();
     BlowupGpu(const BlowupGpu&) = delete;
     BlowupGpu& operator=(const BlowupGpu&) = delete;
 
     // The similarity coordinates of each (r, z, tau), computed in fp32 on the GPU (the inputs are fp32).
     [[nodiscard]] spade::Result<std::vector<GpuSimilarity>> similarity(const std::vector<std::array<float, 3>>& points);
+    // The velocity (cylindrical components) at each (r, z, tau).
+    [[nodiscard]] spade::Result<std::vector<GpuVelocity>> velocity(const std::vector<std::array<float, 3>>& points);
     // The table-free profile pieces at each (X, eta).
     [[nodiscard]] spade::Result<std::vector<GpuProfile>> profile(const std::vector<std::array<float, 2>>& points);
 
@@ -68,8 +112,9 @@ class BlowupGpu {
     PfnDispatchCompute dispatch_ = nullptr;
     PfnMemoryBarrier barrier_ = nullptr;
     GLuint program_ = 0;
-    GLuint in_ = 0, out_ = 0;
+    GLuint in_ = 0, out_ = 0, defect_ = 0, heat_ = 0, kappa_ = 0;
     spade::blowup_viz::Params params_;
+    double inv_gamma_ = 1.0;  // 1 / Gamma(1 + h), the exterior's large-Z tail
 };
 
 namespace blowup_gpu_detail {
@@ -79,7 +124,7 @@ inline constexpr const char* kShader = R"GLSL(
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer Points { vec4 points[]; };
 layout(std430, binding = 1) writeonly buffer Result { vec4 result[]; };
-uniform int mode;  // 0: similarity of (r, z, tau); 1: profile pieces at (X, eta)
+uniform int mode;  // 0: similarity of (r, z, tau); 1: profile pieces at (X, eta); 2: velocity at (r, z, tau)
 uniform uint count;
 uniform float h;
 uniform float x_v;
@@ -128,6 +173,8 @@ void main() {
         float tau = points[i].z;
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
+    } else if (mode == 2) {
+        result[i] = vec4(0.0);  // STUB (RED): the velocity is not ported yet
     } else {
         float x = points[i].x;
         float eta = points[i].y;
@@ -143,8 +190,9 @@ void main() {
 
 }  // namespace blowup_gpu_detail
 
-inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader loader, const spade::blowup_viz::Params& params) {
+inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader loader, const spade::blowup_viz::Field& field) {
     std::unique_ptr<BlowupGpu> gpu(new BlowupGpu());
+    const spade::blowup_viz::Params& params = field.params();
     gpu->params_ = params;
     gpu->dispatch_ = reinterpret_cast<PfnDispatchCompute>(loader("glDispatchCompute"));
     gpu->barrier_ = reinterpret_cast<PfnMemoryBarrier>(loader("glMemoryBarrier"));
@@ -180,12 +228,27 @@ inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader load
     }
     glGenBuffers(1, &gpu->in_);
     glGenBuffers(1, &gpu->out_);
+    glGenBuffers(1, &gpu->defect_);
+    glGenBuffers(1, &gpu->heat_);
+    glGenBuffers(1, &gpu->kappa_);
+    const GpuTables tables = gpu_tables_of(field);
+    const auto upload = [](GLuint buffer, const std::vector<float>& data) {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(data.size() * sizeof(float)), data.data(), GL_STATIC_DRAW);
+    };
+    upload(gpu->defect_, tables.defect);
+    upload(gpu->heat_, tables.heat);
+    upload(gpu->kappa_, tables.kappa);
+    gpu->inv_gamma_ = 1.0 / std::tgamma(1.0 + params.h);
     return gpu;
 }
 
 inline BlowupGpu::~BlowupGpu() {
     if (in_ != 0) glDeleteBuffers(1, &in_);
     if (out_ != 0) glDeleteBuffers(1, &out_);
+    if (defect_ != 0) glDeleteBuffers(1, &defect_);
+    if (heat_ != 0) glDeleteBuffers(1, &heat_);
+    if (kappa_ != 0) glDeleteBuffers(1, &kappa_);
     if (program_ != 0) glDeleteProgram(program_);
 }
 
@@ -199,6 +262,9 @@ inline spade::Result<std::vector<std::array<float, 4>>> BlowupGpu::run(int mode,
     glBufferData(GL_SHADER_STORAGE_BUFFER, bytes, nullptr, GL_DYNAMIC_READ);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, in_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, out_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, defect_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, heat_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, kappa_);
     glUseProgram(program_);
     const auto set = [&](const char* name, float v) { glUniform1f(glGetUniformLocation(program_, name), v); };
     glUniform1i(glGetUniformLocation(program_, "mode"), mode);
@@ -225,6 +291,16 @@ inline spade::Result<std::vector<GpuSimilarity>> BlowupGpu::similarity(const std
     if (!back) return std::unexpected(back.error());
     std::vector<GpuSimilarity> out(points.size());
     for (size_t i = 0; i < points.size(); ++i) out[i] = GpuSimilarity{(*back)[i][0], (*back)[i][1], (*back)[i][2]};
+    return out;
+}
+
+inline spade::Result<std::vector<GpuVelocity>> BlowupGpu::velocity(const std::vector<std::array<float, 3>>& points) {
+    std::vector<std::array<float, 4>> in(points.size());
+    for (size_t i = 0; i < points.size(); ++i) in[i] = {points[i][0], points[i][1], points[i][2], 0.0f};
+    auto back = run(2, in);
+    if (!back) return std::unexpected(back.error());
+    std::vector<GpuVelocity> out(points.size());
+    for (size_t i = 0; i < points.size(); ++i) out[i] = GpuVelocity{(*back)[i][0], (*back)[i][1], (*back)[i][2]};
     return out;
 }
 
