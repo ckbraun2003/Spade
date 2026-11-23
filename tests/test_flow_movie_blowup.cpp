@@ -5,6 +5,7 @@
 //   FlowMovieBlowup.*   the cell centres' velocity, the vorticity channel, q-hat from central differences, the header ranges, refusals, determinism
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <mutex>
@@ -91,10 +92,17 @@ struct Noting {
     mutable std::mutex lock;
     mutable std::set<std::thread::id> threads;
     double nan_above_z = 1.0e9;
+    bool wait_for_a_peer = false;  // a call waits (up to two seconds) until a second thread has called, so that a fast first thread cannot take every layer before the others start
     glm::dvec3 velocity(const glm::dvec3& p, double) const {
-        {
-            std::lock_guard<std::mutex> guard(lock);
-            threads.insert(std::this_thread::get_id());
+        const auto began = std::chrono::steady_clock::now();
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                threads.insert(std::this_thread::get_id());
+                if (!wait_for_a_peer || threads.size() >= 2u) break;
+            }
+            if (std::chrono::steady_clock::now() - began > std::chrono::seconds(2)) break;
+            std::this_thread::yield();
         }
         if (p.z > nan_above_z) return glm::dvec3(std::nan(""), 0.0, 0.0);
         return glm::dvec3(2.0 * p.z, 0.0, -2.0 * p.x);
@@ -113,6 +121,7 @@ struct Noting {
 TEST(FlowMovieBlowup, TheWorkIsSharedAcrossThreadsWhenAskedTo) {
     if (std::thread::hardware_concurrency() < 2u) GTEST_SKIP() << "one hardware thread";
     Noting one, four;
+    four.wait_for_a_peer = true;
     ASSERT_TRUE(flow_movie::sample_blowup_volume(one, uneven_box(), 0.5, 1u).has_value());
     ASSERT_TRUE(flow_movie::sample_blowup_volume(four, uneven_box(), 0.5, 4u).has_value());
     EXPECT_EQ(one.threads.size(), 1u) << "threads = 1 stays on the calling thread";
