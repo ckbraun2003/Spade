@@ -27,6 +27,11 @@ void record_glfw_error(int code, const char* description) {
 constexpr double kQRelative = 2.0e-6;
 constexpr double kEtaAbsolute = 2.0e-6;
 constexpr double kXRelative = 4.0e-6;
+// The table-free profile pieces: w (a smooth step, an exp pair) and U, v0 (the bump's exp(1 - 1/(1 - s^2)), whose fp32 error grows with the exponent). Relative to the larger of the CPU value and
+// the floor below (a value under the floor is below anything the film draws).
+constexpr double kWRelative = 1.0e-5;
+constexpr double kProfileRelative = 2.0e-5;
+constexpr double kProfileFloor = 1.0e-12;
 
 class GpuBlowupField : public ::testing::Test {
   protected:
@@ -77,7 +82,7 @@ TEST_F(GpuBlowupField, TheSimilarityCoordinatesMatchTheCpuLibraryAtThePinnedPoin
         spade::blowup_viz::Params params;
         params.h = h;
         const spade::blowup_viz::Field field{params};
-        auto gpu = flow_movie::BlowupGpu::create(loader(), h);
+        auto gpu = flow_movie::BlowupGpu::create(loader(), params);
         ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
         const auto got = (*gpu)->similarity(points);
         ASSERT_TRUE(got.has_value()) << got.error().context;
@@ -98,5 +103,50 @@ TEST_F(GpuBlowupField, TheSimilarityCoordinatesMatchTheCpuLibraryAtThePinnedPoin
         }
         RecordProperty(("worst_q_relative_h" + std::to_string(h)).c_str(), std::to_string(worst_q));
         std::printf("similarity parity h %.3f over %zu points: worst q %.3e (relative), eta %.3e (absolute), X %.3e (relative)\n", h, points.size(), worst_q, worst_eta, worst_x);
+    }
+}
+
+// (X, eta) chosen on purpose: the axis, the smooth step's edges (X_blend 2, X_b 4), the bump's edge X_v 3 from both sides, far out, and eta from -0.99 to the pole (d = 0).
+[[nodiscard]] std::vector<std::array<float, 2>> pinned_profile_points() {
+    std::vector<std::array<float, 2>> pts;
+    const float xs[] = {0.0f, 1.0e-6f, 0.1f, 0.5f, 1.0f, 1.9f, 2.0f, 2.2f, 2.9f, 2.99f, 2.999f, 3.0f, 3.5f, 4.0f, 4.5f, 10.0f};
+    const float etas[] = {-0.99f, -0.9f, -0.5f, -0.1f, 0.0f, 1.0e-4f, 0.3f, 0.7f, 0.999f, 1.0f};
+    for (const float x : xs) {
+        for (const float eta : etas) pts.push_back({x, eta});
+    }
+    return pts;
+}
+
+[[nodiscard]] double relative_to_floor(double have, double want) { return std::fabs(have - want) / std::max(std::fabs(want), kProfileFloor); }
+
+TEST_F(GpuBlowupField, TheSmoothStepAndTheAxialProfilePiecesMatchTheCpuLibraryAtThePinnedPointsForBothH) {
+    const auto points = pinned_profile_points();
+    for (const double h : {0.005, 0.3}) {
+        spade::blowup_viz::Params params;
+        params.h = h;
+        const spade::blowup_viz::Field field{params};
+        auto gpu = flow_movie::BlowupGpu::create(loader(), params);
+        ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
+        const auto got = (*gpu)->profile(points);
+        ASSERT_TRUE(got.has_value()) << got.error().context;
+        ASSERT_EQ(got->size(), points.size());
+        double worst_w = 0.0, worst_u = 0.0, worst_v0 = 0.0;
+        for (size_t i = 0; i < points.size(); ++i) {
+            const double x = points[i][0], eta = points[i][1];
+            const double want_w = spade::blowup_viz::detail::smooth_step((x - params.x_blend) / (params.x_b - params.x_blend));
+            const double want_u = field.U(x, eta);
+            const double want_v0 = field.v0(x, eta);
+            const flow_movie::GpuProfile& have = (*got)[i];
+            const double dw = relative_to_floor(have.w, want_w);
+            const double du = relative_to_floor(have.u, want_u);
+            const double dv = relative_to_floor(have.v0, want_v0);
+            worst_w = std::max(worst_w, dw);
+            worst_u = std::max(worst_u, du);
+            worst_v0 = std::max(worst_v0, dv);
+            EXPECT_LE(dw, kWRelative) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") w gpu " << have.w << " cpu " << want_w;
+            EXPECT_LE(du, kProfileRelative) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") U gpu " << have.u << " cpu " << want_u;
+            EXPECT_LE(dv, kProfileRelative) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") v0 gpu " << have.v0 << " cpu " << want_v0;
+        }
+        std::printf("profile parity h %.3f over %zu points: worst w %.3e, U %.3e, v0 %.3e (relative)\n", h, points.size(), worst_w, worst_u, worst_v0);
     }
 }
