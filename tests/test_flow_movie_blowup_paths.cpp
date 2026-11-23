@@ -89,11 +89,15 @@ TEST(FlowMovieBlowupPaths, APathEndsAtTheAxialStopAfterAtMostTheTurnsAndKeepsAtM
         const auto paths = flow_movie::blowup_paths(field, tau, options);
         ASSERT_GE(paths.size(), 100u);
         const double stop = options.stop_z * field.extent(tau).core_half_height;
+        const double stop_r = options.stop_radius * field.extent(tau).core_radius;
         size_t points = 0;
         for (const auto& path : paths) {
             EXPECT_LE(path.points.size(), options.max_points + 1u);
             points += path.points.size();
-            for (const glm::dvec3& p : path.points) EXPECT_LE(std::fabs(p.z), 1.05 * stop) << "tau " << tau << ": no point is past the axial stop (one step's slack)";
+            for (const glm::dvec3& p : path.points) {
+                EXPECT_LE(std::fabs(p.z), 1.05 * stop) << "tau " << tau << ": no point is past the axial stop (one step's slack)";
+                EXPECT_LE(std::hypot(p.x, p.y), 1.05 * stop_r) << "tau " << tau << ": nor past the radial stop";
+            }
             double turned = 0.0;
             for (size_t k = 0; k + 1 < path.points.size(); ++k) {
                 const glm::dvec3 a = path.points[k], b = path.points[k + 1];
@@ -101,7 +105,7 @@ TEST(FlowMovieBlowupPaths, APathEndsAtTheAxialStopAfterAtMostTheTurnsAndKeepsAtM
             }
             EXPECT_LE(turned, 2.0 * options.max_turns * 6.2832 + 1.0) << "a path turns at most max_turns each way";
         }
-        EXPECT_LE(points, spade::render::kMaxFlowLineVertices / 2u) << "the whole frame is well inside the renderer's line budget";
+        EXPECT_LE(points + paths.size() * flow_movie::kBlowupTaperPieces, spade::render::kMaxFlowLineVertices) << "the whole frame, the taper pieces' shared joints included, is inside the renderer's line budget";
     }
 }
 

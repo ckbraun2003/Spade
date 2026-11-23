@@ -1,6 +1,16 @@
-// The blow-up illustration's paths (O186): STUB (RED). Declarations only, each returning nothing; the next commit is the implementation.
+// The blow-up illustration's paths (O186, re-founded on the announcement page's figure): streamlines of the library's leading field at one frame's tau, each point carrying the angular
+// rotation Omega = u_theta / r there, drawn as tapered ribbons coloured orange (faster rotation) to blue to teal (slower). A streamline of the FROZEN field at the frame's tau, not a particle path
+// of the unsteady flow (that cannot be followed to the singular time).
+//
+// SEEDS are placed in the similarity coordinates (X, eta), where the field has its form: q = tau / (1 - eta^2) at a seed (q - z^2 q^(2h) = tau with z = eta q^(1/2 - h) gives q (1 - eta^2) = tau), z = eta q^(1/2 - h),
+// r = sqrt(2 q X). The inward spiral and the axial flow live only where X < X_v (the field's U and V0 vanish beyond it), so the seeds are at X in (0, x_max) and near the mid-plane; a seed outside
+// that circles forever. Their azimuth is the golden angle and X and eta come from the golden-ratio sequence, so the set is the same on every run and every machine (no RNG).
+// TRACING is classic RK4 in arc length on dx/ds = u / |u| (the paper's frame (x1, x2, z)), forward and backward from each seed, in steps of a fraction of the local length scale sqrt(q); a leg ends at
+// |z| = stop_z core half-heights or r = stop_radius core radii, after max_turns turns about the axis, at max_steps, or where the velocity has no direction. A path keeps every n-th point, so that it has at most max_points.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -13,38 +23,218 @@
 namespace flow_movie {
 
 struct PathOptions {
-    uint32_t seeds = 120;
-    double x_max = 2.9;
-    double eta_max = 0.45;
-    double step = 0.02;
-    uint32_t max_steps = 60000;
-    double stop_z = 3.5;
-    double max_turns = 6.0;
-    uint32_t max_points = 1500;
+    uint32_t seeds = 160;         // the figure draws about 100 to 150 paths
+    double x_max = 2.9;           // seeds lie at X in (0, x_max): inside the core (X_v = 3), where the field has an inflow and an axial flow
+    double eta_max = 0.45;        // and at |eta| < eta_max: near the mid-plane, so the paths run out along the axis both ways
+    double step = 0.02;           // the RK4 step in arc length, in units of the local sqrt(q)
+    uint32_t max_steps = 60000;   // per direction
+    double stop_z = 1.5;          // a leg ends at |z| = stop_z core half-heights
+    double stop_radius = 1.5;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil)
+    double max_turns = 12.0;      // or after this many turns about the axis
+    uint32_t max_points = 1400;   // a path keeps at most this many points (render's line budget is 262144 vertices in all)
 };
 
 struct Path {
-    std::vector<glm::dvec3> points;
-    std::vector<double> omega;
-    std::size_t seed = 0;
+    std::vector<glm::dvec3> points;  // the paper's (x1, x2, z), the backward end first
+    std::vector<double> omega;       // u_theta / r at each point
+    std::size_t seed = 0;            // the seed's index in points
 };
 
+// Omega = u_theta / r = q^-(1 + h) F(X, eta): finite at the axis (F is finite at X = 0). The library's own pieces.
+[[nodiscard]] inline double angular_rotation(const spade::blowup_viz::Field& field, double r, double z, double tau) noexcept {
+    const spade::blowup_viz::Similarity s = field.similarity(r, z, tau);
+    return std::pow(s.q, -(1.0 + field.params().h)) * field.F(s.x, s.eta);
+}
+
+namespace detail {
+
+[[nodiscard]] inline glm::dvec3 unit_velocity(const spade::blowup_viz::Field& field, const glm::dvec3& p, double tau) noexcept {
+    const spade::blowup_viz::Vec3 v = field.velocity(p.x, p.y, p.z, tau);
+    const glm::dvec3 u(v.x, v.y, v.z);
+    const double n = glm::length(u);
+    return n > 0.0 ? u / n : glm::dvec3(0.0);
+}
+
+// One RK4 step of length ds (negative: backward) along u / |u|; false when the field has no direction there.
+[[nodiscard]] inline bool step(const spade::blowup_viz::Field& field, glm::dvec3& p, double ds, double tau) noexcept {
+    const glm::dvec3 k1 = unit_velocity(field, p, tau);
+    const glm::dvec3 k2 = unit_velocity(field, p + 0.5 * ds * k1, tau);
+    const glm::dvec3 k3 = unit_velocity(field, p + 0.5 * ds * k2, tau);
+    const glm::dvec3 k4 = unit_velocity(field, p + ds * k3, tau);
+    const glm::dvec3 d = (k1 + 2.0 * k2 + 2.0 * k3 + k4) * (ds / 6.0);
+    if (!(glm::dot(d, d) > 0.0)) return false;
+    p += d;
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+}  // namespace detail
+
+// The frame's paths at tau, one per seed.
+[[nodiscard]] inline std::vector<Path> blowup_paths(const spade::blowup_viz::Field& field, double tau, const PathOptions& o = {}) {
+    const double h = field.params().h;
+    const double z_stop = o.stop_z * field.extent(tau).core_half_height;
+    const double r_stop = o.stop_radius * field.extent(tau).core_radius;
+    const double golden = 0.6180339887498949;
+    const double angle = 2.399963229728653;  // the golden angle, radians
+    std::vector<Path> paths;
+    for (uint32_t i = 0; i < o.seeds; ++i) {
+        const double a = std::fmod((i + 0.5) * golden, 1.0), b = std::fmod((i + 0.5) * golden * golden + 0.37, 1.0);
+        const double x = o.x_max * a, eta = o.eta_max * (2.0 * b - 1.0);
+        const double q = tau / (1.0 - eta * eta);
+        const double z = eta * std::pow(q, 0.5 - h);
+        const double r = std::sqrt(2.0 * q * x);
+        const double phi = angle * i;
+        const glm::dvec3 seed(r * std::cos(phi), r * std::sin(phi), z);
+        Path path;
+        std::vector<glm::dvec3> full;
+        for (const double direction : {-1.0, 1.0}) {
+            std::vector<glm::dvec3> leg;
+            glm::dvec3 p = seed;
+            double turned = 0.0;
+            for (uint32_t s = 0; s < o.max_steps; ++s) {
+                const spade::blowup_viz::Similarity sim = field.similarity(std::hypot(p.x, p.y), p.z, tau);
+                if (!(sim.q > 0.0) || std::fabs(p.z) > z_stop || std::hypot(p.x, p.y) > r_stop) break;
+                const glm::dvec3 before = p;
+                if (!detail::step(field, p, direction * o.step * std::sqrt(sim.q), tau)) break;
+                turned += std::fabs(std::atan2(before.x * p.y - before.y * p.x, before.x * p.x + before.y * p.y));
+                if (turned > o.max_turns * 6.283185307179586) break;
+                leg.push_back(p);
+            }
+            if (direction < 0.0) {
+                full.assign(leg.rbegin(), leg.rend());
+                full.push_back(seed);
+                path.seed = full.size() - 1;
+            } else {
+                full.insert(full.end(), leg.begin(), leg.end());
+            }
+        }
+        if (full.size() < 2) continue;
+        const std::size_t stride = (full.size() + o.max_points - 1) / o.max_points;
+        for (std::size_t k = 0; k < full.size(); k += stride) path.points.push_back(full[k]);
+        if ((full.size() - 1) % stride != 0) path.points.push_back(full.back());
+        path.seed /= stride;
+        for (const glm::dvec3& p : path.points) path.omega.push_back(angular_rotation(field, std::hypot(p.x, p.y), p.z, tau));
+        paths.push_back(std::move(path));
+    }
+    return paths;
+}
+
+// ---- colour -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// The colour scale: Omega on a LOG axis from lo (teal) through blue to hi (orange), clamped outside.
 struct OmegaScale {
     double lo = 1.0;
     double hi = 10.0;
 };
 
+inline constexpr glm::vec3 kBlowupTeal{0.15f, 0.78f, 0.80f};
+inline constexpr glm::vec3 kBlowupBlue{0.17f, 0.38f, 0.85f};
+inline constexpr glm::vec3 kBlowupOrange{0.96f, 0.63f, 0.25f};
+
+[[nodiscard]] inline glm::vec3 omega_colour(double omega, const OmegaScale& scale) {
+    const double span = std::log10(scale.hi) - std::log10(scale.lo);
+    double t = span > 0.0 && omega > 0.0 ? (std::log10(omega) - std::log10(scale.lo)) / span : 0.0;
+    t = std::min(std::max(t, 0.0), 1.0);
+    const float u = static_cast<float>(t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5);
+    return t < 0.5 ? kBlowupTeal + (kBlowupBlue - kBlowupTeal) * u : kBlowupBlue + (kBlowupOrange - kBlowupBlue) * u;
+}
+
+// The film's FIXED scale: from the first frame's smallest Omega on any path to the last frame's largest (the axis value at the last tau).
+[[nodiscard]] inline OmegaScale film_omega_scale(const BlowupFilm& film, const PathOptions& o = {}) {
+    const spade::blowup_viz::Field field{film.params};
+    OmegaScale scale;
+    if (film.clock.frames == 0u) return scale;
+    double lo = 0.0;
+    for (const Path& p : blowup_paths(field, film.clock.tau_at(0u), o)) {
+        for (const double w : p.omega) lo = lo == 0.0 ? w : std::min(lo, w);
+    }
+    const double tau_last = film.clock.tau_at(film.clock.frames - 1u);
+    double hi = angular_rotation(field, 0.0, 0.0, tau_last);
+    for (const Path& p : blowup_paths(field, tau_last, o)) {
+        for (const double w : p.omega) hi = std::max(hi, w);
+    }
+    scale.lo = lo > 0.0 ? lo : 1.0;
+    scale.hi = hi > scale.lo ? hi : scale.lo * 10.0;
+    return scale;
+}
+
+// One frame's own scale: its smallest Omega on a path to its largest.
+[[nodiscard]] inline OmegaScale frame_omega_scale(const std::vector<Path>& paths) {
+    OmegaScale scale;
+    double lo = 0.0, hi = 0.0;
+    for (const Path& p : paths) {
+        for (const double w : p.omega) {
+            if (!(w > 0.0)) continue;
+            lo = lo == 0.0 ? w : std::min(lo, w);
+            hi = std::max(hi, w);
+        }
+    }
+    scale.lo = lo > 0.0 ? lo : 1.0;
+    scale.hi = hi > scale.lo ? hi : scale.lo * 10.0;
+    return scale;
+}
+
+// ---- drawing ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// The engine's point for the paper's (x1, x2, z): the swirl axis is +y, (x1, x2, z) = (x, -z, y); `zoom` is the physical length per world metre.
+[[nodiscard]] inline glm::vec3 blowup_world_point(const glm::dvec3& p, double zoom) { return glm::vec3(static_cast<float>(p.x / zoom), static_cast<float>(p.z / zoom), static_cast<float>(-p.y / zoom)); }
+
+// The radius, in world metres, of the sphere about the origin that holds every point of the paths.
+[[nodiscard]] inline double paths_radius(const std::vector<Path>& paths, double zoom) {
+    double radius = 0.0;
+    for (const Path& path : paths) {
+        for (const glm::dvec3& p : path.points) radius = std::max(radius, static_cast<double>(glm::length(blowup_world_point(p, zoom))));
+    }
+    return radius;
+}
+
 inline constexpr uint32_t kBlowupTaperPieces = 9;
 
-[[nodiscard]] inline double angular_rotation(const spade::blowup_viz::Field&, double, double, double) noexcept { return 0.0; }
-[[nodiscard]] inline std::vector<Path> blowup_paths(const spade::blowup_viz::Field&, double, const PathOptions& = {}) { return {}; }
-[[nodiscard]] inline glm::vec3 omega_colour(double, const OmegaScale&) { return glm::vec3(0.0f); }
-[[nodiscard]] inline OmegaScale film_omega_scale(const BlowupFilm&, const PathOptions& = {}) { return {}; }
-[[nodiscard]] inline OmegaScale frame_omega_scale(const std::vector<Path>&) { return {}; }
-[[nodiscard]] inline glm::vec3 blowup_world_point(const glm::dvec3&, double) { return glm::vec3(0.0f); }
-[[nodiscard]] inline double paths_radius(const std::vector<Path>&, double) { return 0.0; }
-[[nodiscard]] inline float ribbon_width(double, float) { return 0.0f; }
-[[nodiscard]] inline std::vector<spade::render::FlowPolyline> path_polylines(const std::vector<Path>&, const OmegaScale&, double, float) { return {}; }
-[[nodiscard]] inline std::vector<spade::render::FlowPolyline> axis_polylines(float, float, float) { return {}; }
+// A ribbon's width at t in [0, 1] along the path: pointed at both ends and widest in the middle (sin^0.6), as in the figure; max_px is its widest.
+[[nodiscard]] inline float ribbon_width(double t, float max_px) { return std::max(0.5f, max_px * static_cast<float>(std::pow(std::sin(3.141592653589793 * std::min(std::max(t, 0.0), 1.0)), 0.6))); }
+
+// Each path as kBlowupTaperPieces polylines (the renderer draws one width a polyline) of colour per point, joined at shared points, so the stroke tapers. `max_px` of the widest ribbon,
+// varied from path to path by the path's index (a fixed rule: 0.5 to 1 of max_px), so the paths read as ribbons of different widths.
+[[nodiscard]] inline std::vector<spade::render::FlowPolyline> path_polylines(const std::vector<Path>& paths, const OmegaScale& scale, double zoom, float max_px) {
+    std::vector<spade::render::FlowPolyline> lines;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const Path& path = paths[i];
+        const std::size_t n = path.points.size();
+        if (n < 2u) continue;
+        const float widest = max_px * (0.5f + 0.5f * static_cast<float>(std::fmod(static_cast<double>(i) * 0.6180339887498949, 1.0)));
+        for (uint32_t piece = 0; piece < kBlowupTaperPieces; ++piece) {
+            const std::size_t first = piece * (n - 1u) / kBlowupTaperPieces, last = (piece + 1u) * (n - 1u) / kBlowupTaperPieces;
+            if (last <= first) continue;
+            spade::render::FlowPolyline line;
+            for (std::size_t k = first; k <= last; ++k) {
+                line.points.push_back(blowup_world_point(path.points[k], zoom));
+                line.colours.push_back(omega_colour(path.omega[k], scale));
+            }
+            line.width_px = ribbon_width((piece + 0.5) / kBlowupTaperPieces, widest);
+            line.shading = spade::render::LineShading::gradient;
+            lines.push_back(std::move(line));
+        }
+    }
+    return lines;
+}
+
+// The axis: a thin grey line along +y from `below` to `above`, with an arrowhead at the top (the figure's axis).
+[[nodiscard]] inline std::vector<spade::render::FlowPolyline> axis_polylines(float below, float above, float head) {
+    const glm::vec3 grey(0.55f, 0.58f, 0.60f);
+    std::vector<spade::render::FlowPolyline> lines;
+    spade::render::FlowPolyline shaft;
+    shaft.points = {{0.0f, -below, 0.0f}, {0.0f, above, 0.0f}};
+    shaft.colours = {grey, grey};
+    shaft.width_px = 2.0f;
+    lines.push_back(shaft);
+    for (const float side : {-1.0f, 1.0f}) {
+        spade::render::FlowPolyline barb;
+        barb.points = {{0.0f, above, 0.0f}, {side * 0.35f * head, above - head, 0.0f}};
+        barb.colours = {grey, grey};
+        barb.width_px = 2.0f;
+        lines.push_back(barb);
+    }
+    return lines;
+}
 
 }  // namespace flow_movie

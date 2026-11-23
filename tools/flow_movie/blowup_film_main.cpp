@@ -29,6 +29,7 @@
 #include "blowup_gpu.hpp"
 #include "blowup_adapter.hpp"
 #include "blowup_look.hpp"
+#include "blowup_paths.hpp"
 #include "core/flow_volume.hpp"
 #include "core/fp16.hpp"
 #include "recorder.hpp"
@@ -52,6 +53,8 @@ struct Options {
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
     bool profile = false;      // --profile: no film; sqrt(Q) along a radial line at the last frame, by two difference steps (a diagnostic for the sheet's ripples)
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
+    bool volume_look = false;  // --volume-look: the earlier look (a sampled volume's Q-iso tubes) in place of the paths
+    bool frame_colour = false; // --frame-colour: each frame's colour scale is its own Omega range, not the film's one fixed log scale
     bool cpu_sample = false;   // --cpu-sample: sample every frame on the CPU (the reference) instead of the GPU pass
     bool alias_check = false;  // --alias-check: no film; report the sampled field against the analytic one in the blend region at the last strided frame and the film's last
     uint32_t width = 1920, height = 1080, fps = 30;
@@ -71,6 +74,72 @@ struct Options {
 }
 
 }  // namespace
+
+// The paths look (blowup_paths.hpp): each frame's streamlines as tapered ribbons on white, coloured by Omega = u_theta / r on the film's one fixed log scale (or, with --frame-colour, the frame's own).
+// The camera is fixed for the film: it fits the largest world radius of the first and the last frame's paths.
+[[nodiscard]] int run_paths(const Options& o, flow_movie::GlStage& stage, flow_movie::Clip& clip, const std::vector<uint32_t>& frames, uint32_t picture_rows) {
+    const spade::blowup_viz::Field field{o.film.params};
+    const flow_movie::PathOptions path_options;
+    const flow_movie::OmegaScale fixed = flow_movie::film_omega_scale(o.film, path_options);
+    double radius = 0.0;
+    for (const uint32_t k : {0u, o.film.clock.frames - 1u}) {
+        const double tau = o.film.clock.tau_at(k);
+        radius = std::max(radius, flow_movie::paths_radius(flow_movie::blowup_paths(field, tau, path_options), o.film.clock.zoom_at(tau)));
+    }
+    radius *= 1.05;
+    if (!(radius > 0.0)) {
+        std::fprintf(stderr, "spade_blowup_film: the first and the last frame have no paths to draw\n");
+        return 1;
+    }
+    const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
+    spade::render::Camera probe;
+    const float distance = flow_movie::blowup_camera_distance(static_cast<float>(radius), probe.fov_y_radians, aspect);
+    const float width_px = 12.0f * static_cast<float>(picture_rows) / 1080.0f;
+    std::printf("paths look: %zu seeds, world radius %.4f m, colour scale %s (Omega %.4g to %.4g)\n", static_cast<std::size_t>(path_options.seeds), radius, o.frame_colour ? "each frame's own" : "one fixed log scale", fixed.lo, fixed.hi);
+    uint32_t drawn = 0;
+    const auto t_start = std::chrono::steady_clock::now();
+    for (const uint32_t k : frames) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const double tau = o.film.clock.tau_at(k);
+        const double zoom = o.film.clock.zoom_at(tau);
+        const std::vector<flow_movie::Path> paths = flow_movie::blowup_paths(field, tau, path_options);
+        const flow_movie::OmegaScale scale = o.frame_colour ? flow_movie::frame_omega_scale(paths) : fixed;
+        spade::render::RenderScene scene;
+        scene.lighting.sky_zenith = glm::vec3(1.0f);
+        scene.lighting.sky_horizon = glm::vec3(1.0f);
+        scene.bounds = spade::render::Aabb{.min = glm::vec3(-static_cast<float>(radius)), .max = glm::vec3(static_cast<float>(radius))};
+        scene.flow_polylines = flow_movie::path_polylines(paths, scale, zoom, width_px);
+        for (spade::render::FlowPolyline& line : flow_movie::axis_polylines(static_cast<float>(radius), static_cast<float>(radius), 0.07f * static_cast<float>(radius))) scene.flow_polylines.push_back(std::move(line));
+        const auto t1 = std::chrono::steady_clock::now();
+        const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, 12.0f);
+        std::vector<uint8_t> picture;
+        if (auto ok = stage.draw(scene, camera, picture); !ok) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
+            return 1;
+        }
+        const auto t2 = std::chrono::steady_clock::now();
+        std::vector<uint8_t> frame = flow_movie::compose_frame(picture, o.width, picture_rows, o.height);
+        if (frame.empty() || !flow_movie::dim_rect(frame, o.width, o.height, flow_movie::kBlowupReadoutPanel, 0.1f)) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u: the picture is not %ux%u\n", k, o.width, picture_rows);
+            return 1;
+        }
+        const flow_movie::BlowupReadout readout = flow_movie::readout(o.film, k);
+        if (auto ok = clip.add_frame(frame, flow_movie::frame_captions(o.film.params.h, readout)); !ok) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
+            return 1;
+        }
+        ++drawn;
+        std::printf("frame %u tau %.10e paths %zu (Omega %.4g to %.4g on screen) trace %.2f s draw %.2f s\n", k, tau, paths.size(), scale.lo, scale.hi, std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
+        std::fflush(stdout);
+    }
+    auto finished = clip.finish();
+    if (!finished) {
+        std::fprintf(stderr, "spade_blowup_film: %s\n", finished.error().context.c_str());
+        return 1;
+    }
+    std::printf("%u frames in %.1f s on %s: %s\n", drawn, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count(), stage.device().c_str(), finished->filename().string().c_str());
+    return 0;
+}
 
 int main(int argc, char** argv) {
     Options o;
@@ -111,6 +180,10 @@ int main(int argc, char** argv) {
             o.profile = true;
         } else if (arg == "--stats") {
             o.stats = true;
+        } else if (arg == "--volume-look") {
+            o.volume_look = true;
+        } else if (arg == "--frame-colour") {
+            o.frame_colour = true;
         } else if (arg == "--cpu-sample") {
             o.cpu_sample = true;
         } else if (arg == "--alias-check") {
@@ -294,6 +367,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "spade_blowup_film: %s\n", clip.error().context.c_str());
         return 1;
     }
+
+    if (!o.volume_look) return run_paths(o, **stage, **clip, frames, picture_rows);
 
     // The sampling pass: the GPU's, in the stage's own GL context (the CPU library is the reference and stays behind --cpu-sample).
     std::unique_ptr<flow_movie::BlowupGpu> gpu;
