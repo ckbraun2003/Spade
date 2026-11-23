@@ -368,6 +368,9 @@ public:
         return -0.5 * tr2;
     }
 
+    // The angular velocity Omega = u_theta / r (the paper's F), finite on the axis. NaN for r < 0 or tau <= 0.
+    [[nodiscard]] double angular_velocity(double, double, double) const noexcept { return std::numeric_limits<double>::quiet_NaN(); }
+
     [[nodiscard]] GpuTables gpu_tables() const noexcept { return {d_table_, h_table_, kUMin, kUMax, kDu, kappa_nodes_, kappa_values_, p_}; }
 
     // The field's peaks over all space at tau (a maximum over the similarity coordinates, refined), for the readouts.

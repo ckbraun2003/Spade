@@ -664,3 +664,48 @@ TEST(BlowupViz, TheTablesAPortReadsAreTheLibrarysAndTheTwoReadRulesReproduceIt) 
         }
     }
 }
+
+// ===========================================================================
+// The angular velocity Omega = u_theta / r (the paper's F, its Section 7.1), the quantity the paper's page figure colours: finite on the axis, where
+// u_theta / r from velocity_cyl is 0 / 0.
+// ===========================================================================
+
+TEST(BlowupViz, TheAngularVelocityIsUThetaOverRAwayFromTheAxisAndTheLimitOnIt) {
+    for (const double h : {0.005, 0.1, 0.3}) {
+        const bv::Field f(bv::Params{.h = h});
+        for (const double tau : {1e-4, 1e-2, 0.3}) {
+            for (const double x : {0.05, 0.5, 1.5, 2.9, 3.5, 6.0, 40.0}) {
+                for (const double eta : {-0.8, 0.0, 0.5, 0.9}) {
+                    const Pt p = point_of(x, eta, tau, h);
+                    const double om = f.angular_velocity(p.r, p.z, tau);
+                    const double u = f.velocity_cyl(p.r, p.z, tau).theta;
+                    ASSERT_TRUE(std::isfinite(om)) << "h " << h << " tau " << tau << " X " << x << " eta " << eta;
+                    EXPECT_NEAR(om, u / p.r, 1e-13 * std::fabs(u / p.r)) << "h " << h << " tau " << tau << " X " << x << " eta " << eta;
+                    // the gradient's -u_theta / r entry is the same number with the opposite sign
+                    EXPECT_NEAR(om, -f.velocity_gradient_cyl(p.r, p.z, tau).rt, 1e-13 * std::fabs(om));
+                }
+            }
+        }
+        // on the axis: finite, positive, and the limit of u_theta / r (X^2 corrections at 1e-6 of the core radius are below 1e-11)
+        for (const double tau : {1e-4, 1e-2, 0.3}) {
+            for (const double eta : {-0.8, 0.0, 0.5, 0.9}) {
+                const Pt p = point_of(1.0, eta, tau, h);
+                const double axis = f.angular_velocity(0.0, p.z, tau);
+                ASSERT_TRUE(std::isfinite(axis));
+                EXPECT_GT(axis, 0.0);
+                const double r_small = 1e-6 * std::sqrt(2.0 * tau);
+                const double near_axis = f.velocity_cyl(r_small, p.z, tau).theta / r_small;
+                EXPECT_NEAR(axis, near_axis, 1e-9 * axis) << "h " << h << " tau " << tau << " eta " << eta;
+            }
+        }
+        // the exact scaling at a similarity point: Omega at tau / 10 with the radius times 10^-1/2 and the height times 10^-(1/2 - h) is 10^(1 + h) times larger
+        const double tau = 0.1;
+        const Pt a = point_of(1.3, 0.4, tau, h);
+        const Pt b = point_of(1.3, 0.4, tau / 10.0, h);
+        EXPECT_NEAR(f.angular_velocity(b.r, b.z, tau / 10.0) / f.angular_velocity(a.r, a.z, tau), std::pow(10.0, 1.0 + h), 1e-11 * std::pow(10.0, 1.0 + h));
+    }
+    const bv::Field f(bv::Params{.h = 0.01});
+    EXPECT_TRUE(std::isnan(f.angular_velocity(-1.0, 0.0, 0.1))) << "a negative radius is refused with NaN, as the others do";
+    EXPECT_TRUE(std::isnan(f.angular_velocity(1.0, 0.0, 0.0))) << "and a non-positive tau";
+    EXPECT_TRUE(std::isnan(f.angular_velocity(1.0, 0.0, -0.1)));
+}
