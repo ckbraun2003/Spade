@@ -25,6 +25,7 @@
 #include "blowup_captions.hpp"
 #include "blowup_chunks.hpp"
 #include "blowup_frames.hpp"
+#include "blowup_adapter.hpp"
 #include "blowup_look.hpp"
 #include "core/flow_volume.hpp"
 #include "core/fp16.hpp"
@@ -47,6 +48,7 @@ struct Options {
     uint32_t chunk_per = 0;    // --chunk-per N: the film is cut into chunks of at most N frames (blowup_chunks.hpp)
     int64_t chunk = -1;        // --chunk I: draw chunk I of the plan, to <out>/<its name>.mp4
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
+    bool profile = false;      // --profile: no film; sqrt(Q) along a radial line at the last frame, by two difference steps (a diagnostic for the sheet's ripples)
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
     bool alias_check = false;  // --alias-check: no film; report the sampled field against the analytic one in the blend region at the last strided frame and the film's last
     uint32_t width = 1920, height = 1080, fps = 30;
@@ -104,6 +106,8 @@ int main(int argc, char** argv) {
             o.chunk_per = static_cast<uint32_t>(v);
         } else if (arg == "--chunk" && value(v)) {
             o.chunk = static_cast<int64_t>(v);
+        } else if (arg == "--profile") {
+            o.profile = true;
         } else if (arg == "--stats") {
             o.stats = true;
         } else if (arg == "--alias-check") {
@@ -136,6 +140,37 @@ int main(int argc, char** argv) {
     if (o.stride == 0u) return usage("--stride must be at least 1");
     if (const std::string why = flow_movie::refusal(o.film, 0u); !why.empty()) return usage(why.c_str());
 
+    if (o.profile) {
+        const flow_movie::BlowupProvider provider{o.film.params};
+        const uint32_t k = o.film.clock.frames - 1u;
+        const double tau = o.film.clock.tau_at(k);
+        const double zoom = o.film.clock.zoom_at(tau);
+        const flow_movie::BlowupBox box = flow_movie::world_box(o.film);
+        const flow_movie::ScaledBlowup field(provider, zoom, o.film.value_scale);
+        const auto q_hat = [&](const glm::dvec3& p, double step) {
+            glm::dmat3 grad(0.0);
+            for (int c = 0; c < 3; ++c) {
+                glm::dvec3 d(0.0);
+                d[c] = step;
+                grad[c] = (field.velocity(p + d, tau) - field.velocity(p - d, tau)) / (2.0 * step);
+            }
+            double trace_g2 = 0.0;
+            for (int a = 0; a < 3; ++a) {
+                for (int b = 0; b < 3; ++b) trace_g2 += grad[b][a] * grad[a][b];
+            }
+            const double q = -0.5 * trace_g2;
+            return q >= 0.0 ? std::sqrt(q) : -std::sqrt(-q);
+        };
+        const double half_cell = 0.5 * static_cast<double>(box.cell);
+        std::printf("tau %.4e zoom %.4f cell %.5f world; x(world) swirl_speed qhat_halfcell qhat_small%s", tau, zoom, static_cast<double>(box.cell), "\n");
+        const double x_end = 0.5 * static_cast<double>(box.cell) * static_cast<double>(box.nx);
+        for (int i = 1; i <= 400; ++i) {
+            const double x = x_end * 0.5 * static_cast<double>(i) / 400.0;
+            const glm::dvec3 p(x, 0.0, 0.0);
+            std::printf("%.5f %.6g %.6g %.6g%s", x, glm::length(field.velocity(p, tau)), q_hat(p, half_cell), q_hat(p, 0.02 * half_cell), "\n");
+        }
+        return 0;
+    }
     if (o.stats) {
         // CPU only. Per sampled frame: the stored peaks (world units, times value_scale), the largest vorticity on each iso level of the ladder, and the cells above it; and the same for a level
         // FIXED IN PHYSICAL UNITS (0.1 of the first listed frame's peak), converted to this frame's world units by value_scale x zoom.
