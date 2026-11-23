@@ -39,3 +39,20 @@ Run 2026-11-23, release, MSVC; the first green attempt failed 3 of 14.
 "A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the similarity scalings and the far field are the paper's; the core is a stand-in; the leading field only; `h` above 0.01 is an exaggeration." Whenever `h` is above 0.01 the picture also carries, on screen, exactly: "stretch exaggerated; the construction's bound is h < 0.01". Nothing in the picture is a measurement, a simulation of Navier-Stokes, or a check of the paper.
 
 The film's on-screen card always carries "What it is" and "How to cite it" TOGETHER, never "What it is" alone, because that paragraph has no hedge of its own beyond the sentence that the claim is not verified here.
+
+## On-screen readout and scaling line
+
+The film prints these strings; a test pins them to this record. The numbers in the readout are this library's: `tau` and `s` from the film's clock, `peak_speed(tau)`, `extent(tau).core_radius` and `core_aspect(tau)`.
+
+Readout, four lines at the top left, the wording after each number fixed:
+
+- "tau = <tau>   s = -ln tau = <s>"
+- "peak swirl speed = <speed> (the construction's units: viscosity 1)"
+- "core radius = <radius> (the paper's units)"
+- "core half-height / radius = <aspect> (grows as tau^-h)"
+
+Scaling line, one line under the card, the two sentences separated by a space:
+
+"Surfaces at 50, 25 and 10% of each frame's peak; one colour scale for the whole film." "Numbers: the blowup_viz field library."
+
+One sentence of context: the picture's surfaces are per-frame fractions of that frame's own peak, so their shape alone does not show the growth; the colour map is one fixed scale for the whole film (its top is the last frame's peak vorticity, unclamped), and the readout numbers and the colour carry the growth.
