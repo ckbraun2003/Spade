@@ -334,6 +334,7 @@ add_executable(spade_tests
     test_openframe5f_build_table.cpp
     test_flow_movie_blowup.cpp
     test_flow_movie_blowup_adapter.cpp
+    test_flow_movie_blowup_clock.cpp
     test_flow_movie_particles.cpp
     test_flow_movie_stream.cpp
     test_flow_movie_box_down.cpp
