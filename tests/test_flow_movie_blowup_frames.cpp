@@ -23,7 +23,8 @@ namespace {
     return f;
 }
 
-[[nodiscard]] double speed_peak(const spade::FlowVolume& v) {
+// The peak speed of a sampled frame in physical units: the volume holds speeds times the film's value_scale.
+[[nodiscard]] double speed_peak(const spade::FlowVolume& v, double value_scale) {
     double peak = 0.0;
     const spade::FlowVolumeHeader& h = v.header;
     for (uint32_t k = 0; k < h.nz; ++k) {
@@ -37,7 +38,7 @@ namespace {
             }
         }
     }
-    return peak;
+    return peak / value_scale;
 }
 
 }  // namespace
@@ -101,11 +102,11 @@ TEST(FlowMovieBlowupFrames, ASampledFramesSpeedsArePhysicalAndItsGenerationIsFre
     ASSERT_TRUE(last.has_value()) << last.error().context;
     const flow_movie::BlowupReadout r0 = flow_movie::readout(f, 0), r30 = flow_movie::readout(f, 30);
     // 48 cells across 3 core radii at the first frame; the last frame's core is a sixth of that, so only a floor
-    EXPECT_GE(speed_peak(*first), 0.9 * r0.peak_speed);
-    EXPECT_LE(speed_peak(*first), 1.002 * r0.peak_speed);
-    EXPECT_GE(speed_peak(*last), 0.5 * r30.peak_speed);
-    EXPECT_LE(speed_peak(*last), 1.002 * r30.peak_speed) << "no cell is faster than the field";
-    EXPECT_GT(speed_peak(*last), 5.0 * speed_peak(*first)) << "the swirl is much faster at the last frame: the colour range is fixed, so the growth shows";
+    EXPECT_GE(speed_peak(*first, f.value_scale), 0.9 * r0.peak_speed);
+    EXPECT_LE(speed_peak(*first, f.value_scale), 1.002 * r0.peak_speed);
+    EXPECT_GE(speed_peak(*last, f.value_scale), 0.5 * r30.peak_speed);
+    EXPECT_LE(speed_peak(*last, f.value_scale), 1.002 * r30.peak_speed) << "no cell is faster than the field";
+    EXPECT_GT(speed_peak(*last, f.value_scale), 5.0 * speed_peak(*first, f.value_scale)) << "the swirl is much faster at the last frame: the colour range is fixed, so the growth shows";
     EXPECT_NE(first->generation, last->generation);
     EXPECT_EQ(first->header.nx, 48u);
     EXPECT_FLOAT_EQ(first->header.cell, last->header.cell) << "the camera and the box do not move";
@@ -130,4 +131,19 @@ TEST(FlowMovieBlowupFrames, AFrameOutsideTheFilmOrAnUnusableFilmIsRefusedByName)
     const auto params = flow_movie::sample_frame(f, 0);
     ASSERT_FALSE(params.has_value());
     EXPECT_NE(params.error().context.find("h must"), std::string::npos) << params.error().context;
+}
+
+TEST(FlowMovieBlowupFrames, TheLastFramesVorticityPassesHalfPrecisionAtUnitScaleAndTheDefaultScaleHoldsIt) {
+    flow_movie::BlowupFilm f = film();
+    f.value_scale = 1.0;
+    const auto unit = flow_movie::sample_frame(f, 30);
+    ASSERT_FALSE(unit.has_value()) << "the physical vorticity at tau = 1e-4 is past 65504";
+    EXPECT_NE(unit.error().context.find("half precision"), std::string::npos) << unit.error().context;
+    f.value_scale = 1.0 / 64.0;
+    const auto held = flow_movie::sample_frame(f, 30);
+    ASSERT_TRUE(held.has_value()) << held.error().context;
+    f.value_scale = 0.0;
+    const auto bad = flow_movie::sample_frame(f, 30);
+    ASSERT_FALSE(bad.has_value());
+    EXPECT_NE(bad.error().context.find("value_scale"), std::string::npos) << bad.error().context;
 }
