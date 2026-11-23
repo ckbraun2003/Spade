@@ -4,7 +4,7 @@ Physics realm, 2026-11-23 (O186, option A+ chosen by Cameron as O189). Code: `to
 
 ## What it is
 
-A picture of the swirl in OpenAI's reported finite-time blow-up construction for the idealised, forced, incompressible Navier-Stokes equations ("Finite time blowup for Navier-Stokes", 2026). **The paper's claim is OpenAI's and is not independently verified here**; this library does not check it, and a picture of the construction is not evidence for it. It is a SCALING ILLUSTRATION: the shape of the flow as the blow-up time is approached, drawn from the paper's own similarity structure.
+A picture of the swirl in OpenAI's reported finite-time blow-up construction for the forced, incompressible Navier-Stokes equations ("Finite time blowup for Navier-Stokes", 2026), drawn from the paper's own similarity structure at h = 0.005 with no vertical exaggeration, so the core barely lengthens (half-height / radius 0.73 to 0.76 from tau = 0.1 to 1e-4). **The paper's claim is OpenAI's and is not independently verified here**; this library does not check it, and a picture of the construction is not evidence for it.
 
 ## What is the paper's (exact in the code)
 
@@ -36,9 +36,11 @@ Run 2026-11-23, release, MSVC; the first green attempt failed 3 of 14.
 
 ## How to cite it
 
-"A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the similarity scalings and the far field are the paper's; the core is a stand-in; the leading field only; `h` above 0.01 is an exaggeration." Whenever `h` is above 0.01 the picture also carries, on screen, exactly: "stretch exaggerated; the construction's bound is h < 0.01". Nothing in the picture is a measurement, a simulation of Navier-Stokes, or a check of the paper.
+"A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the leading field only, no pulses, h = 0.005 (the construction's bound is h < 0.01). Colour is the angular velocity u_theta / r of the leading field (the paper's F, its Section 7.1), orange faster and teal slower; the paths are streamlines of each frame's instant, not particle paths. Unlike the paper's page figure, no path comes in from the outer skirts (the exterior is pure swirl) and the stand-in core has no axial flow on the axis."
 
-The film's on-screen card always carries "What it is" and "How to cite it" TOGETHER, never "What it is" alone, because that paragraph has no hedge of its own beyond the sentence that the claim is not verified here.
+Whenever `h` is above 0.01 the picture also carries, on screen, exactly: "stretch exaggerated; the construction's bound is h < 0.01". Nothing in the picture is a measurement, a simulation of Navier-Stokes, or a check of the paper.
+
+The film's on-screen card always carries "What it is" and "How to cite it" TOGETHER, never one alone: "What it is" holds the one statement that the claim is not verified here, and "How to cite it" holds what is and is not drawn.
 
 ## On-screen readout and scaling line
 
@@ -53,9 +55,15 @@ Readout, four lines at the top left, the wording after each number fixed:
 
 Scaling line, one line under the card, the two sentences separated by a space:
 
-"Surfaces at 50, 25 and 10% of each frame's peak; one colour scale for the whole film." "Numbers: the blowup_viz field library."
+"Streamlines of each frame's instant, coloured by angular velocity u_theta / r on one fixed log scale for the whole film." "Numbers: the blowup_viz field library."
 
-One sentence of context: the picture's surfaces are per-frame fractions of that frame's own peak, so their shape alone does not show the growth; the colour map is one fixed scale for the whole film (its top is the last frame's peak vorticity, unclamped), and the readout numbers and the colour carry the growth.
+One sentence of context: the colour scale is one fixed logarithmic scale of u_theta / r for the whole film (u_theta / r grows as tau^-(1 + h), about 1,000-fold from tau = 0.1 to 1e-4 on the axis at h = 0.005), so the colour moving from teal to orange is the growth; a still that puts a per-frame-peak scale beside it says so on the still.
+
+## The paper's own figures
+
+The paper (read 2026-11-23 for its figures and its wording of the quantity, from the announcement page's link) has no plot of a computed solution: its Figure 1 is a schematic of the central core at three times t1 < t2 < t3 (the region shrinks, "this difference is exaggerated in the schematic": the radius shrinks faster than the height), Figure 2 the oscillatory pulses (a schematic; not in this library), Figure 3 a radial-axial schematic and a pulse-amplitude plot, Figures 4 to 6 a stress-cone diagram and flow charts of the construction. The announcement page carries one figure, a diagram of a swirling vortex ("a snapshot of local incompressible motion; orange marks faster angular rotation, teal slower; the trajectories show inward spiralling and axial stretching"). The film follows that diagram's language from this library's leading field; it does not copy it. The paper's quantity is its angular velocity: Section 7.1 writes the base velocity as b e_r + V e_theta + G e_z and says "F = V / R ... Thus F is angular velocity"; in this library u_theta / r = q^-(1 + h) F(X, eta), finite on the axis (`Field::angular_velocity`, added with the film's re-founding).
+
+Two differences of the stand-in from the page's figure, both of which the card states. The exterior beyond X_v is pure swirl (U = V0 = 0, the paper's own exterior), so streamlines spiral inward and flow axially only inside r < sqrt(2 q X_v), 0.87 of the core radius; none come in from the outer skirts as the page's mid-plane ribbons do. And u_z is zero on the axis in the stand-in core (u_z ~ eta psi'(X) with psi'(0) = 0) where the paper's text describes axial outflow near the axis.
 
 ## The velocity gradient, the Q-criterion and the tables a port reads
 
