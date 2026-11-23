@@ -18,6 +18,7 @@
 
 #include <glm/glm.hpp>
 
+#include "blowup_alias.hpp"
 #include "blowup_captions.hpp"
 #include "blowup_frames.hpp"
 #include "q_look.hpp"
@@ -35,6 +36,7 @@ struct Options {
     flow_movie::BlowupFilm film;
     uint32_t stride = 1;
     uint32_t count = 0;  // 0: every strided frame
+    bool alias_check = false;  // --alias-check: no film; report the sampled field against the analytic one in the blend region at the last strided frame and the film's last
     uint32_t width = 1920, height = 1080, fps = 30;
     std::string ffmpeg = "ffmpeg";
 };
@@ -71,6 +73,8 @@ int main(int argc, char** argv) {
             o.ffmpeg = argv[++i];
         } else if (arg == "--frames" && value(v)) {
             o.film.clock.frames = static_cast<uint32_t>(v);
+        } else if (arg == "--alias-check") {
+            o.alias_check = true;
         } else if (arg == "--stride" && value(v)) {
             o.stride = static_cast<uint32_t>(v);
         } else if (arg == "--count" && value(v)) {
@@ -98,6 +102,22 @@ int main(int argc, char** argv) {
     if (o.out.empty()) return usage("--out DIR is required");
     if (o.stride == 0u) return usage("--stride must be at least 1");
     if (const std::string why = flow_movie::refusal(o.film, 0u); !why.empty()) return usage(why.c_str());
+
+    if (o.alias_check) {
+        // CPU only: Physics' warning is that a voxel coarser than about 0.05 sqrt(tau) aliases the blend region.
+        uint32_t last_strided = 0;
+        for (uint32_t k = 0; k < o.film.clock.frames; k += o.stride) last_strided = k;
+        for (const uint32_t k : {last_strided, o.film.clock.frames - 1u}) {
+            const auto r = flow_movie::alias_report(o.film, k);
+            if (!r) {
+                std::fprintf(stderr, "spade_blowup_film: %s\n", r.error().context.c_str());
+                return 1;
+            }
+            std::printf("alias frame %u tau %.4e cells %u cell(physical) %.4e = %.3f x the 0.05 sqrt(tau) limit; %u points in the blend region; worst speed error %.4f of the peak speed\n", r->frame,
+                        r->tau, o.film.cells, r->cell_physical, r->cell_over_limit, r->points, r->worst_speed_error);
+        }
+        return 0;
+    }
 
     const flow_movie::Encoder encoder{.ffmpeg = o.ffmpeg, .fps = o.fps, .width = o.width, .height = o.height};
     if (auto ok = flow_movie::check_ffmpeg(encoder); !ok) {
