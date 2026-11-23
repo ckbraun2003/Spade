@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,5 +58,19 @@ inline constexpr std::size_t kBlowupCaptionWidth = 110;  // characters a line (S
     }
     return captions;
 }
+
+// THE LAYOUT (O186, Oversight): both card paragraphs stay on screen on every frame and never cover the picture. The card is laid out in a BAND at the bottom of the frame, on black; the picture is
+// drawn in the frame above it, so the band's height is the card's lines times the recorder's line pitch (recorder.cpp write_ass: row -1 sits 30 px above the bottom, each row above it 42 px higher,
+// text about 36 px tall) plus a margin. STUB (RED): nothing here is written yet.
+inline constexpr uint32_t kBlowupLinePitch = 42;
+inline constexpr uint32_t kBlowupBottomMargin = 30;
+inline constexpr uint32_t kBlowupTextHeight = 36;
+inline constexpr uint32_t kBlowupBandGap = 10;  // black between the picture and the card's top line
+
+[[nodiscard]] inline std::size_t card_line_count(double) { return 0; }
+// The picture's height in a frame `frame_height` tall: everything above the band.
+[[nodiscard]] inline uint32_t picture_height(uint32_t frame_height, double) { return frame_height; }
+// The picture's rows on top of an opaque black band, `frame_height` rows in all; empty when the picture is not width x picture_height RGBA8.
+[[nodiscard]] inline std::vector<uint8_t> compose_frame(std::span<const uint8_t>, uint32_t, uint32_t, uint32_t) { return {}; }
 
 }  // namespace flow_movie
