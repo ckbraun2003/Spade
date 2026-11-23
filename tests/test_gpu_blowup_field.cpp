@@ -14,7 +14,10 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
+#include "../tools/flow_movie/blowup_frames.hpp"
 #include "../tools/flow_movie/blowup_gpu.hpp"
+#include "core/flow_volume.hpp"
+#include "core/fp16.hpp"
 
 namespace {
 
@@ -43,6 +46,11 @@ constexpr double kVelocityScaleFloor = 1.0e-3;
 // F itself, was wrong by up to 250% of |omega| there (omega_z = 2 q^-(A + 1/2) (F + X F_X) cancels by a factor of 1/h). A component's error is measured against |omega|, the vector's size, since
 // a component much smaller than |omega| is not asked for to its own relative precision.
 constexpr double kVorticityRelative = 5.0e-3;
+// The volume, per channel, against the CPU volume of the same frame: the largest difference over the box, in units of the CPU channel's largest magnitude. The texels are binary16 (half an ulp is 5e-4 of
+// a value, and the two paths may round a hair apart), the velocity and vorticity are the fp32 pieces above, and q_hat is a central difference of the fp32 velocity at half a cell.
+constexpr double kVolumeVelocityRelative = 4.0e-3;
+constexpr double kVolumeVorticityRelative = 6.0e-3;
+constexpr double kVolumeQHatRelative = 2.0e-2;
 
 class GpuBlowupField : public ::testing::Test {
   protected:
@@ -231,5 +239,46 @@ TEST_F(GpuBlowupField, TheVorticityMatchesTheCpuLibraryAtThePinnedPointsForBothH
             EXPECT_LE(dm, kVorticityRelative) << where << " |omega| gpu " << have.magnitude << " cpu " << magnitude;
         }
         std::printf("vorticity parity h %.3f over %zu points: worst omega_r %.3e, omega_theta %.3e, omega_z %.3e, |omega| %.3e (relative to |omega|)\n", h, points.size(), worst_r, worst_theta, worst_z, worst_mag);
+    }
+}
+
+TEST_F(GpuBlowupField, TheVolumeMatchesTheCpuSamplerOfTheSameFrame) {
+    flow_movie::BlowupFilm film;
+    film.clock.tau_first = 0.1;
+    film.clock.tau_last = 1.0e-4;
+    film.clock.frames = 7;
+    film.cells = 24;
+    const flow_movie::BlowupProvider provider{film.params};
+    auto gpu = flow_movie::BlowupGpu::create(loader(), provider.field());
+    ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
+    for (const uint32_t frame : {0u, 3u, 6u}) {
+        const double tau = film.clock.tau_at(frame);
+        const flow_movie::BlowupBox box = flow_movie::world_box(film);
+        const auto want = flow_movie::sample_frame(film, frame);
+        ASSERT_TRUE(want.has_value()) << want.error().context;
+        const auto got = (*gpu)->sample_volume(box, tau, film.clock.zoom_at(tau), film.value_scale);
+        ASSERT_TRUE(got.has_value()) << got.error().context;
+        EXPECT_EQ(got->header.nx, want->header.nx);
+        EXPECT_EQ(got->header.cell, want->header.cell);
+        EXPECT_EQ(got->header.origin, want->header.origin);
+        ASSERT_EQ(got->v.size(), want->v.size());
+        ASSERT_EQ(got->s.size(), want->s.size());
+        const struct { spade::FlowChannel channel; double tolerance; const char* name; } checks[] = {
+            {spade::kFlowU, kVolumeVelocityRelative, "u"}, {spade::kFlowV, kVolumeVelocityRelative, "v"}, {spade::kFlowW, kVolumeVelocityRelative, "w"},
+            {spade::kFlowVorticity, kVolumeVorticityRelative, "vorticity"}, {spade::kFlowQHat, kVolumeQHatRelative, "q_hat"}};
+        const size_t cells = want->v.size() / spade::kFlowHalvesPerCell;
+        for (const auto& check : checks) {
+            double largest = 0.0, worst = 0.0;
+            for (size_t cell = 0; cell < cells; ++cell) largest = std::max(largest, std::fabs(static_cast<double>(spade::fp16::to_f32(spade::flow_half(*want, cell, check.channel)))));
+            for (size_t cell = 0; cell < cells; ++cell) {
+                const double a = spade::fp16::to_f32(spade::flow_half(*got, cell, check.channel));
+                const double b = spade::fp16::to_f32(spade::flow_half(*want, cell, check.channel));
+                worst = std::max(worst, std::fabs(a - b));
+            }
+            EXPECT_LE(worst, check.tolerance * largest) << "frame " << frame << " channel " << check.name << ": worst difference " << worst << " against the CPU channel's largest " << largest;
+            EXPECT_NEAR(got->header.channel_max[check.channel], want->header.channel_max[check.channel], check.tolerance * largest) << "frame " << frame << " channel " << check.name << " header max";
+            EXPECT_NEAR(got->header.channel_min[check.channel], want->header.channel_min[check.channel], check.tolerance * largest) << "frame " << frame << " channel " << check.name << " header min";
+            std::printf("volume parity frame %u channel %-9s: worst %.3e of the channel's largest magnitude %.4g\n", frame, check.name, largest > 0.0 ? worst / largest : worst, largest);
+        }
     }
 }

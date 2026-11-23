@@ -16,6 +16,9 @@
 #include <glad/glad.h>
 
 #include "core/error.hpp"
+#include "core/flow_volume.hpp"
+#include "core/fp16.hpp"
+#include "blowup_field.hpp"
 #include "../blowup_viz/blowup_viz.hpp"
 
 #ifndef GL_COMPUTE_SHADER
@@ -106,6 +109,9 @@ class BlowupGpu {
 
     // The similarity coordinates of each (r, z, tau), computed in fp32 on the GPU (the inputs are fp32).
     [[nodiscard]] spade::Result<std::vector<GpuSimilarity>> similarity(const std::vector<std::array<float, 3>>& points);
+    // One frame's volume, as sample_blowup_volume makes it on the CPU (the same box, the same channels: u, v, w, |omega| and q_hat by central differences of the velocity at half a cell, in the provider's
+    // scaling: the velocity and vorticity times value_scale at the physical point p * zoom; the paper's (x1, x2, z) is this engine's (x, -z, y)), written as half-precision texels and read back whole.
+    [[nodiscard]] spade::Result<spade::FlowVolume> sample_volume(const BlowupBox& box, double tau, double zoom, double value_scale);
     // The velocity (cylindrical components) at each (r, z, tau).
     [[nodiscard]] spade::Result<std::vector<GpuVelocity>> velocity(const std::vector<std::array<float, 3>>& points);
     // The vorticity (cylindrical components and magnitude) at each (r, z, tau), by the library's chain rule with its 5-point stencils on the profile pieces.
@@ -121,7 +127,7 @@ class BlowupGpu {
     PfnDispatchCompute dispatch_ = nullptr;
     PfnMemoryBarrier barrier_ = nullptr;
     GLuint program_ = 0;
-    GLuint in_ = 0, out_ = 0, defect_ = 0, heat_ = 0, kappa_ = 0;
+    GLuint in_ = 0, out_ = 0, defect_ = 0, heat_ = 0, kappa_ = 0, volume_v_ = 0, volume_s_ = 0, flag_ = 0;
     spade::blowup_viz::Params params_;
     double inv_gamma_ = 1.0;  // 1 / Gamma(1 + h), the exterior's large-Z tail
 };
@@ -313,6 +319,8 @@ void main() {
         float tau = points[i].z;
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
+    } else if (mode == 4) {
+        result[i] = vec4(0.0);  // STUB (RED): the volume is not ported yet
     } else if (mode == 3) {
         float r = points[i].x;
         float z = points[i].y;
@@ -456,6 +464,21 @@ inline spade::Result<std::vector<GpuSimilarity>> BlowupGpu::similarity(const std
     if (!back) return std::unexpected(back.error());
     std::vector<GpuSimilarity> out(points.size());
     for (size_t i = 0; i < points.size(); ++i) out[i] = GpuSimilarity{(*back)[i][0], (*back)[i][1], (*back)[i][2]};
+    return out;
+}
+
+inline spade::Result<spade::FlowVolume> BlowupGpu::sample_volume(const BlowupBox& box, double, double, double) {
+    // STUB (RED): the right shape, all zeros.
+    spade::FlowVolume out;
+    out.header.origin = box.origin;
+    out.header.cell = box.cell;
+    out.header.nx = box.nx;
+    out.header.ny = box.ny;
+    out.header.nz = box.nz;
+    const size_t cells = size_t{box.nx} * box.ny * box.nz;
+    out.v.assign(cells * spade::kFlowHalvesPerCell, 0u);
+    out.s.assign(cells * spade::kFlowHalvesPerCell, 0u);
+    out.generation = spade::next_flow_generation();
     return out;
 }
 
