@@ -1753,3 +1753,68 @@ TEST(ImuContact, TwoBodiesThatCollideReadEqualAndOppositeReactions) {
     EXPECT_LT(t[0].peak.x, -1000.0f);
     EXPECT_GT(t[1].peak.x, 1000.0f);
 }
+
+// ---------------------------------------------------------------------------
+// THE IMU READS THE WHOLE INTERVAL, NOT ONE SUBSTEP OF IT (Interface's PX4 dry runs 3 and 4b, 2026-11-23).
+//
+// A flight computer integrates the accelerometer: dv = sum of (specific force + gravity) * the sample period. That is exact only if each sample is the
+// MEAN specific force over the interval it stands for (a real accelerometer low-passes before it samples; PX4 expects the integral of the interval).
+// A sample that is one substep's value, one in every rate_divider, loses an impact shorter than the interval whenever it falls on another substep,
+// and counts it rate_divider times over when it falls on the sampled one. Here: a ball falling onto a floor at 0.7 m/s (restitution 0, so it stops
+// dead), the IMU at rate_divider = substeps (one sample per step, 4 ms), the impact placed at each of the eight substeps of a step in turn. The velocity
+// the samples integrate to must be the velocity change the body had (0.7 m/s), within 5%, at every phase.
+// ---------------------------------------------------------------------------
+TEST(ImuContact, AnImpactShorterThanTheSampleIntervalIntegratesToTheVelocityItStopped) {
+    constexpr uint32_t kSubsteps = 8;
+    constexpr uint64_t kStepNs = 4'000'000;  // 4 ms a step, 0.5 ms a substep
+    constexpr float kSpeed = 0.7f;
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.0f, /*floor=*/true);
+    ASSERT_OK(set);
+    const glm::vec3 g = default_environment().gravity;
+
+    int wrong = 0;
+    std::string lines;
+    for (uint32_t phase = 0; phase < kSubsteps; ++phase) {
+        spade::Result<Simulation> sim = Simulation::create(*set, kStepNs, kSubsteps);
+        ASSERT_OK(sim);
+        const float h = sim->substep_h();
+        const float step_s = h * static_cast<float>(kSubsteps);
+        // The fall that reaches the floor, from 0.7 m/s down, in (32 + phase + 0.5) substeps: contact starts inside the substep numbered `phase`.
+        const float t = (32.0f + static_cast<float>(phase) + 0.5f) * h;
+        const float fall = kSpeed * t + 0.5f * (-g.y) * t * t;
+        BodySpawn spawn = unit_body();
+        spawn.pos = glm::vec3(0.0f, kBallRadius + fall, 0.0f);
+        spawn.vel = glm::vec3(0.0f, -kSpeed, 0.0f);
+        const spade::Result<BodyRef> body = sim->spawn(0, spawn);
+        ASSERT_OK(body);
+        ImuSensorSpawn imu_spawn{};
+        imu_spawn.rate_divider = kSubsteps;
+        const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+        ASSERT_OK(imu);
+        ASSERT_OK(sim->flush_structural());
+
+        const spade::Result<const spade::BodyState*> before = sim->body(*body);
+        ASSERT_OK(before);
+        const float v_start = (*before)->vel.y;
+        float integrated = 0.0f;  // sum of (specific force + gravity) * the step: what a flight computer's integral reads
+        SampleIndex since = 0;
+        std::vector<ImuSample> buffer(kRingDepth);
+        for (int k = 0; k < 20; ++k) {
+            ASSERT_OK(sim->step(1));
+            const spade::Result<ImuPoll> poll = sim->poll_imu(*imu, since, buffer);
+            ASSERT_OK(poll);
+            ASSERT_EQ(poll->samples.size(), 1u);
+            since = poll->next_since;
+            integrated += (poll->samples[0].accel.y + g.y) * step_s;
+        }
+        const spade::Result<const spade::BodyState*> after = sim->body(*body);
+        ASSERT_OK(after);
+        const float truth = (*after)->vel.y - v_start;
+        if (std::fabs(integrated - truth) > 0.05f * kSpeed) {
+            ++wrong;
+            lines += "\n  impact in substep " + std::to_string(phase) + ": the samples integrate to " + std::to_string(integrated) +
+                     " m/s, the body's velocity changed by " + std::to_string(truth) + " m/s";
+        }
+    }
+    EXPECT_EQ(wrong, 0) << "the IMU's integral must equal the velocity change at every phase of the impact within the step:" << lines;
+}
