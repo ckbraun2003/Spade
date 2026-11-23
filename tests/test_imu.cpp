@@ -1818,3 +1818,155 @@ TEST(ImuContact, AnImpactShorterThanTheSampleIntervalIntegratesToTheVelocityItSt
     }
     EXPECT_EQ(wrong, 0) << "the IMU's integral must equal the velocity change at every phase of the impact within the step:" << lines;
 }
+
+// ---------------------------------------------------------------------------
+// EACH SAMPLE IS THE MEAN OF THE SUBSTEPS IT STANDS FOR (the interval mean, exactly).
+//
+// One substep a step, so the test can read the state after every substep: the sample emitted at the end of an interval of N substeps must equal the mean
+// of those N substeps' values, per channel. The accelerometer's truth is BodyState::specific_force (the substep value the IMU pass reads), through a bounce
+// so it varies a great deal inside an interval; the gyro's is omega_body, set to a different rate before every substep so it too varies. The mean is
+// compared in fp32 within the rounding of summing N numbers, not bit for bit.
+// ---------------------------------------------------------------------------
+TEST(ImuInterval, TheAccelerometerSampleIsTheMeanOfTheSubstepsItStandsFor) {
+    constexpr uint32_t kDivider = 8;
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.5f, /*floor=*/true);
+    ASSERT_OK(set);
+    spade::Result<Simulation> sim = Simulation::create(*set, 1'000'000, 1);
+    ASSERT_OK(sim);
+    BodySpawn spawn = unit_body();
+    spawn.pos = glm::vec3(0.0f, 0.5f, 0.0f);
+    const spade::Result<BodyRef> body = sim->spawn(0, spawn);
+    ASSERT_OK(body);
+    ImuSensorSpawn imu_spawn{};
+    imu_spawn.rate_divider = kDivider;
+    const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+    ASSERT_OK(imu);
+    ASSERT_OK(sim->flush_structural());
+
+    std::vector<glm::vec3> truth;
+    std::vector<ImuSample> buffer(kRingDepth);
+    SampleIndex since = 0;
+    int compared = 0;
+    int wrong = 0;
+    std::string first;
+    for (int k = 0; k < 700; ++k) {
+        ASSERT_OK(sim->step(1));
+        const spade::Result<const spade::BodyState*> state = sim->body(*body);
+        ASSERT_OK(state);
+        truth.push_back((*state)->specific_force);
+        const spade::Result<ImuPoll> poll = sim->poll_imu(*imu, since, buffer);
+        ASSERT_OK(poll);
+        since = poll->next_since;
+        for (const ImuSample& sample : poll->samples) {
+            glm::vec3 mean(0.0f);
+            for (std::size_t i = truth.size() - kDivider; i < truth.size(); ++i) mean += truth[i];
+            mean /= static_cast<float>(kDivider);
+            ++compared;
+            if (glm::length(sample.accel - mean) > 1e-3f + 1e-5f * glm::length(mean)) {
+                if (wrong++ == 0) {
+                    first = "sample " + std::to_string(sample.index) + ": reads y " + std::to_string(sample.accel.y) + ", the mean of its " +
+                            std::to_string(kDivider) + " substeps is y " + std::to_string(mean.y);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(compared, 700 / static_cast<int>(kDivider));
+    EXPECT_EQ(wrong, 0) << wrong << " of " << compared << " samples are not their interval's mean; the first: " << first;
+}
+
+TEST(ImuInterval, TheGyroSampleIsTheMeanOfTheSubstepsItStandsFor) {
+    constexpr uint32_t kDivider = 8;
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.0f, /*floor=*/false);
+    ASSERT_OK(set);
+    spade::Result<Simulation> sim = Simulation::create(*set, 1'000'000, 1);
+    ASSERT_OK(sim);
+    const spade::Result<BodyRef> body = sim->spawn(0, unit_body());
+    ASSERT_OK(body);
+    ImuSensorSpawn imu_spawn{};
+    imu_spawn.rate_divider = kDivider;
+    const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+    ASSERT_OK(imu);
+    ASSERT_OK(sim->flush_structural());
+
+    std::vector<glm::vec3> truth;
+    std::vector<ImuSample> buffer(kRingDepth);
+    SampleIndex since = 0;
+    int compared = 0;
+    int wrong = 0;
+    std::string first;
+    for (int k = 0; k < 160; ++k) {
+        const spade::Result<const spade::BodyState*> now = sim->body(*body);
+        ASSERT_OK(now);
+        // a different rate every substep, with a jump in the middle of an interval: 0.1 rad/s a substep, 3 rad/s from substep 4 of each interval
+        const float z = 0.1f * static_cast<float>(k % 8) + (k % 8 >= 4 ? 3.0f : 0.0f);
+        ASSERT_OK(sim->set_body_state(*body, (*now)->pos, (*now)->orient, (*now)->vel, glm::vec3(0.0f, 0.0f, z)));
+        ASSERT_OK(sim->step(1));
+        const spade::Result<const spade::BodyState*> state = sim->body(*body);
+        ASSERT_OK(state);
+        truth.push_back((*state)->omega_body);
+        const spade::Result<ImuPoll> poll = sim->poll_imu(*imu, since, buffer);
+        ASSERT_OK(poll);
+        since = poll->next_since;
+        for (const ImuSample& sample : poll->samples) {
+            glm::vec3 mean(0.0f);
+            for (std::size_t i = truth.size() - kDivider; i < truth.size(); ++i) mean += truth[i];
+            mean /= static_cast<float>(kDivider);
+            ++compared;
+            if (glm::length(sample.gyro - mean) > 1e-4f) {
+                if (wrong++ == 0) {
+                    first = "sample " + std::to_string(sample.index) + ": gyro z " + std::to_string(sample.gyro.z) + ", the mean of its " + std::to_string(kDivider) +
+                            " substeps is z " + std::to_string(mean.z);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(compared, 160 / static_cast<int>(kDivider));
+    EXPECT_EQ(wrong, 0) << wrong << " of " << compared << " samples are not their interval's mean; the first: " << first;
+}
+
+// A snapshot taken in the MIDDLE of an interval must restore exactly: the accumulators are registered state. (Passes before the fix, and must keep passing
+// after it: it is the guard against an accumulator kept outside the snapshot.) Divider 10 at one substep a step, the world of Kat's C5 goldens.
+TEST(ImuInterval, ASnapshotTakenMidIntervalRestoresTheSamplesExactly) {
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.5f, /*floor=*/true);
+    ASSERT_OK(set);
+    const auto run = [&](bool snapshot_mid) -> std::vector<ImuSample> {
+        spade::Result<Simulation> sim = Simulation::create(*set, 1'000'000, 1);
+        EXPECT_TRUE(sim.has_value());
+        BodySpawn spawn = unit_body();
+        spawn.pos = glm::vec3(0.0f, 0.5f, 0.0f);
+        const spade::Result<BodyRef> body = sim->spawn(0, spawn);
+        ImuSensorSpawn imu_spawn{};
+        imu_spawn.rate_divider = 10;
+        const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+        EXPECT_TRUE(sim->flush_structural().has_value());
+        std::vector<ImuSample> all;
+        std::vector<ImuSample> buffer(kRingDepth);
+        SampleIndex since = 0;
+        const auto poll = [&] {
+            const spade::Result<ImuPoll> p = sim->poll_imu(*imu, since, buffer);
+            EXPECT_TRUE(p.has_value());
+            since = p->next_since;
+            all.insert(all.end(), p->samples.begin(), p->samples.end());
+        };
+        EXPECT_TRUE(sim->step(307).has_value());  // 7 substeps into the 31st interval
+        poll();
+        if (snapshot_mid) {
+            const spade::Result<SnapshotBlob> blob = sim->snapshot();
+            EXPECT_TRUE(blob.has_value());
+            EXPECT_TRUE(sim->step(150).has_value());  // wander off
+            EXPECT_TRUE(sim->restore(*blob).has_value());
+            since = static_cast<SampleIndex>(all.size());  // the restored ring holds the same samples
+        }
+        EXPECT_TRUE(sim->step(293).has_value());
+        poll();
+        return all;
+    };
+    const std::vector<ImuSample> straight = run(false);
+    const std::vector<ImuSample> restored = run(true);
+    ASSERT_EQ(straight.size(), restored.size());
+    int different = 0;
+    for (std::size_t i = 0; i < straight.size(); ++i) {
+        if (std::memcmp(&straight[i], &restored[i], sizeof(ImuSample)) != 0) ++different;
+    }
+    EXPECT_EQ(different, 0) << "samples that differ after a mid-interval snapshot and restore";
+}
