@@ -333,6 +333,48 @@ vec3 velocity_cyl(float r, float z, float tau) {
     return vec3(r > 0.0 ? x * v0 / r : 0.0, qa * e, qa * u_amp * eta * pp);
 }
 
+// The Q-criterion Q = -1/2 tr(G^2) from the analytic velocity gradient (the library's velocity_gradient_cyl: the paper's chain rule through q(z, tau) and eta = z q^-D, the profile pieces
+// differentiated by 5-point stencils), in the same fp32 form as vorticity_at: F = w g + F_b with w g differentiated by hand, so that no entry is a cancellation of near-equal terms.
+//   F = w g + F_b,  X F_X = -(1 + h) g w + X g w' + X F_b,X   (g' = -(1 + h) g / X),   (1 + h) F + X F_X = X g w' + (1 + h) F_b + X F_b,X
+float q_criterion_at(float r, float z, float tau) {
+    float q = solve_q(z, tau);
+    float eta = z * pow(q, -(0.5 - h));
+    float x = r * r / (2.0 * q);
+    float a = 0.5 + h;
+    float dd = 0.5 - h;
+    float l = 1.0 - 2.0 * h * eta * eta;
+    float qz = 2.0 * z * pow(q, 2.0 * h) / l;            // d q / d z at fixed tau
+    float ez = pow(q, -dd) - dd * eta * qz / q;           // d eta / d z
+    float ex = 1e-3 * (0.1 + x);
+    float ee = 1e-3;
+    float w = smooth_step((x - x_blend) / (x_b - x_blend));
+    float wp = step_deriv(x);
+    float g = w > 0.0 ? g_ext(x) : 0.0;
+    float fb = profile_fb(x, eta);
+    float fbx = (-profile_fb(x + 2.0 * ex, eta) + 8.0 * profile_fb(x + ex, eta) - 8.0 * profile_fb(x - ex, eta) + profile_fb(x - 2.0 * ex, eta)) / (12.0 * ex);
+    float fbe = (-profile_fb(x, eta + 2.0 * ee) + 8.0 * profile_fb(x, eta + ee) - 8.0 * profile_fb(x, eta - ee) + profile_fb(x, eta - 2.0 * ee)) / (12.0 * ee);
+    float f0 = g * w + fb;
+    float xfx = -(1.0 + h) * g * w + x * g * wp + x * fbx;
+    float s1 = x * g * wp + (1.0 + h) * fb + x * fbx;     // (1 + h) F + X F_X
+    float v0v = v0_at(x, eta);
+    float v0e = (-v0_at(x, eta + 2.0 * ee) + 8.0 * v0_at(x, eta + ee) - 8.0 * v0_at(x, eta - ee) + v0_at(x, eta - 2.0 * ee)) / (12.0 * ee);
+    float v0x = (-v0_at(x + 2.0 * ex, eta) + 8.0 * v0_at(x + ex, eta) - 8.0 * v0_at(x - ex, eta) + v0_at(x - 2.0 * ex, eta)) / (12.0 * ex);
+    float ux = (-u_at(x + 2.0 * ex, eta) + 8.0 * u_at(x + ex, eta) - 8.0 * u_at(x - ex, eta) + u_at(x - 2.0 * ex, eta)) / (12.0 * ex);
+    float sx = sqrt(2.0 * x);
+    float qa = pow(q, -a);
+    float qa2 = pow(q, -a - 0.5);
+    float g_rt = -qa2 * f0;                                // -u_theta / r
+    float g_tr = qa2 * (f0 + 2.0 * xfx);                   // d_r u_theta
+    float g_tz = qa * sx * (-(qz / q) * s1 + fbe * ez);    // d_z u_theta
+    float g_rr = (0.5 * v0v + x * v0x) / q;                // d_r u_r
+    float g_tt = v0v / (2.0 * q);                          // u_r / r
+    float g_rz = r / (2.0 * q) * (-(qz / q) * (x * v0x + v0v) + v0e * ez);  // d_z u_r
+    float g_zr = qa * ux * r / q;                          // d_r u_z
+    float g_zz = -(g_rr + g_tt);                           // incompressibility
+    float tr2 = g_rr * g_rr + g_tt * g_tt + g_zz * g_zz + 2.0 * (g_rt * g_tr + g_rz * g_zr);
+    return -0.5 * tr2;
+}
+
 // the engine-frame velocity at world point p, in the provider's scaling: the paper's (x1, x2, z) is the engine's (x, -z, y), the physical point is p * zoom, the value is times value_scale
 vec3 velocity_world(vec3 p) {
     vec3 ph = p * zoom;
@@ -398,7 +440,7 @@ void main() {
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
     } else if (mode == 5) {
-        result[i] = vec4(0.0);  // STUB (RED): the Q-criterion is not ported yet
+        result[i] = vec4(q_criterion_at(points[i].x, points[i].y, points[i].z), 0.0, 0.0, 0.0);
     } else if (mode == 3) {
         float r = points[i].x;
         float z = points[i].y;
