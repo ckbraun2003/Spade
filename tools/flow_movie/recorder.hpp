@@ -71,7 +71,7 @@ struct Caption {
     int row = 0;
     std::string text;  // UTF-8
     bool title = false;
-    bool large = false;  // a card row: 42 px regular at a 58 px pitch from y = 40, rows counting down from the top (an opening title card)
+    bool large = false;  // a card row: 48 px regular at a 66 px pitch from y = 40, rows counting down from the top (an opening title card)
 };
 
 struct Encoder {

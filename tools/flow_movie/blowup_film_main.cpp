@@ -51,7 +51,7 @@ struct Options {
     uint32_t chunk_per = 0;    // --chunk-per N: the film is cut into chunks of at most N frames (blowup_chunks.hpp)
     int64_t chunk = -1;        // --chunk I: draw chunk I of the plan, to <out>/<its name>.mp4
     bool card = false;         // --card: no drawing; write the opening title card (the record's two sections together) as <out>/card.mp4, --card-seconds long
-    double card_seconds = 9.0; // --card-seconds S: how long the opening card is held (about 9 s at 42 px reads on a phone); --join counts it in the frame check
+    double card_seconds = 9.0; // --card-seconds S: how long the opening card is held (about 9 s at 48 px reads on a phone); --join counts it in the frame check
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
     bool profile = false;      // --profile: no film; sqrt(Q) along a radial line at the last frame, by two difference steps (a diagnostic for the sheet's ripples)
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
@@ -332,7 +332,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "spade_blowup_film: %s\n", card.error().context.c_str());
             return 1;
         }
-        std::printf("opening card %s: %.1f s, %zu lines at 42 px\n", card->string().c_str(), o.card_seconds, flow_movie::opening_card_lines(o.film.params.h).size());
+        std::printf("opening card %s: %.1f s, %zu lines at 48 px\n", card->string().c_str(), o.card_seconds, flow_movie::opening_card_lines(o.film.params.h).size());
         return 0;
     }
 

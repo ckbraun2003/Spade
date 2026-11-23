@@ -53,8 +53,8 @@ inline constexpr std::size_t kBlowupCaptionWidth = 175;  // characters a line (S
 }
 
 // THE OPENING CARD (the lead, O186): the record's "What it is" and "How to cite it" TOGETHER (and the stretch label above the bound), shown as a title card at the film's start, not as a band on every
-// frame. Each paragraph wrapped to `width` characters (Segoe UI 42 at 1920 wide: about 88), one empty row between paragraphs.
-inline constexpr std::size_t kBlowupOpeningCardWidth = 88;
+// frame. Each paragraph wrapped to `width` characters (Segoe UI 48 at 1920 wide: about 16 px a character, 110 characters between the 40 px margins), one empty row between paragraphs.
+inline constexpr std::size_t kBlowupOpeningCardWidth = 110;
 [[nodiscard]] inline std::vector<std::string> opening_card_lines(double h, std::size_t width = kBlowupOpeningCardWidth) {
     std::vector<std::string> lines;
     const std::string card = blowup_card(h);
@@ -68,7 +68,7 @@ inline constexpr std::size_t kBlowupOpeningCardWidth = 88;
     return lines;
 }
 
-// The opening card's captions: large rows (42 px at a 58 px pitch from the top left), an empty paragraph-gap row skipped.
+// The opening card's captions: large rows (48 px at a 66 px pitch from the top left), an empty paragraph-gap row skipped.
 [[nodiscard]] inline std::vector<Caption> opening_card_captions(double h) {
     std::vector<Caption> captions;
     const std::vector<std::string> lines = opening_card_lines(h);

@@ -75,7 +75,7 @@ TEST(FlowMovieBlowupLayout, TheBandHoldsTheScalingLineAndTheStretchLabelAndTheyL
     }
 }
 
-TEST(FlowMovieBlowupLayout, TheOpeningCardIsTheRecordsTwoSectionsTogetherWrappedWithAGapAndFitsTheFrameAt42Px) {
+TEST(FlowMovieBlowupLayout, TheOpeningCardIsTheRecordsTwoSectionsTogetherWrappedWithAGapAndRunsTheFramesWidthAt48Px) {
     for (const double h : {0.005, 0.3}) {
         const std::vector<std::string> lines = flow_movie::opening_card_lines(h);
         ASSERT_FALSE(lines.empty()) << "h " << h;
@@ -90,7 +90,8 @@ TEST(FlowMovieBlowupLayout, TheOpeningCardIsTheRecordsTwoSectionsTogetherWrapped
         }
         EXPECT_EQ(text, want) << "every word of the card, in order, the paragraphs and the stretch label together (h " << h << ")";
         EXPECT_EQ(std::count(lines.begin(), lines.end(), std::string()), h > flow_movie::kBlowupConstructionBoundH ? 2 : 1) << "one empty row between the paragraphs (and one before the stretch label)";
-        EXPECT_LE(lines.size(), 17u) << "h " << h << ": 40 px + 58 px a row stays inside 1080";
+        EXPECT_GE(flow_movie::kBlowupOpeningCardWidth, 105u) << "the card runs the frame's width at 48 px (about 16 px a character, 1840 px between the 40 px margins), not a third of it";
+        EXPECT_LE(lines.size(), 13u) << "h " << h << ": 40 px + 66 px a row, 48 px tall, stays inside 1080 with room (it was 14 rows at 88 characters)";
     }
 }
 
