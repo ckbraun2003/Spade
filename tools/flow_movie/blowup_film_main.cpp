@@ -2,7 +2,7 @@
 // world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
 // peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
 //
-//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
 //                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
@@ -22,8 +22,9 @@
 
 #include "blowup_alias.hpp"
 #include "blowup_captions.hpp"
+#include "blowup_chunks.hpp"
 #include "blowup_frames.hpp"
-#include "q_look.hpp"
+#include "blowup_look.hpp"
 #include "core/flow_volume.hpp"
 #include "core/fp16.hpp"
 #include "recorder.hpp"
@@ -40,6 +41,10 @@ struct Options {
     flow_movie::BlowupFilm film;
     uint32_t stride = 1;
     uint32_t count = 0;  // 0: every strided frame
+    uint32_t first_frame = 0;  // the first frame drawn (not in a chunk run)
+    uint32_t chunk_per = 0;    // --chunk-per N: the film is cut into chunks of at most N frames (blowup_chunks.hpp)
+    int64_t chunk = -1;        // --chunk I: draw chunk I of the plan, to <out>/<its name>.mp4
+    bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
     bool alias_check = false;  // --alias-check: no film; report the sampled field against the analytic one in the blend region at the last strided frame and the film's last
     uint32_t width = 1920, height = 1080, fps = 30;
@@ -53,7 +58,7 @@ struct Options {
 }
 
 [[nodiscard]] int usage(const char* why) {
-    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
+    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
                          "                          [--zoom-exponent E] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
     return 1;
 }
@@ -78,6 +83,14 @@ int main(int argc, char** argv) {
             o.ffmpeg = argv[++i];
         } else if (arg == "--frames" && value(v)) {
             o.film.clock.frames = static_cast<uint32_t>(v);
+        } else if (arg == "--join") {
+            o.join = true;
+        } else if (arg == "--first-frame" && value(v)) {
+            o.first_frame = static_cast<uint32_t>(v);
+        } else if (arg == "--chunk-per" && value(v)) {
+            o.chunk_per = static_cast<uint32_t>(v);
+        } else if (arg == "--chunk" && value(v)) {
+            o.chunk = static_cast<int64_t>(v);
         } else if (arg == "--stats") {
             o.stats = true;
         } else if (arg == "--alias-check") {
@@ -173,34 +186,70 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "spade_blowup_film: %s\n", ok.error().context.c_str());
         return 77;
     }
-    auto stage = flow_movie::GlStage::create(o.width, o.height);
+    std::error_code made;
+    fs::create_directories(o.out, made);
+
+    // The frames this run draws, and the clip's name.
+    const std::vector<flow_movie::Chunk> plan = flow_movie::chunk_plan(o.film.clock.frames, o.chunk_per);
+    if (o.join) {
+        if (plan.empty()) return usage("--join needs --chunk-per N");
+        std::vector<fs::path> clips;
+        for (const flow_movie::Chunk& c : plan) {
+            clips.push_back(o.out / (flow_movie::chunk_name(c) + ".mp4"));
+            if (!fs::exists(clips.back())) {
+                std::fprintf(stderr, "spade_blowup_film: the chunk clip %s is missing\n", clips.back().string().c_str());
+                return 1;
+            }
+        }
+        const fs::path joined = o.out / "blowup.mp4";
+        if (auto ok = flow_movie::concatenate(encoder, clips, joined); !ok) {
+            std::fprintf(stderr, "spade_blowup_film: %s\n", ok.error().context.c_str());
+            return 1;
+        }
+        const auto info = flow_movie::probe_video(o.ffmpeg, joined);
+        if (!info) {
+            std::fprintf(stderr, "spade_blowup_film: %s\n", info.error().context.c_str());
+            return 1;
+        }
+        std::printf("joined %zu clips into %s: %ux%u, %u frames (the film has %u)\n", clips.size(), joined.filename().string().c_str(), info->width, info->height, info->frames, o.film.clock.frames);
+        return info->frames == o.film.clock.frames ? 0 : 1;
+    }
+    std::vector<uint32_t> frames;
+    std::string clip_name = "blowup";
+    if (o.chunk >= 0) {
+        if (plan.empty() || o.chunk >= static_cast<int64_t>(plan.size())) return usage("--chunk I needs --chunk-per N and an I inside the plan");
+        const flow_movie::Chunk& c = plan[static_cast<std::size_t>(o.chunk)];
+        for (uint32_t k = 0; k < c.count; ++k) frames.push_back(c.first + k);
+        clip_name = flow_movie::chunk_name(c);
+    } else {
+        for (uint32_t k = o.first_frame, n = 0; k < o.film.clock.frames && (o.count == 0u || n < o.count); k += o.stride, ++n) frames.push_back(k);
+    }
+    if (frames.empty()) return usage("no frames to draw");
+
+    // The picture is drawn above the card's band (blowup_captions.hpp), then padded with black to the frame.
+    const uint32_t picture_rows = flow_movie::picture_height(o.height, o.film.params.h);
+    if (picture_rows == 0u) return usage("the card does not fit in this frame height");
+    auto stage = flow_movie::GlStage::create(o.width, picture_rows);
     if (!stage) {
         std::fprintf(stderr, "spade_blowup_film: %s\n", stage.error().context.c_str());
         return stage.error().code == spade::Code::unavailable ? 77 : 1;
     }
-    std::error_code made;
-    fs::create_directories(o.out, made);
-    auto clip = flow_movie::Clip::open(encoder, o.out, "blowup");
+    auto clip = flow_movie::Clip::open(encoder, o.out, clip_name);
     if (!clip) {
         std::fprintf(stderr, "spade_blowup_film: %s\n", clip.error().context.c_str());
         return 1;
     }
 
-    // The colour is the vorticity on a range fixed for the whole film: the last frame's peak (stored times value_scale), so the growth shows.
-    flow_movie::QLook look;
-    look.vorticity_max = 1.0f;
-    look.vorticity_peak = static_cast<float>(flow_movie::readout(o.film, o.film.clock.frames - 1u).peak_vorticity * o.film.value_scale);
-
+    const flow_movie::BlowupLook look = flow_movie::film_look(o.film);
     const flow_movie::BlowupBox box = flow_movie::world_box(o.film);
     const float half = 0.5f * box.cell * static_cast<float>(box.nx);
-    const float aspect = static_cast<float>(o.width) / static_cast<float>(o.height);
+    const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
     spade::render::Camera probe;  // the default fov
     const float distance = flow_movie::web::fit_distance(half, probe.fov_y_radians, aspect, 1.15f);
 
     uint32_t drawn = 0;
     const auto t_start = std::chrono::steady_clock::now();
-    for (uint32_t k = 0; k < o.film.clock.frames; k += o.stride) {
-        if (o.count > 0u && drawn >= o.count) break;
+    for (const uint32_t k : frames) {
         const auto t0 = std::chrono::steady_clock::now();
         auto volume = flow_movie::sample_frame(o.film, k);
         if (!volume) {
@@ -209,26 +258,31 @@ int main(int argc, char** argv) {
         }
         const auto t1 = std::chrono::steady_clock::now();
         spade::render::RenderScene scene = flow_movie::black_scene(*volume);
-        std::vector<spade::render::IsoSurface> isos = flow_movie::q_isos(*volume, look);
+        std::vector<spade::render::IsoSurface> isos = flow_movie::blowup_isos(*volume, o.film, look, k);
         if (isos.empty()) {
             std::fprintf(stderr, "spade_blowup_film: frame %u has no Q above zero to draw\n", k);
             return 1;
         }
         scene.flow_layers.push_back(spade::render::FlowLayer{&*volume, {}, std::move(isos)});
         const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, 14.0f);
-        std::vector<uint8_t> rgba;
-        if (auto ok = (*stage)->draw(scene, camera, rgba); !ok) {
+        std::vector<uint8_t> picture;
+        if (auto ok = (*stage)->draw(scene, camera, picture); !ok) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
             return 1;
         }
         const auto t2 = std::chrono::steady_clock::now();
+        const std::vector<uint8_t> frame = flow_movie::compose_frame(picture, o.width, picture_rows, o.height);
+        if (frame.empty()) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u: the picture is not %ux%u\n", k, o.width, picture_rows);
+            return 1;
+        }
         const flow_movie::BlowupReadout readout = flow_movie::readout(o.film, k);
-        if (auto ok = (*clip)->add_frame(rgba, flow_movie::frame_captions(o.film.params.h, readout)); !ok) {
+        if (auto ok = (*clip)->add_frame(frame, flow_movie::frame_captions(o.film.params.h, readout)); !ok) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
             return 1;
         }
         ++drawn;
-        std::printf("frame %u tau %.4e sample %.2f s draw %.2f s\n", k, readout.tau, std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
+        std::printf("frame %u tau %.10e sample %.2f s draw %.2f s\n", k, readout.tau, std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
         std::fflush(stdout);
     }
     auto finished = (*clip)->finish();
