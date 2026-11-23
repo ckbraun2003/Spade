@@ -7,6 +7,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <mutex>
+#include <set>
+#include <thread>
 
 #include "../tools/flow_movie/blowup_field.hpp"
 #include "core/flow_volume.hpp"
@@ -79,4 +82,66 @@ TEST(FlowMovieBlowup, AValueBeyondHalfPrecisionIsRefusedByNameNotWrittenAsInfini
     const auto refused = flow_movie::sample_blowup_volume(Huge{}, box(), 0.5);
     ASSERT_FALSE(refused.has_value());
     EXPECT_NE(refused.error().context.find("half"), std::string::npos) << refused.error().context;
+}
+
+namespace {
+
+// A field that notes the threads it is called on, and (optionally) is not finite above a height.
+struct Noting {
+    mutable std::mutex lock;
+    mutable std::set<std::thread::id> threads;
+    double nan_above_z = 1.0e9;
+    glm::dvec3 velocity(const glm::dvec3& p, double) const {
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            threads.insert(std::this_thread::get_id());
+        }
+        if (p.z > nan_above_z) return glm::dvec3(std::nan(""), 0.0, 0.0);
+        return glm::dvec3(2.0 * p.z, 0.0, -2.0 * p.x);
+    }
+    double vorticity_magnitude(const glm::dvec3&, double) const { return 4.0; }
+};
+
+[[nodiscard]] flow_movie::BlowupBox uneven_box() {
+    flow_movie::BlowupBox b = box();
+    b.nz = 9;  // not a multiple of any thread count tried
+    return b;
+}
+
+}  // namespace
+
+TEST(FlowMovieBlowup, TheWorkIsSharedAcrossThreadsWhenAskedTo) {
+    if (std::thread::hardware_concurrency() < 2u) GTEST_SKIP() << "one hardware thread";
+    Noting one, four;
+    ASSERT_TRUE(flow_movie::sample_blowup_volume(one, uneven_box(), 0.5, 1u).has_value());
+    ASSERT_TRUE(flow_movie::sample_blowup_volume(four, uneven_box(), 0.5, 4u).has_value());
+    EXPECT_EQ(one.threads.size(), 1u) << "threads = 1 stays on the calling thread";
+    EXPECT_GE(four.threads.size(), 2u) << "threads = 4 uses more than one";
+}
+
+TEST(FlowMovieBlowup, EveryThreadCountGivesTheSameBitsAndTheSameRanges) {
+    const auto base = flow_movie::sample_blowup_volume(Rotation{}, uneven_box(), 0.5, 1u);
+    ASSERT_TRUE(base.has_value()) << base.error().context;
+    for (const unsigned n : {2u, 3u, 8u, 64u, 0u}) {
+        const auto got = flow_movie::sample_blowup_volume(Rotation{}, uneven_box(), 0.5, n);
+        ASSERT_TRUE(got.has_value()) << n;
+        EXPECT_EQ(got->v, base->v) << "threads " << n;
+        EXPECT_EQ(got->s, base->s) << "threads " << n;
+        for (uint32_t c = 0; c < spade::kFlowChannelCount; ++c) {
+            EXPECT_EQ(got->header.channel_min[c], base->header.channel_min[c]) << n << " " << c;
+            EXPECT_EQ(got->header.channel_max[c], base->header.channel_max[c]) << n << " " << c;
+        }
+    }
+}
+
+TEST(FlowMovieBlowup, TheRefusalNamesTheSameFirstBadCellWhateverTheThreadCount) {
+    Noting field;
+    field.nan_above_z = 0.0;  // every cell in the upper slabs is bad: the first in (k, j, i) order is the one named
+    const auto serial = flow_movie::sample_blowup_volume(field, uneven_box(), 0.5, 1u);
+    ASSERT_FALSE(serial.has_value());
+    for (const unsigned n : {2u, 4u, 9u, 0u}) {
+        const auto threaded = flow_movie::sample_blowup_volume(field, uneven_box(), 0.5, n);
+        ASSERT_FALSE(threaded.has_value()) << n;
+        EXPECT_EQ(threaded.error().context, serial.error().context) << "threads " << n;
+    }
 }

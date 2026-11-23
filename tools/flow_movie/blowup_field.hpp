@@ -32,7 +32,8 @@ struct BlowupBox {
 inline constexpr double kBlowupHalfMax = 65504.0;  // the largest finite binary16
 
 template <typename Provider>
-[[nodiscard]] spade::Result<spade::FlowVolume> sample_blowup_volume(const Provider& field, const BlowupBox& box, double tau) {
+[[nodiscard]] spade::Result<spade::FlowVolume> sample_blowup_volume(const Provider& field, const BlowupBox& box, double tau, unsigned threads = 0u) {
+    (void)threads;  // STUB (RED): serial
     const auto refuse = [](const std::string& why) { return std::unexpected(spade::Error{spade::Code::invalid_argument, "blowup field: " + why}); };
     if (!(std::isfinite(box.cell) && box.cell > 0.0f)) return refuse("the cell " + std::to_string(box.cell) + " m is not finite and > 0");
     if (box.nx == 0u || box.ny == 0u || box.nz == 0u) return refuse("a box dimension is zero");
