@@ -76,3 +76,9 @@ TEST(FlowMovieBlowupClock, AnUnusableClockIsRefusedByTheNameOfItsField) {
     c.zoom_exponent = -0.1;
     expect_refused(c, "zoom_exponent");
 }
+
+TEST(FlowMovieBlowupClock, TheDefaultZoomExponentIsTheRuledOne) {
+    // O186: the lead's ruling, 0.45 (a structure's on-screen radius falls as tau^(1/2 - 0.45) = tau^0.05, the shrink about 6.6x over the film at tau_first 0.1, tau_last 1e-4)
+    const flow_movie::BlowupClock c;
+    EXPECT_DOUBLE_EQ(c.zoom_exponent, 0.45);
+}
