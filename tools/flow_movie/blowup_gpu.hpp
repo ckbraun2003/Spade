@@ -63,17 +63,37 @@ class BlowupGpu {
 
 namespace blowup_gpu_detail {
 
-// STUB (RED): the shader writes zeros; the formulas are not ported yet.
-inline constexpr const char* kShader = R"GLSL(#version 430
+// The shader, in two parts: a header built at run time (the version line and the Newton count) and this body. fp32 throughout in this slice.
+inline constexpr const char* kShader = R"GLSL(
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer Points { vec4 points[]; };
 layout(std430, binding = 1) writeonly buffer Result { vec4 result[]; };
 uniform float h;
 uniform uint count;
+
+// root of q - z^2 q^(2h) = tau with q > |z|^(1/D): the library's solve_q, Newton from its monotone start, a fixed count of steps
+float solve_q(float z, float tau) {
+    float z2 = z * z;
+    float q = (z == 0.0 ? 0.0 : pow(abs(z), 1.0 / (0.5 - h))) + tau / (1.0 - 2.0 * h);
+    for (int i = 0; i < NEWTON; ++i) {
+        float qp = pow(q, 2.0 * h);
+        float g = q - z2 * qp - tau;
+        float gp = 1.0 - 2.0 * h * z2 * qp / q;
+        q -= g / gp;
+    }
+    return q;
+}
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= count) return;
-    result[i] = vec4(0.0);
+    float r = points[i].x;
+    float z = points[i].y;
+    float tau = points[i].z;
+    float q = solve_q(z, tau);
+    float eta = z * pow(q, -(0.5 - h));
+    float x = r * r / (2.0 * q);
+    result[i] = vec4(q, eta, x, 0.0);
 }
 )GLSL";
 
@@ -88,8 +108,9 @@ inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader load
         return std::unexpected(spade::Error{spade::Code::unavailable, "BlowupGpu: this GL context has no compute shaders (glDispatchCompute / glMemoryBarrier not found)"});
     }
     const GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
-    const char* source = blowup_gpu_detail::kShader;
-    glShaderSource(shader, 1, &source, nullptr);
+    const std::string header = "#version 430\n#define NEWTON " + std::to_string(kBlowupGpuNewtonIterations) + "\n";
+    const char* sources[2] = {header.c_str(), blowup_gpu_detail::kShader};
+    glShaderSource(shader, 2, sources, nullptr);
     glCompileShader(shader);
     GLint ok = GL_FALSE;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
