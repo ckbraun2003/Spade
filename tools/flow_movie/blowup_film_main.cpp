@@ -7,6 +7,7 @@
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
 // What the picture is, and is not: docs/design/physics/records/2026-11-23-blowup-scaling-illustration.md. It is a scaling illustration, not a simulation and not a check of the paper.
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -22,6 +24,8 @@
 #include "blowup_captions.hpp"
 #include "blowup_frames.hpp"
 #include "q_look.hpp"
+#include "core/flow_volume.hpp"
+#include "core/fp16.hpp"
 #include "recorder.hpp"
 #include "render/flow_render.hpp"
 #include "views.hpp"
@@ -36,6 +40,7 @@ struct Options {
     flow_movie::BlowupFilm film;
     uint32_t stride = 1;
     uint32_t count = 0;  // 0: every strided frame
+    bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
     bool alias_check = false;  // --alias-check: no film; report the sampled field against the analytic one in the blend region at the last strided frame and the film's last
     uint32_t width = 1920, height = 1080, fps = 30;
     std::string ffmpeg = "ffmpeg";
@@ -73,6 +78,8 @@ int main(int argc, char** argv) {
             o.ffmpeg = argv[++i];
         } else if (arg == "--frames" && value(v)) {
             o.film.clock.frames = static_cast<uint32_t>(v);
+        } else if (arg == "--stats") {
+            o.stats = true;
         } else if (arg == "--alias-check") {
             o.alias_check = true;
         } else if (arg == "--stride" && value(v)) {
@@ -102,6 +109,48 @@ int main(int argc, char** argv) {
     if (o.out.empty()) return usage("--out DIR is required");
     if (o.stride == 0u) return usage("--stride must be at least 1");
     if (const std::string why = flow_movie::refusal(o.film, 0u); !why.empty()) return usage(why.c_str());
+
+    if (o.stats) {
+        // CPU only. Per sampled frame: the stored peaks (world units, times value_scale), the largest vorticity on each iso level of the ladder, and the cells above it; and the same for a level
+        // FIXED IN PHYSICAL UNITS (0.1 of the first listed frame's peak), converted to this frame's world units by value_scale x zoom.
+        double ref_physical_level = 0.0;
+        uint32_t listed = 0;
+        for (uint32_t k = 0; k < o.film.clock.frames; k += o.stride, ++listed) {
+            if (o.count > 0u && listed >= o.count) break;
+            const auto v = flow_movie::sample_frame(o.film, k);
+            if (!v) {
+                std::fprintf(stderr, "spade_blowup_film: frame %u: %s%s", k, v.error().context.c_str(), "\n");
+                return 1;
+            }
+            const double tau = o.film.clock.tau_at(k);
+            const double zoom = o.film.clock.zoom_at(tau);
+            const double q_peak = v->header.channel_max[spade::kFlowQHat];
+            if (listed == 0u) ref_physical_level = 0.1 * q_peak / (o.film.value_scale * zoom);
+            const double fixed_world = ref_physical_level * o.film.value_scale * zoom;
+            std::printf("frame %u tau %.4e zoom %.4f q_peak %.4g vort_peak %.4g (stored, world)%s", k, tau, zoom, q_peak, static_cast<double>(v->header.channel_max[spade::kFlowVorticity]), "\n");
+            const std::vector<std::pair<std::string, double>> levels = {{"0.50 q_peak", 0.5 * q_peak}, {"0.25 q_peak", 0.25 * q_peak}, {"0.10 q_peak", 0.1 * q_peak}, {"fixed physical", fixed_world}};
+            for (const auto& [name, level] : levels) {
+                double vort_max = 0.0;
+                std::uint64_t cells = 0;
+                const spade::FlowVolumeHeader& h = v->header;
+                for (uint32_t kk = 0; kk < h.nz; ++kk) {
+                    for (uint32_t jj = 0; jj < h.ny; ++jj) {
+                        for (uint32_t ii = 0; ii < h.nx; ++ii) {
+                            const std::size_t c = spade::flow_cell_index(h, ii, jj, kk);
+                            const double q = static_cast<double>(spade::fp16::to_f32(spade::flow_half(*v, c, spade::kFlowQHat)));
+                            if (q < level) continue;
+                            ++cells;
+                            vort_max = std::max(vort_max, static_cast<double>(spade::fp16::to_f32(spade::flow_half(*v, c, spade::kFlowVorticity))));
+                        }
+                    }
+                }
+                std::printf("  level %-15s %.4g: %llu cells above, largest vorticity there %.4g (%.3f of vort_peak)%s", name.c_str(), level, static_cast<unsigned long long>(cells), vort_max,
+                            vort_max / static_cast<double>(v->header.channel_max[spade::kFlowVorticity]), "\n");
+            }
+            std::fflush(stdout);
+        }
+        return 0;
+    }
 
     if (o.alias_check) {
         // CPU only: Physics' warning is that a voxel coarser than about 0.05 sqrt(tau) aliases the blend region.
