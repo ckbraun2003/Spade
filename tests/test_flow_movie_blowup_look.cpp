@@ -50,17 +50,23 @@ struct Counts {
 
 }  // namespace
 
-TEST(FlowMovieBlowupLook, TheColourTopIsAFractionOfTheLastFramesPeakAndItsCoreTubeReachesIt) {
+TEST(FlowMovieBlowupLook, TheColourTopIsTheLastFramesPeakVorticityNothingClampsAndTheSkirtsReachNearIt) {
     const flow_movie::BlowupFilm f = small_film();
     const flow_movie::BlowupLook look = flow_movie::film_look(f);
     const flow_movie::BlowupReadout last = flow_movie::readout(f, f.clock.frames - 1u);
-    EXPECT_NEAR(look.vorticity_top, flow_movie::kBlowupColourTopFraction * last.peak_vorticity * f.value_scale, 1e-5 * look.vorticity_top);
+    EXPECT_DOUBLE_EQ(flow_movie::kBlowupColourTopFraction, 1.0) << "the map's top is the final frame's peak (the line on screen says one colour scale for the whole film)";
+    EXPECT_NEAR(look.vorticity_top, last.peak_vorticity * f.value_scale, 1e-5 * look.vorticity_top);
     ASSERT_GT(look.vorticity_top, 0.0f);
     const auto volume = flow_movie::sample_frame(f, f.clock.frames - 1u);
     ASSERT_TRUE(volume.has_value()) << volume.error().context;
-    const Counts tube = above_level(*volume, 0.5 * volume->header.channel_max[spade::kFlowQHat]);
-    EXPECT_GE(tube.vorticity_max, look.vorticity_top) << "the last frame's top tube reaches the map's top colour";
-    EXPECT_LT(tube.vorticity_max, 1.05 * last.peak_vorticity * f.value_scale);
+    const double q_peak = volume->header.channel_max[spade::kFlowQHat];
+    const Counts tube = above_level(*volume, 0.5 * q_peak);
+    const Counts skirt = above_level(*volume, 0.1 * q_peak);
+    // no tube is clamped to the top colour (nothing past the map's top), the core tube sits in the upper half of the map and the outer skirts near its top: the last frame uses the range
+    EXPECT_LE(skirt.vorticity_max, 1.001 * look.vorticity_top) << "no surface is past the map's top";
+    EXPECT_GE(skirt.vorticity_max, 0.8 * look.vorticity_top);
+    EXPECT_GE(tube.vorticity_max, 0.5 * look.vorticity_top);
+    EXPECT_LE(tube.vorticity_max, skirt.vorticity_max);
     // the same look for the same film, however it is asked (a chunk asks again)
     const flow_movie::BlowupLook again = flow_movie::film_look(f);
     EXPECT_EQ(again.vorticity_top, look.vorticity_top);
