@@ -311,6 +311,10 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "spade_blowup_film: frame %u has no Q above zero to draw\n", k);
             return 1;
         }
+        if (flow_movie::touches_box_face(*volume, isos.back().value)) {  // never draw a frame the sampled box cuts (O167)
+            std::fprintf(stderr, "spade_blowup_film: frame %u: the lowest tube reaches the sampled box's face, so the picture would be cut; the box margin must be larger\n", k);
+            return 1;
+        }
         scene.flow_layers.push_back(spade::render::FlowLayer{&*volume, {}, std::move(isos)});
         const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, 14.0f);
         std::vector<uint8_t> picture;

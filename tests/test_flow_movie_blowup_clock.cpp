@@ -34,7 +34,8 @@ TEST(FlowMovieBlowupClock, TimeIsUniformInMinusLogTauAndRunsFromTheFirstTauToThe
 }
 
 TEST(FlowMovieBlowupClock, ThePartialZoomMakesTheCoreShrinkAsTauToTheQuarterOnScreen) {
-    const flow_movie::BlowupClock c = clock_of(301);
+    flow_movie::BlowupClock c = clock_of(301);
+    c.zoom_exponent = 0.25;  // the mechanism at a quarter (the default is the ruled 0.45, pinned below)
     EXPECT_DOUBLE_EQ(c.zoom_at(0.1), 1.0);
     EXPECT_NEAR(c.zoom_at(1.0e-4), std::pow(1.0e-3, 0.25), 1e-12);
     // a core of physical radius sqrt(2 tau X_b) on screen is that over the zoom, so it scales as tau^(1/2 - 1/4) = tau^(1/4)
@@ -78,7 +79,8 @@ TEST(FlowMovieBlowupClock, AnUnusableClockIsRefusedByTheNameOfItsField) {
 }
 
 TEST(FlowMovieBlowupClock, TheDefaultZoomExponentIsTheRuledOne) {
-    // O186: the lead's ruling, 0.45 (a structure's on-screen radius falls as tau^(1/2 - 0.45) = tau^0.05, the shrink about 6.6x over the film at tau_first 0.1, tau_last 1e-4)
-    const flow_movie::BlowupClock c;
-    EXPECT_DOUBLE_EQ(c.zoom_exponent, 0.45);
+    // O186: the lead's ruling, 0.45: a structure's on-screen radius falls as tau^(1/2 - 0.45) = tau^0.05, so over the film (tau_first 0.1 to tau_last 1e-4) to (1e-3)^0.05 = 0.708 of its first size
+    const flow_movie::BlowupClock film;
+    EXPECT_NEAR(std::pow(1.0e-3, 0.5 - film.zoom_exponent), 0.7079, 1e-4);
+    EXPECT_DOUBLE_EQ(film.zoom_exponent, 0.45);
 }
