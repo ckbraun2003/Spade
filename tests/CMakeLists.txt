@@ -133,6 +133,7 @@ add_executable(spade_tests
     test_airflow_blade.cpp
     test_airflow_bemt_uiuc.cpp
     test_airflow_line.cpp
+    test_airflow_line_aperture.cpp
     test_airflow_line_v2.cpp
     test_airflow_line_torque_gap.cpp
     test_airflow_line_tip.cpp
@@ -148,6 +149,8 @@ add_executable(spade_tests
     test_rotor.cpp
     test_rotor_wake.cpp
     test_motor.cpp
+    test_blowup_viz.cpp
+    test_rotor_frequencies.cpp
     test_battery.cpp
     test_propeller.cpp
     test_composite_inertia.cpp
@@ -317,6 +320,10 @@ add_executable(spade_tests
     test_flow_movie_look.cpp
     test_flow_movie_materials.cpp
     test_flow_movie_build_parts.cpp
+    test_fc_host_lockstep.cpp
+    test_fc_host_trace.cpp
+    test_fc_host_boot.cpp
+    test_fc_host_run_record.cpp
     test_fc_link_mavlink.cpp
     test_fc_link_frames.cpp
     test_fc_link_px4.cpp
@@ -772,6 +779,7 @@ target_link_libraries(spade_tests PRIVATE
     spade::physics
     spade::vehicles
     spade::sim
+    spade_fc_host
     spade_fc_link
     spade_warnings
     spade_fp_strict
