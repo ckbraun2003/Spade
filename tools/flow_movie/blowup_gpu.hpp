@@ -102,7 +102,7 @@ class BlowupGpu {
 
     // The similarity coordinates of each (r, z, tau), computed in fp32 on the GPU (the inputs are fp32).
     [[nodiscard]] spade::Result<std::vector<GpuSimilarity>> similarity(const std::vector<std::array<float, 3>>& points);
-    // One frame's volume, as sample_blowup_volume makes it on the CPU (the same box, the same channels: u, v, w, |omega| and q_hat by central differences of the velocity at half a cell, in the provider's
+    // One frame's volume, as sample_blowup_volume makes it on the CPU (the same box, the same channels: u, v, w, |omega| and q_hat from the analytic Q-criterion, in the provider's
     // scaling: the velocity and vorticity times value_scale at the physical point p * zoom; the paper's (x1, x2, z) is this engine's (x, -z, y)), written as half-precision texels and read back whole.
     [[nodiscard]] spade::Result<spade::FlowVolume> sample_volume(const BlowupBox& box, double tau, double zoom, double value_scale);
     // The Q-criterion, Q = -1/2 tr(G^2) of the velocity gradient, at each (r, z, tau): the library's analytic gradient (the paper's chain rule through q(z, tau) and eta, no difference of the velocity).
@@ -406,19 +406,11 @@ void main() {
         uint ck = i / (vol_n.x * vol_n.y);
         vec3 p = vol_origin + vol_cell * (vec3(ci, cj, ck) + 0.5);
         vec3 u = velocity_world(p);
-        float step_ = 0.5 * vol_cell;
-        mat3 grad;  // grad[c][a] = d u_a / d x_c by central differences of the field itself
-        for (int c = 0; c < 3; ++c) {
-            vec3 d = vec3(0.0);
-            d[c] = step_;
-            grad[c] = (velocity_world(p + d) - velocity_world(p - d)) / (2.0 * step_);
-        }
-        float trace_g2 = 0.0;  // Q = -1/2 tr(G^2), G_ab = d u_a / d x_b = grad[b][a]
-        for (int a = 0; a < 3; ++a) {
-            for (int b = 0; b < 3; ++b) trace_g2 += grad[b][a] * grad[a][b];
-        }
-        float q = -0.5 * trace_g2;
-        float q_hat = q >= 0.0 ? sqrt(q) : -sqrt(-q);
+        // q_hat = sign(Q) sqrt|Q| from the analytic Q-criterion at the physical point; a gradient in world metres is zoom times the physical one and the values are value_scale times the physical
+        // ones, so q_hat is value_scale zoom times the physical q_hat
+        vec3 ph = p * zoom;
+        float q = q_criterion_at(sqrt(ph.x * ph.x + ph.z * ph.z), ph.y, frame_tau);
+        float q_hat = value_scale * zoom * (q >= 0.0 ? sqrt(q) : -sqrt(-q));
         float vort = vorticity_magnitude_world(p);
         bool bad = false;
         float values[5] = float[5](u.x, u.y, u.z, vort, q_hat);

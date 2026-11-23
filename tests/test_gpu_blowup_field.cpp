@@ -49,7 +49,7 @@ constexpr double kVorticityRelative = 5.0e-3;
 // Q = -1/2 tr(G^2): measured against half the gradient's squared Frobenius norm, the size of the two terms whose difference Q is (a Q near zero is not asked for to its own relative precision).
 constexpr double kQRelativeToGradient = 1.0e-3;
 // The volume, per channel, against the CPU volume of the same frame: the largest difference over the box, in units of the CPU channel's largest magnitude. The texels are binary16 (half an ulp is 5e-4 of
-// a value, and the two paths may round a hair apart), the velocity and vorticity are the fp32 pieces above, and q_hat is a central difference of the fp32 velocity at half a cell.
+// a value, and the two paths may round a hair apart), the velocity and vorticity are the fp32 pieces above, and q_hat is the analytic Q-criterion in fp32.
 constexpr double kVolumeVelocityRelative = 1.0e-3;
 constexpr double kVolumeVorticityRelative = 1.5e-3;
 constexpr double kVolumeQHatRelative = 1.5e-3;
