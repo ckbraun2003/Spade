@@ -40,6 +40,7 @@ struct BlowupReadout {
     double peak_vorticity = 0.0;
     double core_aspect = 0.0;     // half-height over radius
     double core_radius_world = 0.0;
+    double core_radius = 0.0;     // the core radius in the paper's units (the library's extent): STUB (RED), not set yet
 };
 
 // "" when the film and the frame are usable, else the reason: the library's own for its parameters, the clock's, then this film's.

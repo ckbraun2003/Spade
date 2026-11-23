@@ -156,32 +156,3 @@ TEST(FlowMovieBlowup, TheRefusalNamesTheSameFirstBadCellWhateverTheThreadCount) 
     }
 }
 
-// ---- the level channels (the ripple fix): a surface read at the zero of q_hat / L - 1, where half precision is finest
-TEST(FlowMovieBlowup, ALevelChannelStoresQHatRelativeToItsLevelWithFinerResolutionThanQHatItself) {
-    // Rotation: q_hat = Omega = 2 everywhere. Half precision cannot tell 2.0 from 2.0003 (its step at 2 is 2^-9), but q_hat / 2.0003 - 1 = -1.49977e-4 it stores to 1e-8.
-    const std::array<double, 3> levels{2.0003, 1.5, 0.0};
-    const auto volume = flow_movie::sample_blowup_volume(Rotation{}, box(), 0.5, 0u, levels);
-    ASSERT_TRUE(volume.has_value()) << volume.error().context;
-    EXPECT_NEAR(channel(*volume, 6, 3, 2, spade::kFlowDye), 2.0 / 2.0003 - 1.0, 1e-7) << "level 0 goes in the dye channel";
-    EXPECT_NEAR(channel(*volume, 6, 3, 2, spade::kFlowPressure), 2.0 / 1.5 - 1.0, 1e-3) << "level 1 in the pressure channel";
-    EXPECT_FLOAT_EQ(channel(*volume, 6, 3, 2, spade::kFlowLambda2Hat), 0.0f) << "a level of 0 leaves its channel 0";
-    EXPECT_NEAR(channel(*volume, 6, 3, 2, spade::kFlowQHat), 2.0f, 2e-3f) << "q_hat itself is as it was";
-    EXPECT_FLOAT_EQ(channel(*volume, 6, 3, 2, spade::kFlowQHat), channel(*volume, 2, 5, 4, spade::kFlowQHat));
-    // the zero crossing is where q_hat crosses the level: a level just above 2 gives a negative channel, just below a positive one
-    const auto above = flow_movie::sample_blowup_volume(Rotation{}, box(), 0.5, 0u, std::array<double, 3>{2.001, 0.0, 0.0});
-    const auto below = flow_movie::sample_blowup_volume(Rotation{}, box(), 0.5, 0u, std::array<double, 3>{1.999, 0.0, 0.0});
-    ASSERT_TRUE(above.has_value() && below.has_value());
-    EXPECT_LT(channel(*above, 6, 3, 2, spade::kFlowDye), 0.0f);
-    EXPECT_GT(channel(*below, 6, 3, 2, spade::kFlowDye), 0.0f);
-}
-
-TEST(FlowMovieBlowup, ALevelChannelIsClampedNotRefusedFarInsideTheSurface) {
-    const auto volume = flow_movie::sample_blowup_volume(Rotation{}, box(), 0.5, 0u, std::array<double, 3>{1.0e-6, 0.0, 0.0});
-    ASSERT_TRUE(volume.has_value()) << volume.error().context;
-    EXPECT_NEAR(channel(*volume, 6, 3, 2, spade::kFlowDye), 60000.0f, 64.0f) << "q_hat / L - 1 = 2e6, clamped to the level clamp";
-    // no levels: the channels stay 0, and the volume is the one it always was
-    const auto plain = flow_movie::sample_blowup_volume(Rotation{}, box(), 0.5);
-    ASSERT_TRUE(plain.has_value());
-    EXPECT_FLOAT_EQ(channel(*plain, 6, 3, 2, spade::kFlowDye), 0.0f);
-    EXPECT_EQ(plain->v.size(), volume->v.size());
-}

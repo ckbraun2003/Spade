@@ -57,7 +57,7 @@ TEST(FlowMovieBlowupCaptions, ReadoutRowsRunDownFromTheTopAndTheCardRowsUpFromTh
             }
         }
         EXPECT_EQ(top, readout) << "h " << h;
-        EXPECT_EQ(top_rows, (std::vector<int>{0, 1, 2}));
+        EXPECT_EQ(top_rows, (std::vector<int>{0, 1, 2, 3}));
         // the card's rows end at -1 and count up in order, the first line highest
         ASSERT_FALSE(card_lines.empty());
         for (size_t i = 0; i < card_rows.size(); ++i) {
@@ -163,18 +163,19 @@ TEST(FlowMovieBlowupPanel, DimRectScalesTheRgbInsideTheRectAndNothingElse) {
 }
 
 TEST(FlowMovieBlowupPanel, ThePanelCoversEveryReadoutLineAndLeavesTheCardBandAlone) {
-    // the readout rows: x = 40, y = 30 (title, 42 pt), 92 and 134 (30 pt, about 36 px tall); the widest line a four-digit speed with an exponent could make
+    // the readout rows: x = 40, y = 30 (title, 42 pt), 92, 134 and 176 (30 pt, about 36 px tall); the widest line a four-digit speed with an exponent could make
     flow_movie::BlowupReadout r;
     r.tau = 1.0e-4;
     r.s = 9.21034;
     r.peak_speed = 1.2345e5;
     r.core_aspect = 0.758;
+    r.core_radius = 1.0e-3;
     size_t longest = 0;
     for (const std::string& line : flow_movie::readout_lines(r)) longest = std::max(longest, line.size());
     const flow_movie::PixelRect p = flow_movie::kBlowupReadoutPanel;
     EXPECT_LE(p.x0, 40u);
     EXPECT_LE(p.y0, 30u);
-    EXPECT_GE(p.y1, 134u + 36u) << "through the third row's text";
+    EXPECT_GE(p.y1, 176u + 36u) << "through the fourth row's text";
     EXPECT_GE(p.x1, 40u + static_cast<uint32_t>(10.5 * static_cast<double>(longest))) << "through the widest line: " << longest << " characters";
     EXPECT_LE(p.x1, 1920u);
     EXPECT_LT(p.y1, 400u) << "it is a panel behind the readout, not a slab across the picture";

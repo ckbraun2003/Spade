@@ -85,6 +85,7 @@ TEST(FlowMovieBlowupFrames, TheReadoutIsTheLibrarysOwnNumbersAtTheClocksTau) {
         EXPECT_DOUBLE_EQ(r.peak_vorticity, field.peak_vorticity(tau));
         EXPECT_DOUBLE_EQ(r.core_aspect, field.core_aspect(tau));
         EXPECT_DOUBLE_EQ(r.core_radius_world, field.extent(tau).core_radius / f.clock.zoom_at(tau));
+        EXPECT_DOUBLE_EQ(r.core_radius, field.extent(tau).core_radius) << "the core radius in the paper's units, for the readout";
     }
     // the exact scalings the film shows: the peak speed grows as tau^-(1/2 + h) and the elongation as tau^-h
     const double h = f.params.h;

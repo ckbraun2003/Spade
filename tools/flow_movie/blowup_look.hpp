@@ -85,4 +85,7 @@ inline constexpr uint32_t kBlowupFarSampleCells = 64;  // the box the first fram
     return isos;
 }
 
+// STUB (RED): the ladder read off the frame's own peak is not written yet.
+[[nodiscard]] inline std::vector<spade::render::IsoSurface> blowup_isos(const spade::FlowVolume&, const BlowupLook&) { return {}; }
+
 }  // namespace flow_movie

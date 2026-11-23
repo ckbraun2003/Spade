@@ -92,9 +92,11 @@ TEST(FlowMovieBlowupCard, TheReadoutLinesAreFormattedToAStatedPrecision) {
     r.s = 4.39449;
     r.peak_speed = 24.8004;
     r.core_aspect = 1.83912;
+    r.core_radius = 0.00123456;
     const std::vector<std::string> lines = flow_movie::readout_lines(r);
-    ASSERT_EQ(lines.size(), 3u);
+    ASSERT_EQ(lines.size(), 4u);
     EXPECT_EQ(lines[0], "tau = 1.235e-02   s = -ln tau = 4.394");
     EXPECT_EQ(lines[1], "peak swirl speed = 24.8 (the construction's units: viscosity 1)");  // 4 significant digits, trailing zeros dropped
-    EXPECT_EQ(lines[2], "core half-height / radius = 1.839 (grows as tau^-h)");
+    EXPECT_EQ(lines[2], "core radius = 1.235e-03 (the paper's units)");
+    EXPECT_EQ(lines[3], "core half-height / radius = 1.839 (grows as tau^-h)");
 }
