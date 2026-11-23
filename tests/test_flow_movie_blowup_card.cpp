@@ -171,7 +171,9 @@ TEST(FlowMovieBlowupCard, TheReadoutWordingAndTheScalingLineAreTheRecordsWords) 
         for (size_t w = 0; w < words.size(); ++w) {
             const size_t found = lines[i].find(words[w], from);
             ASSERT_NE(found, std::string::npos) << "line " << i << " lacks the record's words: \"" << words[w] << "\" in \"" << lines[i] << "\"";
-            if (w == 0) EXPECT_EQ(found, 0u) << "line " << i << " starts with the record's first words";
+            if (w == 0) {
+                EXPECT_EQ(found, 0u) << "line " << i << " starts with the record's first words";
+            }
             from = found + words[w].size();
         }
         if (!words.back().empty()) {  // a template ending in a placeholder ends with the number's own text
