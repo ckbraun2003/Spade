@@ -91,6 +91,8 @@ public:
     ScaledBlowup(const BlowupProvider& inner, double zoom, double value_scale) : inner_(inner), zoom_(zoom), value_scale_(value_scale) {}
     [[nodiscard]] glm::dvec3 velocity(const glm::dvec3& p, double tau) const { return value_scale_ * inner_.velocity(p * zoom_, tau); }
     [[nodiscard]] double vorticity_magnitude(const glm::dvec3& p, double tau) const { return value_scale_ * inner_.vorticity_magnitude(p * zoom_, tau); }
+    // A gradient taken in world metres is zoom times the physical one, and the values are value_scale times the physical ones, so Q is (value_scale zoom)^2 times the physical Q.
+    [[nodiscard]] double q_criterion(const glm::dvec3& p, double tau) const { return value_scale_ * value_scale_ * zoom_ * zoom_ * inner_.q_criterion(p * zoom_, tau); }
 
 private:
     const BlowupProvider& inner_;

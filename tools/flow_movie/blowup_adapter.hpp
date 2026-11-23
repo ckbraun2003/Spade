@@ -19,6 +19,8 @@ public:
         return glm::dvec3(v.x, v.z, -v.y);
     }
     [[nodiscard]] double vorticity_magnitude(const glm::dvec3& p, double tau) const { return field_.vorticity_magnitude(p.x, -p.z, p.y, tau); }
+    // The Q-criterion, from the library's analytic velocity gradient (a rotation of the axes leaves Q alone).
+    [[nodiscard]] double q_criterion(const glm::dvec3& p, double tau) const { return field_.q_criterion(p.x, -p.z, p.y, tau); }
 
 private:
     spade::blowup_viz::Field field_;

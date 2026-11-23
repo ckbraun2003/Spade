@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -33,6 +34,12 @@ struct BlowupBox {
 };
 
 inline constexpr double kBlowupHalfMax = 65504.0;  // the largest finite binary16
+
+// A provider that knows its own Q-criterion (an analytic velocity gradient) is asked for it; any other provider's Q is taken by central differences of its velocity.
+template <typename Provider>
+concept HasAnalyticQ = requires(const Provider& provider, const glm::dvec3& p, double tau) {
+    { provider.q_criterion(p, tau) } -> std::convertible_to<double>;
+};
 
 template <typename Provider>
 [[nodiscard]] spade::Result<spade::FlowVolume> sample_blowup_volume(const Provider& field, const BlowupBox& box, double tau, unsigned threads = 0u) {
@@ -72,19 +79,24 @@ template <typename Provider>
             for (uint32_t i = 0; i < box.nx; ++i) {
                 const glm::dvec3 p = origin + cell * glm::dvec3(i + 0.5, j + 0.5, k + 0.5);
                 const glm::dvec3 u = field.velocity(p, tau);
-                // grad[c][a] = d u_a / d x_c by central differences of the field itself
-                glm::dmat3 grad(0.0);
-                for (int c = 0; c < 3; ++c) {
-                    glm::dvec3 d(0.0);
-                    d[c] = step;
-                    grad[c] = (field.velocity(p + d, tau) - field.velocity(p - d, tau)) / (2.0 * step);
+                double q = 0.0;
+                if constexpr (HasAnalyticQ<Provider>) {
+                    q = field.q_criterion(p, tau);
+                } else {
+                    // grad[c][a] = d u_a / d x_c by central differences of the field itself
+                    glm::dmat3 grad(0.0);
+                    for (int c = 0; c < 3; ++c) {
+                        glm::dvec3 d(0.0);
+                        d[c] = step;
+                        grad[c] = (field.velocity(p + d, tau) - field.velocity(p - d, tau)) / (2.0 * step);
+                    }
+                    // Q = -1/2 tr(G^2), G_ab = d u_a / d x_b = grad[b][a]
+                    double trace_g2 = 0.0;
+                    for (int a = 0; a < 3; ++a) {
+                        for (int b = 0; b < 3; ++b) trace_g2 += grad[b][a] * grad[a][b];
+                    }
+                    q = -0.5 * trace_g2;
                 }
-                // Q = -1/2 tr(G^2), G_ab = d u_a / d x_b = grad[b][a]
-                double trace_g2 = 0.0;
-                for (int a = 0; a < 3; ++a) {
-                    for (int b = 0; b < 3; ++b) trace_g2 += grad[b][a] * grad[a][b];
-                }
-                const double q = -0.5 * trace_g2;
                 const double q_hat = q >= 0.0 ? std::sqrt(q) : -std::sqrt(-q);
                 std::array<double, spade::kFlowChannelCount> value{};
                 value[spade::kFlowU] = u.x;
