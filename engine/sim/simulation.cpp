@@ -819,7 +819,7 @@ Result<Simulation> Simulation::create(const WorldSetDesc& desc, uint64_t dt_ns, 
     // gnss_sensors and gnss_ring, the first time the append was taken: every
     // earlier entry keeps its index, replay_config stays at 16, and each
     // golden's continuation argument extends by a new suffix instead of being
-    // invalidated. GoldenCorpus.TheDataScenariosReproduceTheRetiredBuilderCorpus
+    // invalidated. GoldenCorpus.TheDataScenariosReproduceTheRetiredBuilderCorpus (retired 2026-11-23)
     // checks that claim over precisely those entries. A module appended to the
     // standard set registers after them, so the standard walk's 22 entries
     // keep their indices too.

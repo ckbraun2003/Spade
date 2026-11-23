@@ -84,7 +84,7 @@ const std::filesystem::path& temp_root() {
 // THE SUBSTITUTION WAS ABSORBED, NOT ASSUMED. Before the lambdas were deleted
 // they were run HEAD TO HEAD against the loaded data files, scenario by
 // scenario, and every digest matched. That run's literal output is recorded in
-// GoldenCorpus.TheDataScenariosReproduceTheRetiredBuilderCorpus below, which is
+// GoldenCorpus.TheDataScenariosReproduceTheRetiredBuilderCorpus (retired 2026-11-23, see "WHAT HAPPENED, PART FOUR"), which was
 // the committed record that the S1-S4 builder corpus and the S5 data corpus are
 // THE SAME CORPUS -- and which kept asserting those four numbers from a second,
 // independently-spelled source, so an accidental edit to a scenario file's own
@@ -1010,8 +1010,8 @@ TEST(ScenarioCorpus, EveryFileIsNamedAfterItsScenario) {
 // at all moves a digest. Anyone weakening or re-blessing this is also removing
 // the only thing standing between a behavior slot and a silent parity
 // regression. GoldenCorpus.TheDataScenariosReproduceTheRetiredBuilderCorpus
-// below is the stronger half: its expectations are spelled in C++ here, so
-// unlike this test it cannot be satisfied by editing a scenario file.
+// was the stronger half (retired 2026-11-23, see "WHAT HAPPENED, PART FOUR" above): its expectations were spelled in C++, so unlike this test it could not
+// be satisfied by editing a scenario file.
 TEST(Determinism, DigestsMatchTheCommittedGoldenCorpus) {
     for (const LoadedScenario& loaded : corpus()) {
         const Scenario& scenario = loaded.scenario;
@@ -1115,94 +1115,18 @@ TEST(Determinism, DigestsMatchTheCommittedGoldenCorpus) {
 // to be asserted again: bounce 0x8b6bd5f0df9ff4fa, shower 0xbc94f5b048b45473,
 // two_world_isolation 0xaab013d47c0eba42.
 //
-// ballistic has no contact, so its entries 0..17 are untouched and it stays:
-// the corpus's one remaining independent pin. If a later deliberate change
-// moves it too (PHY-8 may), this test retires then, with the same kind of
-// statement. Never refresh the constant.
+// WHAT HAPPENED, PART FOUR: THE CHAIN IS RETIRED (2026-11-23, the IMU interval mean, core/imu-interval). ballistic was the corpus's one remaining
+// independent pin, and the note above said what would end it: a deliberate change to the PRE-GNSS entries. The IMU's row grew from 128 to 160 bytes
+// (the interval's two running sums, a stored reciprocal and a pad, registered state so a snapshot taken mid-interval restores exactly). The walk folds each
+// array's elem_size, so entry content in 0..17 changed for EVERY world, ballistic included (it spawns no IMU: the array is registered all the same). No fold
+// of appended entries can reach a digest whose earlier entries changed, so the continuation argument is INVALIDATED, NOT EXTENDED, exactly as that note
+// said it would be, and the test that asserted it is removed rather than papered over. The constant was NOT refreshed: it is gone with the test.
+//
+// WHAT THE CORPUS IS NOW, STATED PLAINLY: a two-site tamper check, not an independence proof. Each scenario file's expected_digest is pinned by
+// Determinism.DigestsMatchTheCommittedGoldenCorpus and the other tests that read the scenario files, and cross-checked by the gcc leg under TD-12; nothing
+// spells the numbers from a source outside Spade any more. The retired builder's digest, kept as a record and never to be asserted again: ballistic
+// 0x234f74d4c3c53563 (with bounce 0x8b6bd5f0df9ff4fa, shower 0xbc94f5b048b45473, two_world_isolation 0xaab013d47c0eba42 above).
 // ---------------------------------------------------------------------------
-TEST(GoldenCorpus, TheDataScenariosReproduceTheRetiredBuilderCorpus) {
-    struct Migrated {
-        const char* name;
-        uint64_t builder_digest;  // what the S1-S4 lambda produced; see the note above
-    };
-    // NOT REGENERATED, EVER. This is the retired builder's own output and the
-    // only reason this test is independent of the file it loads. The other
-    // three left at PHY-7 (see the note above).
-    const Migrated migrated[] = {
-        {"ballistic", 0x234f74d4c3c53563ULL},
-    };
-
-    // The latch: the builder-era walk ended with replay_config's elements and
-    // then its slot->world map. Everything strictly after that companion is
-    // what was appended since.
-    //
-    // A LATCH, NOT A LIST OF NEW ARRAY NAMES. An ArenaSet array contributes TWO
-    // walk entries (state/arenas.cpp registers `name + kSlotToWorldSuffix`
-    // alongside it), so "gnss_sensors and gnss_ring" is four entries, not two,
-    // and a name list would have folded half the suffix and reported a corpus
-    // change. The latch is correct without knowing how many entries a future
-    // array adds.
-    const std::string latch =
-        std::string(spade::kReplayConfigArray) + std::string(spade::kSlotToWorldSuffix);
-
-    for (const Migrated& m : migrated) {
-        const spade::Result<LoadedScenario> loaded = load_scenario(m.name);
-        ASSERT_OK(loaded) << m.name;
-
-        // run_scenario() is start + advance + state_digest; this is that same
-        // run, kept open so the walk can be inspected at the same tick.
-        spade::Result<Simulation> sim = spade::testing::start_scenario(loaded->scenario);
-        ASSERT_OK(sim) << m.name;
-        ASSERT_OK(spade::testing::advance_scenario(loaded->scenario, *sim, loaded->scenario.steps))
-            << m.name;
-        const uint64_t digest = spade::testing::state_digest(*sim);
-
-        // (a) The run reaches what the file claims.
-        EXPECT_EQ(digest, loaded->data->expected_digest)
-            << m.name << ": the scenario file's expected_digest is not what the run produces";
-
-        // (b) THE CONTINUATION. Seed with the retired builder's digest and fold
-        // only what was appended after it.
-        uint64_t seed = m.builder_digest;
-        bool latched = false;
-        std::size_t folded = 0;
-        sim->arenas().registry().for_each_array([&](const spade::RegisteredArray& array) {
-            if (!latched) {
-                if (array.name == latch) latched = true;
-                return;
-            }
-            seed = spade::testing::detail::fold_name(seed, array.name);
-            seed = spade::testing::detail::fold_value(seed, array.elem_size);
-            seed = spade::testing::detail::fold_value(seed, array.world_count);
-            seed = spade::testing::detail::fold_value(seed, array.capacity_per_world);
-            seed = spade::testing::detail::fold_bytes(
-                seed, std::span<const std::byte>(array.data, array.byte_size()));
-            ++folded;
-        });
-
-        // A FOLD THAT MATCHED NOTHING WOULD OTHERWISE BE INDISTINGUISHABLE FROM
-        // A CORPUS THAT NEVER MOVED. Both of these fail on their own rather than
-        // leaving the comparison below to report a mismatch whose real cause is
-        // that the walk never reached the latch.
-        ASSERT_TRUE(latched) << m.name << ": '" << latch
-                             << "' is not in the state walk, so the suffix could not be located. "
-                                "replay_config moved or was renamed -- see the note above: every "
-                                "golden's continuation argument is then invalidated, not extended.";
-        ASSERT_GT(folded, 0u) << m.name
-                              << ": nothing is registered after replay_config, so this test folded "
-                                 "an empty suffix and proved nothing.";
-
-        // (c) And the chain lands exactly on today's digest.
-        EXPECT_EQ(seed, digest)
-            << m.name << ": the fold chain from the retired builder corpus no longer reaches "
-            << "today's digest. builder=" << hex64(m.builder_digest) << " + " << folded
-            << " appended walk entries = " << hex64(seed) << ", but the run produced "
-            << hex64(digest)
-            << ".\nSomething in walk entries 0..17 changed -- a pinned op order, layout, rng or "
-               "schedule change in the PRE-GNSS state, which is exactly what this number "
-               "exists to catch. Do NOT refresh it.";
-    }
-}
 
 // ---------------------------------------------------------------------------
 // A GOLDEN OVER GARBAGE IS STILL A GOLDEN, which is exactly why this test

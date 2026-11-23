@@ -50,7 +50,7 @@
 #   CHANGE ONLY. S5 Task 7 retires the .digest files into this field; the number
 #   below is byte-for-byte the one that file held, NOT a regeneration, and the
 #   bridging test in tests/test_determinism.cpp
-#   (GoldenCorpus.TheDataScenariosReproduceTheRetiredBuilderCorpus) is the
+#   (GoldenCorpus.TheDataScenariosReproduceTheRetiredBuilderCorpus, retired 2026-11-23: see the entry below) is the
 #   committed proof that the data scenario and the builder lambda it replaced
 #   produce the same digest.
 #
