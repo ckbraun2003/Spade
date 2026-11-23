@@ -239,6 +239,71 @@ float profile_f(float x, float eta) {
     return f;
 }
 
+// the profile pieces at (X, eta), as the library's F, U, v0
+float u_at(float x, float eta) { return u_amp * eta * psi_prime(x); }
+float v0_at(float x, float eta) {
+    float l = 1.0 - 2.0 * h * eta * eta;
+    return u_amp * (2.0 * eta * eta * psi_prime(x) / l - x * bump(x / x_v));
+}
+
+// 1 - H(Z), Z >= 0
+float heat_defect_z(float z) {
+    if (z == 0.0) return 0.0;
+    return z <= 1.0 ? heat_defect_small(z) : 1.0 - heat_large(z);
+}
+
+// the exterior's amplitude g(X) = c_inf X^-(1/2 + h) / sqrt(2X) = c_inf X^-(1 + h) / sqrt(2), X > 0
+float g_ext(float x) { return c_inf * pow(x, -(0.5 + h)) / sqrt(2.0 * x); }
+
+// d/dX of the smooth step w
+float step_deriv(float x) {
+    float t = (x - x_blend) / (x_b - x_blend);
+    if (t <= 0.0 || t >= 1.0) return 0.0;
+    float a = exp(-1.0 / t);
+    float b = exp(-1.0 / (1.0 - t));
+    if (!(a * b > 0.0)) return 0.0;
+    float s = a + b;
+    return a * b * (1.0 / (t * t) + 1.0 / ((1.0 - t) * (1.0 - t))) / (s * s) / (x_b - x_blend);
+}
+
+// F with its eta-independent exterior part w g taken out: F = w g + F_b, F_b = (1 - w) kappa(d) exp(-X / scale) - w g (1 - H(2d / X)). The far exterior is nearly irrotational, so F - w g is
+// tiny next to F and its derivatives would be lost to fp32 cancellation if taken from F; taken from F_b, and with w g differentiated by hand, they are not.
+float profile_fb(float x, float eta) {
+    float d = max(0.0, 1.0 - eta * eta);
+    float w = smooth_step((x - x_blend) / (x_b - x_blend));
+    float fb = (1.0 - w) * kappa(d) * exp(-x / x_scale);
+    if (w > 0.0) fb -= w * g_ext(x) * heat_defect_z(2.0 * d / x);
+    return fb;
+}
+
+// the vorticity by the paper's chain rule on the smooth profile pieces F, U, v0 (the library's vorticity_at): 5-point derivatives in X (step 1e-3 (0.1 + X)) and in eta (step 1e-3) of F_b, U and v0,
+// with the exterior part w g of F differentiated analytically (g' = -(1 + h) g / X); F + X F_X = g (X w' - h w) + F_b + X F_b,X and (2A + 1) F + 2 X F_X = 2 g X w' + 2 (F_b + X F_b,X) + 2 h F_b
+vec3 vorticity_at(float x, float eta, float q, float r) {
+    float a = 0.5 + h;
+    float dd = 0.5 - h;
+    float d = 1.0 - eta * eta;
+    float l = 1.0 - 2.0 * h * eta * eta;
+    float ex = 1e-3 * (0.1 + x);
+    float ee = 1e-3;
+    float w = smooth_step((x - x_blend) / (x_b - x_blend));
+    float wp = step_deriv(x);
+    float g = w > 0.0 ? g_ext(x) : 0.0;
+    float fb = profile_fb(x, eta);
+    float fbx = (-profile_fb(x + 2.0 * ex, eta) + 8.0 * profile_fb(x + ex, eta) - 8.0 * profile_fb(x - ex, eta) + profile_fb(x - 2.0 * ex, eta)) / (12.0 * ex);
+    float fbe = (-profile_fb(x, eta + 2.0 * ee) + 8.0 * profile_fb(x, eta + ee) - 8.0 * profile_fb(x, eta - ee) + profile_fb(x, eta - 2.0 * ee)) / (12.0 * ee);
+    float p = g * (x * wp - h * w) + fb + x * fbx;
+    float rr = 2.0 * g * x * wp + 2.0 * (fb + x * fbx) + 2.0 * h * fb;
+    float sx = sqrt(2.0 * x);
+    float w_r = -sx * (d * fbe - eta * rr) / (q * l);
+    float v0v = v0_at(x, eta);
+    float v0e = (-v0_at(x, eta + 2.0 * ee) + 8.0 * v0_at(x, eta + ee) - 8.0 * v0_at(x, eta - ee) + v0_at(x, eta - 2.0 * ee)) / (12.0 * ee);
+    float v0x = (-v0_at(x + 2.0 * ex, eta) + 8.0 * v0_at(x + ex, eta) - 8.0 * v0_at(x - ex, eta) + v0_at(x - 2.0 * ex, eta)) / (12.0 * ex);
+    float ux = (-u_at(x + 2.0 * ex, eta) + 8.0 * u_at(x + ex, eta) - 8.0 * u_at(x - ex, eta) + u_at(x - 2.0 * ex, eta)) / (12.0 * ex);
+    float w_theta = pow(q, -dd) * (r / (2.0 * q)) * (d * v0e - 2.0 * eta * v0v - 2.0 * eta * x * v0x) / l - pow(q, -a - 1.0) * r * ux;
+    float w_z = 2.0 * pow(q, -a - 0.5) * p;
+    return vec3(w_r, w_theta, w_z);
+}
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= count) return;
@@ -249,7 +314,13 @@ void main() {
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
     } else if (mode == 3) {
-        result[i] = vec4(0.0);  // STUB (RED): the vorticity is not ported yet
+        float r = points[i].x;
+        float z = points[i].y;
+        float tau = points[i].z;
+        float q = solve_q(z, tau);
+        float eta = z * pow(q, -(0.5 - h));
+        vec3 w = vorticity_at(r * r / (2.0 * q), eta, q, r);
+        result[i] = vec4(w, length(w));
     } else if (mode == 2) {
         float r = points[i].x;
         float z = points[i].y;

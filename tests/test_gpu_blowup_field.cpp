@@ -38,8 +38,11 @@ constexpr double kProfileFloor = 1.0e-12;
 // The velocity's cylindrical components, each against the larger of itself and kVelocityScaleFloor of the velocity's magnitude (u_r and u_z are far smaller than u_theta at most points).
 constexpr double kVelocityRelative = 2.0e-5;
 constexpr double kVelocityScaleFloor = 1.0e-3;
-// The vorticity (the library's 5-point stencils on F, U, v0 at a step of 1e-3 (0.1 + X) in X and 1e-3 in eta): each component against the larger of itself and kVelocityScaleFloor of |omega|.
-constexpr double kVorticityRelative = 1.0e-4;
+// The vorticity: the library takes 5-point derivatives of the profile pieces F, U, v0 at a step of 1e-3 (0.1 + X) in X and 1e-3 in eta, which costs fp32 three to four digits (Physics warned of
+// four to five). The shader takes them from F_b = F - w g (the exterior's eta-independent part differentiated by hand), because the far exterior is nearly irrotational: the first port, differentiating
+// F itself, was wrong by up to 250% of |omega| there (omega_z = 2 q^-(A + 1/2) (F + X F_X) cancels by a factor of 1/h). A component's error is measured against |omega|, the vector's size, since
+// a component much smaller than |omega| is not asked for to its own relative precision.
+constexpr double kVorticityRelative = 2.0e-3;
 
 class GpuBlowupField : public ::testing::Test {
   protected:
@@ -215,7 +218,7 @@ TEST_F(GpuBlowupField, TheVorticityMatchesTheCpuLibraryAtThePinnedPointsForBothH
             const spade::blowup_viz::Cyl want = field.vorticity_cyl(points[i][0], points[i][1], points[i][2]);
             const double magnitude = std::sqrt(want.r * want.r + want.theta * want.theta + want.z * want.z);
             const flow_movie::GpuVorticity& have = (*got)[i];
-            const auto err = [&](double a, double b) { return std::fabs(a - b) / std::max({std::fabs(b), kVelocityScaleFloor * magnitude, 1.0e-30}); };
+            const auto err = [&](double a, double b) { return std::fabs(a - b) / std::max(magnitude, 1.0e-30); };
             const double dr = err(have.r, want.r), dt = err(have.theta, want.theta), dz = err(have.z, want.z), dm = err(have.magnitude, magnitude);
             worst_r = std::max(worst_r, dr);
             worst_theta = std::max(worst_theta, dt);
@@ -227,6 +230,6 @@ TEST_F(GpuBlowupField, TheVorticityMatchesTheCpuLibraryAtThePinnedPointsForBothH
             EXPECT_LE(dz, kVorticityRelative) << where << " omega_z gpu " << have.z << " cpu " << want.z;
             EXPECT_LE(dm, kVorticityRelative) << where << " |omega| gpu " << have.magnitude << " cpu " << magnitude;
         }
-        std::printf("vorticity parity h %.3f over %zu points: worst omega_r %.3e, omega_theta %.3e, omega_z %.3e, |omega| %.3e (relative)\n", h, points.size(), worst_r, worst_theta, worst_z, worst_mag);
+        std::printf("vorticity parity h %.3f over %zu points: worst omega_r %.3e, omega_theta %.3e, omega_z %.3e, |omega| %.3e (relative to |omega|)\n", h, points.size(), worst_r, worst_theta, worst_z, worst_mag);
     }
 }
