@@ -95,6 +95,27 @@ class GpuBlowupField : public ::testing::Test {
     return pts;
 }
 
+// The pinned points plus the thin caps at the axis ends of the support: eta +-0.9995 and +-0.9999 (eta = +-1 is the pole, d = 1 - eta^2 -> 0), where an eta stencil of half-width 2e-3 would step past the
+// pole, at three radii and every tau. Their z is found on the CPU by bisection of the library's own similarity coordinate (eta rises with z at fixed tau).
+[[nodiscard]] std::vector<std::array<float, 3>> with_axis_ends(std::vector<std::array<float, 3>> pts, const spade::blowup_viz::Field& field) {
+    for (const float tau : {0.1f, 2.1e-3f, 1.0e-4f}) {
+        for (const double target : {0.9995, 0.9999}) {
+            double lo = 0.0, hi = 50.0;
+            for (int i = 0; i < 200; ++i) {
+                const double mid = 0.5 * (lo + hi);
+                (field.similarity(0.0, mid, tau).eta < target ? lo : hi) = mid;
+            }
+            const double z = 0.5 * (lo + hi);
+            EXPECT_NEAR(field.similarity(0.0, z, tau).eta, target, 1.0e-6) << "the bisection found the cap at tau " << tau;
+            for (const float r : {0.01f, 0.05f, 0.3f}) {
+                pts.push_back({r, static_cast<float>(z), tau});
+                pts.push_back({r, static_cast<float>(-z), tau});
+            }
+        }
+    }
+    return pts;
+}
+
 }  // namespace
 
 TEST_F(GpuBlowupField, TheSimilarityCoordinatesMatchTheCpuLibraryAtThePinnedPointsForBothH) {
@@ -213,11 +234,12 @@ TEST_F(GpuBlowupField, TheVelocityMatchesTheCpuLibraryAtThePinnedPointsForBothH)
 }
 
 TEST_F(GpuBlowupField, TheVorticityMatchesTheCpuLibraryAtThePinnedPointsForBothH) {
-    const auto points = pinned_points();
+    const auto base_points = pinned_points();
     for (const double h : {0.005, 0.3}) {
         spade::blowup_viz::Params params;
         params.h = h;
         const spade::blowup_viz::Field field{params};
+        const auto points = with_axis_ends(base_points, field);
         auto gpu = flow_movie::BlowupGpu::create(loader(), field);
         ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
         const auto got = (*gpu)->vorticity(points);
@@ -284,11 +306,12 @@ TEST_F(GpuBlowupField, TheVolumeMatchesTheCpuSamplerOfTheSameFrame) {
 }
 
 TEST_F(GpuBlowupField, TheQCriterionMatchesTheCpuLibraryAtThePinnedPointsForBothH) {
-    const auto points = pinned_points();
+    const auto base_points = pinned_points();
     for (const double h : {0.005, 0.3}) {
         spade::blowup_viz::Params params;
         params.h = h;
         const spade::blowup_viz::Field field{params};
+        const auto points = with_axis_ends(base_points, field);
         auto gpu = flow_movie::BlowupGpu::create(loader(), field);
         ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
         const auto got = (*gpu)->q_criterion(points);
@@ -306,4 +329,44 @@ TEST_F(GpuBlowupField, TheQCriterionMatchesTheCpuLibraryAtThePinnedPointsForBoth
         }
         std::printf("Q parity h %.3f over %zu points: worst error %.3e of half the gradient's squared norm\n", h, points.size(), worst);
     }
+}
+
+// A digest of a GPU volume, pinned per driver: the shader's fp32 arithmetic is the driver's (fused multiply-adds, the exp and pow approximations, packHalf2x16's rounding), so the bits are one
+// driver's; the parity tests above hold on any driver, this one says when THIS driver's bits move. A driver not in the table skips by name and prints its digest to pin.
+[[nodiscard]] uint64_t volume_digest(const spade::FlowVolume& v) {
+    uint64_t hash = 1469598103934665603ull;  // FNV-1a over the halves of both textures
+    for (const std::vector<uint16_t>* texture : {&v.v, &v.s}) {
+        for (const uint16_t half : *texture) {
+            hash = (hash ^ (half & 0xffu)) * 1099511628211ull;
+            hash = (hash ^ (half >> 8)) * 1099511628211ull;
+        }
+    }
+    return hash;
+}
+
+TEST_F(GpuBlowupField, TheVolumeBitsOfAFrameArePinnedPerDriver) {
+    flow_movie::BlowupFilm film;
+    film.clock.tau_first = 0.1;
+    film.clock.tau_last = 1.0e-4;
+    film.clock.frames = 7;
+    film.cells = 24;
+    const flow_movie::BlowupProvider provider{film.params};
+    auto gpu = flow_movie::BlowupGpu::create(loader(), provider.field());
+    ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
+    const auto volume = flow_movie::sample_frame_gpu(**gpu, film, 3);
+    ASSERT_TRUE(volume.has_value()) << volume.error().context;
+    const auto again = flow_movie::sample_frame_gpu(**gpu, film, 3);
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(volume_digest(*volume), volume_digest(*again)) << "the same frame twice gives the same bits";
+    const std::string renderer = std::string(reinterpret_cast<const char*>(glGetString(GL_RENDERER))) + " / " + reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    const struct { const char* renderer; uint64_t digest; } pinned[] = {
+        {"NVIDIA GeForce RTX 3060 Ti/PCIe/SSE2 / 4.3.0 NVIDIA 572.83", 13196035287857311611ull},
+    };
+    for (const auto& entry : pinned) {
+        if (renderer == entry.renderer) {
+            EXPECT_EQ(volume_digest(*volume), entry.digest) << "driver " << renderer << ": the volume's bits moved";
+            return;
+        }
+    }
+    GTEST_SKIP() << "no pinned digest for driver " << renderer << "; this driver's digest is " << volume_digest(*volume);
 }
