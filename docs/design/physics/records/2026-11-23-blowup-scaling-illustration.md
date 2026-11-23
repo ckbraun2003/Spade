@@ -12,8 +12,8 @@ With `tau = 1 - t` and `q` the root of `q - z^2 q^(2h) = tau` (so `tau = q (1 - 
 
 - the similarity map and the field's form `u_theta = q^-A E(X, eta)`, `u_z = q^-A U(X, eta)`, `r u_r = V0(X, eta)` (the paper's eq. 4.1 to 4.3);
 - incompressibility `V0 = (X / L)(2 eta U - 2 D eta A_X(U) - d d_eta A_X(U))` (4.7), tested as an identity by finite differences and as divergence-free in physical space;
-- the exterior `X >= X_b`: `U = V0 = 0` and `E = c_inf X^-A H(2d / X)`, `H(Z) = (1 / Gamma(1 + h)) int_0^inf e^-v v^h (1 + Z v)^-h dv` (4.29), which is the exact radial heat solution `c_inf s^-A H(2 tau / s)` with `s = r^2 / 2`; tested against an independent quadrature and as that exact solution;
-- the zero angular-momentum-moment condition `int_0^inf (H - H_pow) dX = 0` (4.28), tested by an independent integral for four values of eta at two values of h.
+- the exterior `X >= X_b`: `U = V0 = 0` and `E = c_inf X^-A H(2d / X)`, `H(Z) = (1 / Gamma(1 + h)) int_0^inf e^-v v^h (1 + Z v)^-h dv` (4.29), which is the exact radial heat solution `c_inf s^-A H(2 tau / s)` with `s = r^2 / 2`; tested against an independent quadrature (`BlowupViz.TheHeatFunctionMatchesAnIndependentQuadratureAndItsLimits`) and as that exact solution (`BlowupViz.TheExteriorIsTheExactRadialHeatSolution`), both in `tests/test_blowup_viz.cpp`;
+- the zero angular-momentum-moment condition `int_0^inf (H - H_pow) dX = 0` (4.28), tested by an independent integral for four values of eta at two values of h (`BlowupViz.TheCirculationConditionHolds`).
 
 ## What is OURS (a stand-in, and labelled so)
 
@@ -36,4 +36,6 @@ Run 2026-11-23, release, MSVC; the first green attempt failed 3 of 14.
 
 ## How to cite it
 
-"A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the similarity scalings and the far field are the paper's; the core is a stand-in; the leading field only; `h` above 0.01 is an exaggeration." Nothing in the picture is a measurement, a simulation of Navier-Stokes, or a check of the paper.
+"A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the similarity scalings and the far field are the paper's; the core is a stand-in; the leading field only; `h` above 0.01 is an exaggeration." Whenever `h` is above 0.01 the picture also carries, on screen, exactly: "stretch exaggerated; the construction's bound is h < 0.01". Nothing in the picture is a measurement, a simulation of Navier-Stokes, or a check of the paper.
+
+The film's on-screen card always carries "What it is" and "How to cite it" TOGETHER, never "What it is" alone, because that paragraph has no hedge of its own beyond the sentence that the claim is not verified here.
