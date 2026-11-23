@@ -132,3 +132,29 @@ TEST(FlowMovieBlowupLook, ATubeAtTheBoxFaceIsFoundAndTheFilmsBoxHoldsItsFirstFra
         EXPECT_FALSE(flow_movie::touches_box_face(*volume, 0.1 * q_peak)) << "frame " << k << ": the picture would be cut at the box";
     }
 }
+
+TEST(FlowMovieBlowupLook, TheTubeExtentIsTheReachOfTheShapeAndTheViewRadiusHoldsTheFirstFramesLowestTube) {
+    const flow_movie::BlowupFilm f = small_film();
+    const auto volume = flow_movie::sample_frame(f, 0);
+    ASSERT_TRUE(volume.has_value()) << volume.error().context;
+    const double q_peak = volume->header.channel_max[spade::kFlowQHat];
+    const double half = 0.5 * volume->header.cell * volume->header.nx;
+    const double low = flow_movie::tube_half_extent(*volume, flow_movie::kBlowupLowestTubeFraction * q_peak);
+    const double high = flow_movie::tube_half_extent(*volume, 0.5 * q_peak);
+    EXPECT_GT(high, 0.0);
+    EXPECT_GE(low, high) << "a lower level reaches at least as far";
+    EXPECT_LT(low, half) << "inside the box";
+    EXPECT_EQ(flow_movie::tube_half_extent(*volume, 10.0 * q_peak), 0.0) << "nothing above the peak";
+    // a cell on a face is the full half-width less half a cell
+    EXPECT_NEAR(flow_movie::tube_half_extent(*volume, -1.0e30), half - 0.5 * volume->header.cell, 1e-6 * half);
+    // the view radius is the 64-cell probe's reach with 10% slack, inside the box, and the camera fits it
+    flow_movie::BlowupFilm probe = f;
+    probe.cells = 64;
+    const auto first = flow_movie::sample_frame(probe, 0);
+    ASSERT_TRUE(first.has_value()) << first.error().context;
+    const double reach = flow_movie::tube_half_extent(*first, flow_movie::kBlowupLowestTubeFraction * first->header.channel_max[spade::kFlowQHat]);
+    const double view = flow_movie::view_radius(f);
+    EXPECT_NEAR(view, 1.1 * reach, 1e-9 * reach);
+    EXPECT_LE(view, half);
+    EXPECT_GE(view, reach) << "the shape is inside the sphere the camera fits";
+}

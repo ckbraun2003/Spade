@@ -292,7 +292,13 @@ int main(int argc, char** argv) {
 
     const flow_movie::BlowupLook look = flow_movie::film_look(o.film);
     const flow_movie::BlowupBox box = flow_movie::world_box(o.film);
-    const float half = 0.5f * box.cell * static_cast<float>(box.nx);
+    const float box_half = 0.5f * box.cell * static_cast<float>(box.nx);
+    const double reach = flow_movie::view_radius(o.film);  // the shape's own reach (first frame, probed at 64 cells), so the picture is filled by the shape, not by the box
+    if (!(reach > 0.0)) {
+        std::fprintf(stderr, "spade_blowup_film: the first frame has no tube to frame\n");
+        return 1;
+    }
+    const float half = std::min(box_half, static_cast<float>(reach));
     const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
     spade::render::Camera probe;  // the default fov
     const float distance = flow_movie::blowup_camera_distance(half, probe.fov_y_radians, aspect);

@@ -24,7 +24,7 @@ struct BlowupFilm {
     spade::blowup_viz::Params params;
     BlowupClock clock;
     uint32_t cells = 128;     // the cubic box's cells a side
-    double margin = 1.5;      // the box's half-width over the largest core extent of any frame, in world metres
+    double margin = 2.0;      // the box's half-width over the largest core extent of any frame, in world metres (the outer tubes reach past the core: 1.5 cut frame 5)
     // The cache stores half precision, whose largest finite value is 65504, and the swirl's vorticity at tau = 1e-4 is past it; so the volume holds speeds and vorticity TIMES this (a power of two, exact),
     // and a film divides by it for the colour range and the readouts. 1 would be the physical values.
     double value_scale = 1.0 / 64.0;

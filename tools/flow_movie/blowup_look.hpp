@@ -22,6 +22,7 @@
 namespace flow_movie {
 
 inline constexpr double kBlowupColourTopFraction = 1.0;
+inline constexpr double kBlowupLowestTubeFraction = 0.1;  // the ladder's lowest tube, as a fraction of the frame's own peak q_hat
 
 struct BlowupLook {
     float vorticity_top = 0.0f;  // the colour map's top, in the volume's stored (value_scale) units, the same for every frame
@@ -47,7 +48,7 @@ struct BlowupLook {
     colours.auto_range = false;
     colours.range_min = 0.0f;
     colours.range_max = look.vorticity_top;
-    const double fractions[3] = {0.5, 0.25, 0.1};
+    const double fractions[3] = {0.5, 0.25, kBlowupLowestTubeFraction};
     const float opacity[3] = {0.95f, 0.6f, 0.3f};
     std::vector<spade::render::IsoSurface> isos;
     for (int i = 0; i < 3; ++i) {
@@ -76,6 +77,43 @@ struct BlowupLook {
         }
     }
     return false;
+}
+
+// The largest distance from the box's centre, along any axis, of a cell holding q_hat at or above `level` (cell centres, world metres); 0 when none does.
+[[nodiscard]] inline double tube_half_extent(const spade::FlowVolume& volume, double level) {
+    const spade::FlowVolumeHeader& h = volume.header;
+    const double cell = static_cast<double>(h.cell);
+    const double cx = static_cast<double>(h.origin.x) + 0.5 * cell * h.nx;
+    const double cy = static_cast<double>(h.origin.y) + 0.5 * cell * h.ny;
+    const double cz = static_cast<double>(h.origin.z) + 0.5 * cell * h.nz;
+    double reach = 0.0;
+    for (uint32_t k = 0; k < h.nz; ++k) {
+        for (uint32_t j = 0; j < h.ny; ++j) {
+            for (uint32_t i = 0; i < h.nx; ++i) {
+                const double q = static_cast<double>(spade::fp16::to_f32(spade::flow_half(volume, spade::flow_cell_index(h, i, j, k), spade::kFlowQHat)));
+                if (!(q >= level)) continue;
+                const double dx = std::fabs(static_cast<double>(h.origin.x) + (i + 0.5) * cell - cx);
+                const double dy = std::fabs(static_cast<double>(h.origin.y) + (j + 0.5) * cell - cy);
+                const double dz = std::fabs(static_cast<double>(h.origin.z) + (k + 0.5) * cell - cz);
+                reach = std::max({reach, dx, dy, dz});
+            }
+        }
+    }
+    return reach;
+}
+
+// The radius of the sphere the camera fits: the first frame's lowest tube's reach (the largest of the film, since the partial zoom shrinks the shape after it) probed at 64 cells, with a slack of
+// 10%, never more than the box's half-width; 0 when the first frame has no tube.
+[[nodiscard]] inline double view_radius(const BlowupFilm& film) {
+    BlowupFilm probe = film;
+    probe.cells = 64u;
+    const auto volume = sample_frame(probe, 0u);
+    if (!volume) return 0.0;
+    const double q_peak = static_cast<double>(volume->header.channel_max[spade::kFlowQHat]);
+    if (!(std::isfinite(q_peak) && q_peak > 0.0)) return 0.0;
+    const double reach = tube_half_extent(*volume, kBlowupLowestTubeFraction * q_peak);
+    const double half = 0.5 * static_cast<double>(volume->header.cell) * static_cast<double>(volume->header.nx);
+    return std::min(1.1 * reach, half);
 }
 
 // The camera distance at which the sampled box's bounding sphere (radius `half`) sits inside the picture with kBlowupCameraMargin clear on every side (web::fit_distance's margin is a FRACTION of the
