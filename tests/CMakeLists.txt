@@ -115,6 +115,7 @@ add_executable(spade_tests
     test_fit_kernel.cpp
     test_airflow_grid_io.cpp
     test_airflow_solids.cpp
+    test_solid_tile_map.cpp
     test_airflow_solids_solve.cpp
     test_airflow_solids_step.cpp
     test_airflow_wall_load.cpp

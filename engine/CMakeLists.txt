@@ -787,6 +787,7 @@ add_library(spade_physics STATIC
     physics/airflow/wall_load.cpp
     physics/airflow/grid_io.cpp
     physics/airflow/solids.cpp
+    physics/airflow/solid_tiles.cpp
     physics/airflow/worker_pool.cpp
 )
 add_library(spade::physics ALIAS spade_physics)
