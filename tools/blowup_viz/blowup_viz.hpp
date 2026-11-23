@@ -299,17 +299,76 @@ public:
     // profile pieces F, v0 and U are differentiated in X and eta by the same 5-point stencils vorticity does. No division by r: every entry is
     // smooth on the axis (u_theta / r = q^-(A+1/2) F, d_r u_theta = q^-(A+1/2) (F + 2 X F_X), u_r / r = v0 / 2q). d_z u_z comes from
     // incompressibility, -(d_r u_r + u_r / r), which the tests check against the direct derivative.
-    [[nodiscard]] Gradient velocity_gradient_cyl(double, double, double) const noexcept { return {}; }
-    // The direct d_z u_z, for the test that the incompressibility used above holds.
-    [[nodiscard]] double d_z_uz_direct(double, double, double) const noexcept { return std::numeric_limits<double>::quiet_NaN(); }
-    // Q = -1/2 tr(G^2) = 1/2 (|Omega|^2 - |S|^2) at a Cartesian point (x1, x2, z): the Q-criterion.
-    [[nodiscard]] double q_criterion(double, double, double, double) const noexcept { return std::numeric_limits<double>::quiet_NaN(); }
-
-    [[nodiscard]] GpuTables gpu_tables() const noexcept {
-        static const detail::Table none{};
-        static const std::vector<double> nothing{};
-        return {none, none, 0.0, 0.0, 1.0, nothing, nothing, p_};  // du 1, not 0: a zero here is a divide by zero the compiler sees in the test
+    [[nodiscard]] Gradient velocity_gradient_cyl(double r, double z, double tau) const noexcept {
+        if (!valid_ || !(r >= 0.0)) return {};
+        const Similarity s = similarity(r, z, tau);
+        const double h = p_.h;
+        const double a = 0.5 + h;
+        const double dd = 0.5 - h;
+        const double q = s.q;
+        const double x = s.x;
+        const double eta = s.eta;
+        const double l = 1.0 - 2.0 * h * eta * eta;
+        const double qz = 2.0 * z * std::pow(q, 2.0 * h) / l;  // d q / d z at fixed tau
+        const double ez = std::pow(q, -dd) - dd * eta * qz / q;  // d eta / d z
+        const auto dx = [&](auto&& f) {
+            const double e = 1e-4 * (0.1 + x);
+            return (-f(x + 2.0 * e, eta) + 8.0 * f(x + e, eta) - 8.0 * f(x - e, eta) + f(x - 2.0 * e, eta)) / (12.0 * e);
+        };
+        const auto de = [&](auto&& f) {
+            const double e = 1e-4;
+            return (-f(x, eta + 2.0 * e) + 8.0 * f(x, eta + e) - 8.0 * f(x, eta - e) + f(x, eta - 2.0 * e)) / (12.0 * e);
+        };
+        const auto fF = [this](double xx, double ee) { return F(xx, ee); };
+        const auto fU = [this](double xx, double ee) { return U(xx, ee); };
+        const auto fV = [this](double xx, double ee) { return v0(xx, ee); };
+        const double f0 = F(x, eta);
+        const double fx = dx(fF);
+        const double fe = de(fF);
+        const double v0v = v0(x, eta);
+        const double v0x = dx(fV);
+        const double v0e = de(fV);
+        const double ux = dx(fU);
+        const double sx = std::sqrt(2.0 * x);
+        const double qa = std::pow(q, -a);
+        const double qa2 = std::pow(q, -a - 0.5);
+        Gradient g;
+        g.rt = -qa2 * f0;                          // -u_theta / r
+        g.tr = qa2 * (f0 + 2.0 * x * fx);          // d_r u_theta
+        g.tz = qa * sx * (-(a + 0.5) * (qz / q) * f0 - (qz / q) * x * fx + fe * ez);  // d_z u_theta
+        g.rr = (0.5 * v0v + x * v0x) / q;          // d_r u_r
+        g.tt = v0v / (2.0 * q);                    // u_r / r
+        g.rz = r / (2.0 * q) * (-(qz / q) * (x * v0x + v0v) + v0e * ez);  // d_z u_r
+        g.zr = qa * ux * r / q;                    // d_r u_z
+        g.zz = -(g.rr + g.tt);                     // by incompressibility
+        return g;
     }
+    // The direct d_z u_z, for the test that the incompressibility used above holds: q^-A (-A (q_z / q) U + U_X X_z + U_eta eta_z).
+    [[nodiscard]] double d_z_uz_direct(double r, double z, double tau) const noexcept {
+        const Similarity s = similarity(r, z, tau);
+        const double h = p_.h;
+        const double a = 0.5 + h;
+        const double dd = 0.5 - h;
+        const double q = s.q, x = s.x, eta = s.eta;
+        const double l = 1.0 - 2.0 * h * eta * eta;
+        const double qz = 2.0 * z * std::pow(q, 2.0 * h) / l;
+        const double xz = -x * qz / q;
+        const double ez = std::pow(q, -dd) - dd * eta * qz / q;
+        const auto fU = [this](double xx, double ee) { return U(xx, ee); };
+        const double e1 = 1e-4 * (0.1 + x);
+        const double ux = (-fU(x + 2.0 * e1, eta) + 8.0 * fU(x + e1, eta) - 8.0 * fU(x - e1, eta) + fU(x - 2.0 * e1, eta)) / (12.0 * e1);
+        const double e2 = 1e-4;
+        const double ue = (-fU(x, eta + 2.0 * e2) + 8.0 * fU(x, eta + e2) - 8.0 * fU(x, eta - e2) + fU(x, eta - 2.0 * e2)) / (12.0 * e2);
+        return std::pow(q, -a) * (-a * (qz / q) * U(x, eta) + ux * xz + ue * ez);
+    }
+    // Q = -1/2 tr(G^2) = 1/2 (|Omega|^2 - |S|^2) at a Cartesian point (x1, x2, z): the Q-criterion.
+    [[nodiscard]] double q_criterion(double x1, double x2, double z, double tau) const noexcept {
+        const Gradient g = velocity_gradient_cyl(std::hypot(x1, x2), z, tau);
+        const double tr2 = g.rr * g.rr + g.tt * g.tt + g.zz * g.zz + 2.0 * (g.rt * g.tr + g.rz * g.zr + g.tz * g.zt);
+        return -0.5 * tr2;
+    }
+
+    [[nodiscard]] GpuTables gpu_tables() const noexcept { return {d_table_, h_table_, kUMin, kUMax, kDu, kappa_nodes_, kappa_values_, p_}; }
 
     // The field's peaks over all space at tau (a maximum over the similarity coordinates, refined), for the readouts.
     [[nodiscard]] double peak_speed(double tau) const noexcept {

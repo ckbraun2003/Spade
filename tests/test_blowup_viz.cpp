@@ -520,11 +520,14 @@ TEST(BlowupViz, TheVelocityGradientAndQMatchRichardsonDifferencesOfTheVelocity) 
                     for (const double v : ref.g) scale = std::fmax(scale, std::fabs(v));
                     ASSERT_GT(scale, 0.0);
                     for (int i = 0; i < 9; ++i) {
+                        ASSERT_TRUE(std::isfinite(got[i])) << "entry " << i << " (std::fmax would hide a NaN): h " << h << " tau " << tau << " X " << x << " eta " << eta;
                         worst_g = std::fmax(worst_g, std::fabs(got[i] - ref.g[i]) / scale);
                     }
                     const double tr2 = ref.g[0] * ref.g[0] + ref.g[4] * ref.g[4] + ref.g[8] * ref.g[8] +
                                        2.0 * (ref.g[1] * ref.g[3] + ref.g[2] * ref.g[6] + ref.g[5] * ref.g[7]);
-                    worst_q = std::fmax(worst_q, std::fabs(f.q_criterion(p.r, 0.0, p.z, tau) + 0.5 * tr2) / (scale * scale));
+                    const double q_got = f.q_criterion(p.r, 0.0, p.z, tau);
+                    ASSERT_TRUE(std::isfinite(q_got)) << "Q: h " << h << " tau " << tau << " X " << x << " eta " << eta;
+                    worst_q = std::fmax(worst_q, std::fabs(q_got + 0.5 * tr2) / (scale * scale));
                 }
             }
         }
