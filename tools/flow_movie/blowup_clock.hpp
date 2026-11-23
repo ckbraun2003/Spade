@@ -1,10 +1,9 @@
 // The blow-up illustration's film clock (O186): film time is s = -ln(tau), uniform, so every frame is the same step in the similarity variables, and a frame at tau and one at tau / 10 are the same
 // picture scaled by the construction's exact exponents. tau runs from `tau_first` down to `tau_last` in `frames` frames. The camera is fixed and zooms PARTLY: the world shows the field at
 // physical length (tau / tau_first)^zoom_exponent per world metre, so a structure whose radius falls as tau^(1/2) falls on screen as tau^(1/2 - zoom_exponent), here tau^(1/4) at the default 1/4.
-//
-// STUB (RED): nothing here is written yet.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -17,11 +16,26 @@ struct BlowupClock {
     double zoom_exponent = 0.25;
 
     // "" when usable, else the reason, naming the field.
-    [[nodiscard]] std::string refusal() const { return {}; }
-    [[nodiscard]] double s_at(uint32_t) const { return 0.0; }
-    [[nodiscard]] double tau_at(uint32_t) const { return 0.0; }
-    // Physical length (the paper's units) per world metre at tau.
-    [[nodiscard]] double zoom_at(double) const { return 1.0; }
+    [[nodiscard]] std::string refusal() const {
+        if (frames < 2u) return "frames is " + std::to_string(frames) + ": a film needs at least 2";
+        if (!(std::isfinite(tau_first) && tau_first > 0.0)) return "tau_first is not finite and > 0";
+        if (!(std::isfinite(tau_last) && tau_last > 0.0)) return "tau_last is not finite and > 0";
+        if (!(tau_last < tau_first)) return "tau_last is not below tau_first: the film runs toward the blow-up";
+        if (!(std::isfinite(zoom_exponent) && zoom_exponent >= 0.0 && zoom_exponent <= 0.5)) return "zoom_exponent is not in [0, 1/2]";
+        return {};
+    }
+    // s = -ln(tau), uniform in the frame index: frame 0 is tau_first, the last frame tau_last.
+    [[nodiscard]] double s_at(uint32_t k) const {
+        const double s_first = -std::log(tau_first), s_last = -std::log(tau_last);
+        return s_first + (s_last - s_first) * static_cast<double>(k) / static_cast<double>(frames - 1u);
+    }
+    [[nodiscard]] double tau_at(uint32_t k) const {
+        if (k == 0u) return tau_first;
+        if (k + 1u >= frames) return tau_last;  // the ends exactly, not through exp(-s)
+        return std::exp(-s_at(k));
+    }
+    // Physical length (the paper's units) per world metre at tau: 1 at the first tau, (tau / tau_first)^zoom_exponent after.
+    [[nodiscard]] double zoom_at(double tau) const { return std::pow(tau / tau_first, zoom_exponent); }
 };
 
 }  // namespace flow_movie
