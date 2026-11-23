@@ -154,3 +154,31 @@ TEST(FlowMovieBlowupFrames, TheDefaultBoxMarginClearsTheOuterTubesOfTheFirstFram
     const flow_movie::BlowupFilm f;
     EXPECT_GE(f.margin, 2.0);
 }
+
+TEST(FlowMovieBlowupFrames, ASampledFramesQHatIsTheLibrarysAnalyticQCriterionAtTheWorldsScale) {
+    // q_hat = sign(Q) sqrt|Q|, Q the library's analytic Q-criterion (not a difference of the velocity) at the physical point p * zoom (the paper's (x1, x2, z) is the engine's (x, -z, y)); a velocity
+    // gradient taken in world metres is zoom times the physical one, so Q is value_scale^2 zoom^2 times the physical Q and q_hat is value_scale zoom times the physical q_hat.
+    const flow_movie::BlowupFilm f = film(7, 16);
+    const flow_movie::BlowupProvider provider{f.params};
+    for (const uint32_t frame : {0u, 3u, 6u}) {
+        const auto volume = flow_movie::sample_frame(f, frame);
+        ASSERT_TRUE(volume.has_value()) << volume.error().context;
+        const double tau = f.clock.tau_at(frame);
+        const double zoom = f.clock.zoom_at(tau);
+        const spade::FlowVolumeHeader& h = volume->header;
+        double largest = 0.0, worst = 0.0;
+        for (uint32_t k = 0; k < h.nz; ++k) {
+            for (uint32_t j = 0; j < h.ny; ++j) {
+                for (uint32_t i = 0; i < h.nx; ++i) {
+                    const glm::dvec3 p = glm::dvec3(h.origin) + static_cast<double>(h.cell) * glm::dvec3(i + 0.5, j + 0.5, k + 0.5);
+                    const double q = provider.field().q_criterion(p.x * zoom, -p.z * zoom, p.y * zoom, tau);
+                    const double want = f.value_scale * zoom * (q >= 0.0 ? std::sqrt(q) : -std::sqrt(-q));
+                    const double have = spade::fp16::to_f32(spade::flow_half(*volume, spade::flow_cell_index(h, i, j, k), spade::kFlowQHat));
+                    largest = std::max(largest, std::fabs(want));
+                    worst = std::max(worst, std::fabs(have - want));
+                }
+            }
+        }
+        EXPECT_LE(worst, 1.0e-3 * largest) << "frame " << frame << ": the largest difference from the analytic q_hat, against its largest magnitude " << largest << " (binary16 rounds to 5e-4)";
+    }
+}
