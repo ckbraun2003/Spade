@@ -86,6 +86,7 @@ TEST(FlowMovieBlowupPaths, APathEndsAtTheAxialStopAfterAtMostTheTurnsAndKeepsAtM
     const bv::Field field{bv::Params{}};
     for (const double tau : kTaus) {
         flow_movie::PathOptions options;
+        options.seeds = 120;
         const auto paths = flow_movie::blowup_paths(field, tau, options);
         ASSERT_GE(paths.size(), 100u);
         const double stop = options.stop_z * field.extent(tau).core_half_height;

@@ -23,14 +23,14 @@
 namespace flow_movie {
 
 struct PathOptions {
-    uint32_t seeds = 160;         // the figure draws about 100 to 150 paths
+    uint32_t seeds = 90;          // the figure draws about 100 to 150 ribbons; fewer here so that each helix stays separate
     double x_max = 2.9;           // seeds lie at X in (0, x_max): inside the core (X_v = 3), where the field has an inflow and an axial flow
     double eta_max = 0.45;        // and at |eta| < eta_max: near the mid-plane, so the paths run out along the axis both ways
     double step = 0.02;           // the RK4 step in arc length, in units of the local sqrt(q)
     uint32_t max_steps = 60000;   // per direction
     double stop_z = 1.5;          // a leg ends at |z| = stop_z core half-heights
     double stop_radius = 1.5;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil)
-    double max_turns = 12.0;      // or after this many turns about the axis
+    double max_turns = 3.0;       // or after this many turns about the axis (each direction)
     double core_share = 0.35;     // this share of the seeds is placed at X in (0, core_x_max): the fast core gets helices of its own (orange in the figure)
     double core_x_max = 0.5;
     uint32_t max_points = 1400;   // a path keeps at most this many points (render's line budget is 262144 vertices in all)
@@ -81,7 +81,8 @@ namespace detail {
     std::vector<Path> paths;
     for (uint32_t i = 0; i < o.seeds; ++i) {
         const double a = std::fmod((i + 0.5) * golden, 1.0), b = std::fmod((i + 0.5) * golden * golden + 0.37, 1.0);
-        const double x = o.x_max * a, eta = o.eta_max * (2.0 * b - 1.0);
+        const bool core = static_cast<double>(i % 20u) < o.core_share * 20.0;  // every 20 seeds, the first core_share of them are near the axis
+        const double x = (core ? o.core_x_max : o.x_max) * a, eta = o.eta_max * (2.0 * b - 1.0);
         const double q = tau / (1.0 - eta * eta);
         const double z = eta * std::pow(q, 0.5 - h);
         const double r = std::sqrt(2.0 * q * x);
@@ -183,13 +184,32 @@ struct PathExtent {
     double horizontal = 0.0;
     double vertical = 0.0;
 };
-[[nodiscard]] inline PathExtent paths_extent(const std::vector<Path>&, double) { return {}; }  // STUB (RED)
+[[nodiscard]] inline PathExtent paths_extent(const std::vector<Path>& paths, double zoom) {
+    PathExtent e;
+    for (const Path& path : paths) {
+        for (const glm::dvec3& p : path.points) {
+            e.horizontal = std::max(e.horizontal, std::hypot(p.x, p.y) / zoom);
+            e.vertical = std::max(e.vertical, std::fabs(p.z) / zoom);
+        }
+    }
+    return e;
+}
 
-// The camera distance at which a body of these half-extents, centred on the target, fits a picture of this vertical field of view and aspect (width / height), with `margin` (a fraction) clear on every side. STUB (RED).
-[[nodiscard]] inline float camera_distance_for_extent(const PathExtent&, float, float, float) { return 0.0f; }
+// The camera distance at which a body of these half-extents, centred on the target, fits a picture of this vertical field of view and aspect (width / height), with `margin` (a fraction) clear on every side.
+[[nodiscard]] inline float camera_distance_for_extent(const PathExtent& e, float fov_y_radians, float aspect, float margin) {
+    const double keep = 1.0 - static_cast<double>(margin);
+    const double half_height = std::max(e.vertical / keep, e.horizontal / (keep * static_cast<double>(aspect)));
+    return static_cast<float>(half_height / std::tan(0.5 * static_cast<double>(fov_y_radians)));
+}
 
-// A thin tube's diffuse brightness for a light: sqrt(1 - (t . l)^2) of its unit tangent t, kept to [0.55, 1] so a strand along the light stays visible. STUB (RED).
-[[nodiscard]] inline float tube_shade(const glm::vec3&, const glm::vec3&) { return 1.0f; }
+// A thin tube's diffuse brightness for a light: sqrt(1 - (t . l)^2) of its unit tangent t, kept to [0.55, 1] so a strand along the light stays visible.
+[[nodiscard]] inline float tube_shade(const glm::vec3& tangent, const glm::vec3& light) {
+    const float length = glm::length(tangent);
+    const float c = length > 0.0f ? glm::dot(tangent / length, light) : 0.0f;
+    return 0.55f + 0.45f * std::sqrt(std::max(0.0f, 1.0f - c * c));
+}
+
+inline const glm::vec3 kBlowupLight = glm::normalize(glm::vec3(-0.4f, 0.7f, 0.6f));  // from the upper left, in front
 
 // The engine's point for the paper's (x1, x2, z): the swirl axis is +y, (x1, x2, z) = (x, -z, y); `zoom` is the physical length per world metre.
 [[nodiscard]] inline glm::vec3 blowup_world_point(const glm::dvec3& p, double zoom) { return glm::vec3(static_cast<float>(p.x / zoom), static_cast<float>(p.z / zoom), static_cast<float>(-p.y / zoom)); }
@@ -210,7 +230,7 @@ inline constexpr uint32_t kBlowupTaperPieces = 9;
 
 // Each path as kBlowupTaperPieces polylines (the renderer draws one width a polyline) of colour per point, joined at shared points, so the stroke tapers. `max_px` of the widest ribbon,
 // varied from path to path by the path's index (a fixed rule: 0.5 to 1 of max_px), so the paths read as ribbons of different widths.
-[[nodiscard]] inline std::vector<spade::render::FlowPolyline> path_polylines(const std::vector<Path>& paths, const OmegaScale& scale, double zoom, float max_px) {
+[[nodiscard]] inline std::vector<spade::render::FlowPolyline> path_polylines(const std::vector<Path>& paths, const OmegaScale& scale, double zoom, float max_px, const glm::vec3& light = kBlowupLight) {
     std::vector<spade::render::FlowPolyline> lines;
     for (std::size_t i = 0; i < paths.size(); ++i) {
         const Path& path = paths[i];
@@ -223,7 +243,8 @@ inline constexpr uint32_t kBlowupTaperPieces = 9;
             spade::render::FlowPolyline line;
             for (std::size_t k = first; k <= last; ++k) {
                 line.points.push_back(blowup_world_point(path.points[k], zoom));
-                line.colours.push_back(omega_colour(path.omega[k], scale));
+                const glm::vec3 tangent = blowup_world_point(path.points[std::min(k + 1u, n - 1u)], zoom) - blowup_world_point(path.points[k > 0u ? k - 1u : 0u], zoom);
+                line.colours.push_back(omega_colour(path.omega[k], scale) * tube_shade(tangent, light));
             }
             line.width_px = ribbon_width((piece + 0.5) / kBlowupTaperPieces, widest);
             line.shading = spade::render::LineShading::gradient;

@@ -53,6 +53,10 @@ struct Options {
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
     bool profile = false;      // --profile: no film; sqrt(Q) along a radial line at the last frame, by two difference steps (a diagnostic for the sheet's ripples)
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
+    uint32_t seeds = 90;       // --seeds N: the paths drawn
+    double turns = 3.0;        // --turns T: the most turns about the axis each way a path makes
+    double ribbon_px = 12.0;   // --ribbon-px P: the widest ribbon at 1080 rows
+    double elevation = 18.0;   // --elevation E: the camera's degrees above the mid-plane
     bool volume_look = false;  // --volume-look: the earlier look (a sampled volume's Q-iso tubes) in place of the paths
     bool frame_colour = false; // --frame-colour: each frame's colour scale is its own Omega range, not the film's one fixed log scale
     bool cpu_sample = false;   // --cpu-sample: sample every frame on the CPU (the reference) instead of the GPU pass
@@ -79,23 +83,15 @@ struct Options {
 // The camera is fixed for the film: it fits the largest world radius of the first and the last frame's paths.
 [[nodiscard]] int run_paths(const Options& o, flow_movie::GlStage& stage, flow_movie::Clip& clip, const std::vector<uint32_t>& frames, uint32_t picture_rows) {
     const spade::blowup_viz::Field field{o.film.params};
-    const flow_movie::PathOptions path_options;
+    flow_movie::PathOptions path_options;
+    path_options.seeds = o.seeds;
+    path_options.max_turns = o.turns;
     const flow_movie::OmegaScale fixed = flow_movie::film_omega_scale(o.film, path_options);
-    double radius = 0.0;
-    for (const uint32_t k : {0u, o.film.clock.frames - 1u}) {
-        const double tau = o.film.clock.tau_at(k);
-        radius = std::max(radius, flow_movie::paths_radius(flow_movie::blowup_paths(field, tau, path_options), o.film.clock.zoom_at(tau)));
-    }
-    radius *= 1.05;
-    if (!(radius > 0.0)) {
-        std::fprintf(stderr, "spade_blowup_film: the first and the last frame have no paths to draw\n");
-        return 1;
-    }
     const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
     spade::render::Camera probe;
-    const float distance = flow_movie::blowup_camera_distance(static_cast<float>(radius), probe.fov_y_radians, aspect);
-    const float width_px = 12.0f * static_cast<float>(picture_rows) / 1080.0f;
-    std::printf("paths look: %zu seeds, world radius %.4f m, colour scale %s (Omega %.4g to %.4g)\n", static_cast<std::size_t>(path_options.seeds), radius, o.frame_colour ? "each frame's own" : "one fixed log scale", fixed.lo, fixed.hi);
+    const float width_px = static_cast<float>(o.ribbon_px) * static_cast<float>(picture_rows) / 1080.0f;
+    std::printf("paths look: %zu seeds, up to %.1f turns each way, colour scale %s (Omega %.4g to %.4g), camera fitted to each frame's paths at %.0f degrees elevation\n", static_cast<std::size_t>(path_options.seeds), path_options.max_turns,
+                o.frame_colour ? "each frame's own" : "one fixed log scale", fixed.lo, fixed.hi, o.elevation);
     uint32_t drawn = 0;
     const auto t_start = std::chrono::steady_clock::now();
     for (const uint32_t k : frames) {
@@ -104,14 +100,17 @@ struct Options {
         const double zoom = o.film.clock.zoom_at(tau);
         const std::vector<flow_movie::Path> paths = flow_movie::blowup_paths(field, tau, path_options);
         const flow_movie::OmegaScale scale = o.frame_colour ? flow_movie::frame_omega_scale(paths) : fixed;
+        const flow_movie::PathExtent extent = flow_movie::paths_extent(paths, zoom);
+        const float distance = flow_movie::camera_distance_for_extent(extent, probe.fov_y_radians, aspect, flow_movie::kBlowupCameraMargin);
+        const float radius = static_cast<float>(std::hypot(extent.horizontal, extent.vertical));
         spade::render::RenderScene scene;
         scene.lighting.sky_zenith = glm::vec3(1.0f);
         scene.lighting.sky_horizon = glm::vec3(1.0f);
-        scene.bounds = spade::render::Aabb{.min = glm::vec3(-static_cast<float>(radius)), .max = glm::vec3(static_cast<float>(radius))};
+        scene.bounds = spade::render::Aabb{.min = glm::vec3(-radius), .max = glm::vec3(radius)};
         scene.flow_polylines = flow_movie::path_polylines(paths, scale, zoom, width_px);
-        for (spade::render::FlowPolyline& line : flow_movie::axis_polylines(static_cast<float>(radius), static_cast<float>(radius), 0.07f * static_cast<float>(radius))) scene.flow_polylines.push_back(std::move(line));
+        for (spade::render::FlowPolyline& line : flow_movie::axis_polylines(1.04f * static_cast<float>(extent.vertical), 1.04f * static_cast<float>(extent.vertical), 0.08f * static_cast<float>(extent.vertical))) scene.flow_polylines.push_back(std::move(line));
         const auto t1 = std::chrono::steady_clock::now();
-        const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, 12.0f);
+        const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, static_cast<float>(o.elevation));
         std::vector<uint8_t> picture;
         if (auto ok = stage.draw(scene, camera, picture); !ok) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
@@ -129,7 +128,7 @@ struct Options {
             return 1;
         }
         ++drawn;
-        std::printf("frame %u tau %.10e paths %zu (Omega %.4g to %.4g on screen) trace %.2f s draw %.2f s\n", k, tau, paths.size(), scale.lo, scale.hi, std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
+        std::printf("frame %u tau %.10e paths %zu (Omega %.4g to %.4g on screen) distance %.3f m, trace %.2f s draw %.2f s\n", k, tau, paths.size(), scale.lo, scale.hi, static_cast<double>(distance), std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
         std::fflush(stdout);
     }
     auto finished = clip.finish();
@@ -180,6 +179,14 @@ int main(int argc, char** argv) {
             o.profile = true;
         } else if (arg == "--stats") {
             o.stats = true;
+        } else if (arg == "--seeds" && value(v)) {
+            o.seeds = static_cast<uint32_t>(v);
+        } else if (arg == "--turns" && value(v)) {
+            o.turns = v;
+        } else if (arg == "--ribbon-px" && value(v)) {
+            o.ribbon_px = v;
+        } else if (arg == "--elevation" && value(v)) {
+            o.elevation = v;
         } else if (arg == "--volume-look") {
             o.volume_look = true;
         } else if (arg == "--frame-colour") {
