@@ -1,0 +1,173 @@
+// spade_blowup_film: the blow-up scaling illustration's film (O186). Frame k is the field of tools/blowup_viz at the clock's tau_k (uniform in s = -ln tau), sampled one frame at a time in a fixed
+// world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
+// peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
+//
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
+//                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
+//
+// --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
+// What the picture is, and is not: docs/design/physics/records/2026-11-23-blowup-scaling-illustration.md. It is a scaling illustration, not a simulation and not a check of the paper.
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "blowup_captions.hpp"
+#include "blowup_frames.hpp"
+#include "q_look.hpp"
+#include "recorder.hpp"
+#include "render/flow_render.hpp"
+#include "views.hpp"
+#include "web_masters.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+
+struct Options {
+    fs::path out;
+    flow_movie::BlowupFilm film;
+    uint32_t stride = 1;
+    uint32_t count = 0;  // 0: every strided frame
+    uint32_t width = 1920, height = 1080, fps = 30;
+    std::string ffmpeg = "ffmpeg";
+};
+
+[[nodiscard]] bool parse_number(const char* text, double& out) {
+    char* end = nullptr;
+    out = std::strtod(text, &end);
+    return end != text && *end == '\0';
+}
+
+[[nodiscard]] int usage(const char* why) {
+    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
+                         "                          [--zoom-exponent E] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
+    return 1;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options o;
+    o.film.clock.frames = 300;
+    o.film.cells = 128;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto value = [&](double& into) {
+            if (i + 1 >= argc || !parse_number(argv[i + 1], into)) return false;
+            ++i;
+            return true;
+        };
+        double v = 0.0;
+        if (arg == "--out" && i + 1 < argc) {
+            o.out = argv[++i];
+        } else if (arg == "--ffmpeg" && i + 1 < argc) {
+            o.ffmpeg = argv[++i];
+        } else if (arg == "--frames" && value(v)) {
+            o.film.clock.frames = static_cast<uint32_t>(v);
+        } else if (arg == "--stride" && value(v)) {
+            o.stride = static_cast<uint32_t>(v);
+        } else if (arg == "--count" && value(v)) {
+            o.count = static_cast<uint32_t>(v);
+        } else if (arg == "--cells" && value(v)) {
+            o.film.cells = static_cast<uint32_t>(v);
+        } else if (arg == "--h" && value(v)) {
+            o.film.params.h = v;
+        } else if (arg == "--tau-first" && value(v)) {
+            o.film.clock.tau_first = v;
+        } else if (arg == "--tau-last" && value(v)) {
+            o.film.clock.tau_last = v;
+        } else if (arg == "--zoom-exponent" && value(v)) {
+            o.film.clock.zoom_exponent = v;
+        } else if (arg == "--width" && value(v)) {
+            o.width = static_cast<uint32_t>(v);
+        } else if (arg == "--height" && value(v)) {
+            o.height = static_cast<uint32_t>(v);
+        } else if (arg == "--fps" && value(v)) {
+            o.fps = static_cast<uint32_t>(v);
+        } else {
+            return usage(("unknown or malformed argument " + arg).c_str());
+        }
+    }
+    if (o.out.empty()) return usage("--out DIR is required");
+    if (o.stride == 0u) return usage("--stride must be at least 1");
+    if (const std::string why = flow_movie::refusal(o.film, 0u); !why.empty()) return usage(why.c_str());
+
+    const flow_movie::Encoder encoder{.ffmpeg = o.ffmpeg, .fps = o.fps, .width = o.width, .height = o.height};
+    if (auto ok = flow_movie::check_ffmpeg(encoder); !ok) {
+        std::fprintf(stderr, "spade_blowup_film: %s\n", ok.error().context.c_str());
+        return 77;
+    }
+    auto stage = flow_movie::GlStage::create(o.width, o.height);
+    if (!stage) {
+        std::fprintf(stderr, "spade_blowup_film: %s\n", stage.error().context.c_str());
+        return stage.error().code == spade::Code::unavailable ? 77 : 1;
+    }
+    std::error_code made;
+    fs::create_directories(o.out, made);
+    auto clip = flow_movie::Clip::open(encoder, o.out, "blowup");
+    if (!clip) {
+        std::fprintf(stderr, "spade_blowup_film: %s\n", clip.error().context.c_str());
+        return 1;
+    }
+
+    // The colour is the vorticity on a range fixed for the whole film: the last frame's peak (stored times value_scale), so the growth shows.
+    flow_movie::QLook look;
+    look.vorticity_max = 1.0f;
+    look.vorticity_peak = static_cast<float>(flow_movie::readout(o.film, o.film.clock.frames - 1u).peak_vorticity * o.film.value_scale);
+
+    const flow_movie::BlowupBox box = flow_movie::world_box(o.film);
+    const float half = 0.5f * box.cell * static_cast<float>(box.nx);
+    const float aspect = static_cast<float>(o.width) / static_cast<float>(o.height);
+    spade::render::Camera probe;  // the default fov
+    const float distance = flow_movie::web::fit_distance(half, probe.fov_y_radians, aspect, 1.15f);
+
+    uint32_t drawn = 0;
+    const auto t_start = std::chrono::steady_clock::now();
+    for (uint32_t k = 0; k < o.film.clock.frames; k += o.stride) {
+        if (o.count > 0u && drawn >= o.count) break;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto volume = flow_movie::sample_frame(o.film, k);
+        if (!volume) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, volume.error().context.c_str());
+            return 1;
+        }
+        const auto t1 = std::chrono::steady_clock::now();
+        spade::render::RenderScene scene = flow_movie::black_scene(*volume);
+        std::vector<spade::render::IsoSurface> isos = flow_movie::q_isos(*volume, look);
+        if (isos.empty()) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u has no Q above zero to draw\n", k);
+            return 1;
+        }
+        scene.flow_layers.push_back(spade::render::FlowLayer{&*volume, {}, std::move(isos)});
+        const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, 14.0f);
+        std::vector<uint8_t> rgba;
+        if (auto ok = (*stage)->draw(scene, camera, rgba); !ok) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
+            return 1;
+        }
+        const auto t2 = std::chrono::steady_clock::now();
+        const flow_movie::BlowupReadout readout = flow_movie::readout(o.film, k);
+        if (auto ok = (*clip)->add_frame(rgba, flow_movie::frame_captions(o.film.params.h, readout)); !ok) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
+            return 1;
+        }
+        ++drawn;
+        std::printf("frame %u tau %.4e sample %.2f s draw %.2f s\n", k, readout.tau, std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count());
+        std::fflush(stdout);
+    }
+    auto finished = (*clip)->finish();
+    if (!finished) {
+        std::fprintf(stderr, "spade_blowup_film: %s\n", finished.error().context.c_str());
+        return 1;
+    }
+    std::printf("%u frames in %.1f s on %s: %s\n", drawn, std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count(), (*stage)->device().c_str(),
+                finished->filename().string().c_str());
+    return 0;
+}
