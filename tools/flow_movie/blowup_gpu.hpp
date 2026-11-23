@@ -89,6 +89,13 @@ struct GpuTables {
     return tables;
 }
 
+struct GpuVorticity {
+    float r = 0.0f;
+    float theta = 0.0f;
+    float z = 0.0f;
+    float magnitude = 0.0f;
+};
+
 class BlowupGpu {
   public:
     // Refused (Code::unavailable) where the context lacks the entry points; Code::internal with the driver's log where the shader does not build.
@@ -101,6 +108,8 @@ class BlowupGpu {
     [[nodiscard]] spade::Result<std::vector<GpuSimilarity>> similarity(const std::vector<std::array<float, 3>>& points);
     // The velocity (cylindrical components) at each (r, z, tau).
     [[nodiscard]] spade::Result<std::vector<GpuVelocity>> velocity(const std::vector<std::array<float, 3>>& points);
+    // The vorticity (cylindrical components and magnitude) at each (r, z, tau), by the library's chain rule with its 5-point stencils on the profile pieces.
+    [[nodiscard]] spade::Result<std::vector<GpuVorticity>> vorticity(const std::vector<std::array<float, 3>>& points);
     // The table-free profile pieces at each (X, eta).
     [[nodiscard]] spade::Result<std::vector<GpuProfile>> profile(const std::vector<std::array<float, 2>>& points);
 
@@ -239,6 +248,8 @@ void main() {
         float tau = points[i].z;
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
+    } else if (mode == 3) {
+        result[i] = vec4(0.0);  // STUB (RED): the vorticity is not ported yet
     } else if (mode == 2) {
         float r = points[i].x;
         float z = points[i].y;
@@ -384,6 +395,16 @@ inline spade::Result<std::vector<GpuVelocity>> BlowupGpu::velocity(const std::ve
     if (!back) return std::unexpected(back.error());
     std::vector<GpuVelocity> out(points.size());
     for (size_t i = 0; i < points.size(); ++i) out[i] = GpuVelocity{(*back)[i][0], (*back)[i][1], (*back)[i][2]};
+    return out;
+}
+
+inline spade::Result<std::vector<GpuVorticity>> BlowupGpu::vorticity(const std::vector<std::array<float, 3>>& points) {
+    std::vector<std::array<float, 4>> in(points.size());
+    for (size_t i = 0; i < points.size(); ++i) in[i] = {points[i][0], points[i][1], points[i][2], 0.0f};
+    auto back = run(3, in);
+    if (!back) return std::unexpected(back.error());
+    std::vector<GpuVorticity> out(points.size());
+    for (size_t i = 0; i < points.size(); ++i) out[i] = GpuVorticity{(*back)[i][0], (*back)[i][1], (*back)[i][2], (*back)[i][3]};
     return out;
 }
 
