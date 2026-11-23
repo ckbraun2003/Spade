@@ -59,39 +59,30 @@ struct GpuVelocity {
     float z = 0.0f;
 };
 
-// The library's two heat tables (log (1 - H) for Z <= 1, log H for Z > 1, at ln Z = kUMin + k kDu, read by 6-point Lagrange) and the kappa(d) nodes and values, for upload. Rebuilt here from the
-// library's PUBLIC functions (a node's table value is what heat_defect / heat_h return at it; kappa(d) is F(0, eta)) because the tables are private to Field; Field::gpu_tables() (Physics,
-// coming with q_criterion) replaces this with the tables themselves.
-inline constexpr double kBlowupGpuTableUMin = -40.0;  // ln Z of the library's tables (Field::kUMin, kUMax, kDu)
-inline constexpr double kBlowupGpuTableUMax = 35.0;
-inline constexpr double kBlowupGpuTableDu = 0.04;
-inline constexpr int kBlowupGpuKappaNodes = 25;  // the library's Chebyshev-Lobatto kappa nodes (n = 24)
-
-struct GpuTables {
+// The library's two heat tables (log (1 - H) for Z <= 1, log H for Z > 1, at ln Z = u_min + k du, read by 6-point Lagrange) and the kappa(d) nodes and values, as the library hands them over
+// (Field::gpu_tables(), Physics), narrowed to fp32 for upload.
+struct GpuTableData {
     std::vector<float> defect;  // log(1 - H) at the nodes
     std::vector<float> heat;    // log H at the nodes
-    std::vector<float> kappa;   // kappa_nodes_count d nodes, then as many kappa values
+    std::vector<float> kappa;   // the kappa nodes d, then as many kappa values
+    int table_n = 0;
+    int kappa_n = 0;
+    double u_min = 0.0, u_max = 0.0, du = 0.0;
 };
 
-[[nodiscard]] inline GpuTables gpu_tables_of(const spade::blowup_viz::Field& field) {
-    GpuTables tables;
-    const int n = static_cast<int>(std::lround((kBlowupGpuTableUMax - kBlowupGpuTableUMin) / kBlowupGpuTableDu)) + 1;
-    for (int k = 0; k < n; ++k) {
-        const double z = std::exp(kBlowupGpuTableUMin + kBlowupGpuTableDu * k);
-        const double defect = z <= 1.0 ? field.heat_defect(z) : 1.0 - field.heat_h(z);
-        const double heat = z > 1.0 ? field.heat_h(z) : 1.0 - field.heat_defect(z);
-        tables.defect.push_back(static_cast<float>(std::log(defect)));
-        tables.heat.push_back(static_cast<float>(std::log(heat)));
-    }
-    constexpr int m = kBlowupGpuKappaNodes - 1;
-    std::vector<float> values;
-    for (int j = 0; j <= m; ++j) {
-        const double d = 0.5 * (1.0 - std::cos(3.14159265358979323846 * j / m));
-        tables.kappa.push_back(static_cast<float>(d));
-        values.push_back(static_cast<float>(field.F(0.0, std::sqrt(std::fmax(0.0, 1.0 - d)))));  // w = 0 at X = 0, so F(0, eta) = kappa(d)
-    }
-    tables.kappa.insert(tables.kappa.end(), values.begin(), values.end());
-    return tables;
+[[nodiscard]] inline GpuTableData gpu_table_data_of(const spade::blowup_viz::Field& field) {
+    const spade::blowup_viz::GpuTables g = field.gpu_tables();
+    GpuTableData data;
+    data.table_n = static_cast<int>(g.d_table.v.size());
+    data.kappa_n = static_cast<int>(g.kappa_nodes.size());
+    data.u_min = g.u_min;
+    data.u_max = g.u_max;
+    data.du = g.du;
+    for (const double v : g.d_table.v) data.defect.push_back(static_cast<float>(v));
+    for (const double v : g.h_table.v) data.heat.push_back(static_cast<float>(v));
+    for (const double v : g.kappa_nodes) data.kappa.push_back(static_cast<float>(v));
+    for (const double v : g.kappa_values) data.kappa.push_back(static_cast<float>(v));
+    return data;
 }
 
 struct GpuVorticity {
@@ -442,10 +433,10 @@ inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader load
         return std::unexpected(spade::Error{spade::Code::unavailable, "BlowupGpu: this GL context has no compute shaders (glDispatchCompute / glMemoryBarrier not found)"});
     }
     const GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
-    const int table_n = static_cast<int>(std::lround((kBlowupGpuTableUMax - kBlowupGpuTableUMin) / kBlowupGpuTableDu)) + 1;
-    const std::string header = "#version 430\n#define NEWTON " + std::to_string(kBlowupGpuNewtonIterations) + "\n#define TABLE_N " + std::to_string(table_n) +
-                               "\n#define KAPPA_N " + std::to_string(kBlowupGpuKappaNodes) + "\n#define U_MIN " + std::to_string(kBlowupGpuTableUMin) +
-                               "\n#define U_MAX " + std::to_string(kBlowupGpuTableUMax) + "\n#define DU " + std::to_string(kBlowupGpuTableDu) + "\n";
+    const GpuTableData tables = gpu_table_data_of(field);
+    const std::string header = "#version 430\n#define NEWTON " + std::to_string(kBlowupGpuNewtonIterations) + "\n#define TABLE_N " + std::to_string(tables.table_n) +
+                               "\n#define KAPPA_N " + std::to_string(tables.kappa_n) + "\n#define U_MIN " + std::to_string(tables.u_min) +
+                               "\n#define U_MAX " + std::to_string(tables.u_max) + "\n#define DU " + std::to_string(tables.du) + "\n";
     const char* sources[2] = {header.c_str(), blowup_gpu_detail::kShader};
     glShaderSource(shader, 2, sources, nullptr);
     glCompileShader(shader);
@@ -479,7 +470,6 @@ inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader load
     glGenBuffers(1, &gpu->volume_v_);
     glGenBuffers(1, &gpu->volume_s_);
     glGenBuffers(1, &gpu->flag_);
-    const GpuTables tables = gpu_tables_of(field);
     const auto upload = [](GLuint buffer, const std::vector<float>& data) {
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
         glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(data.size() * sizeof(float)), data.data(), GL_STATIC_DRAW);
