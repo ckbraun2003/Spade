@@ -13,8 +13,8 @@
 namespace flow_movie {
 
 // Copied from the record by a script (not by hand) and pinned against it by FlowMovieBlowupCard.*: change the record and that test fails until this is regenerated.
-inline constexpr std::string_view kBlowupWhatItIs = R"BLOWUP(A picture of the swirl in OpenAI's reported finite-time blow-up construction for the idealised, forced, incompressible Navier-Stokes equations ("Finite time blowup for Navier-Stokes", 2026). The paper's claim is OpenAI's and is not independently verified here; this library does not check it, and a picture of the construction is not evidence for it. It is a SCALING ILLUSTRATION: the shape of the flow as the blow-up time is approached, drawn from the paper's own similarity structure.)BLOWUP";
-inline constexpr std::string_view kBlowupHowToCiteIt = R"BLOWUP(A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the similarity scalings and the far field are the paper's; the core is a stand-in; the leading field only; h above 0.01 is an exaggeration.)BLOWUP";
+inline constexpr std::string_view kBlowupWhatItIs = R"BLOWUP(A picture of the swirl in OpenAI's reported finite-time blow-up construction for the forced, incompressible Navier-Stokes equations ("Finite time blowup for Navier-Stokes", 2026), drawn from the paper's own similarity structure at h = 0.005 with no vertical exaggeration, so the core barely lengthens (half-height / radius 0.73 to 0.76 from tau = 0.1 to 1e-4). The paper's claim is OpenAI's and is not independently verified here; this library does not check it, and a picture of the construction is not evidence for it.)BLOWUP";
+inline constexpr std::string_view kBlowupHowToCiteIt = R"BLOWUP(A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the leading field only, no pulses, h = 0.005 (the construction's bound is h < 0.01). Colour is the angular velocity u_theta / r of the leading field (the paper's F, its Section 7.1), orange faster and teal slower; the paths are streamlines of each frame's instant, not particle paths. Unlike the paper's page figure, no path comes in from the outer skirts (the exterior is pure swirl) and the stand-in core has no axial flow on the axis.)BLOWUP";
 inline constexpr std::string_view kBlowupStretchLabel = R"BLOWUP(stretch exaggerated; the construction's bound is h < 0.01)BLOWUP";
 inline constexpr double kBlowupConstructionBoundH = 0.01;  // the paper's bound is h < 1/100; above it the picture is an exaggeration
 
@@ -32,7 +32,7 @@ inline constexpr double kBlowupConstructionBoundH = 0.01;  // the paper's bound 
 }
 
 // The scaling line under the card (the record's "On-screen readout and scaling line": its two sentences on one line, separated by a space); a test reads the record and pins it.
-inline constexpr const char* kBlowupScalingLine = "Surfaces at 50, 25 and 10% of each frame's peak; one colour scale for the whole film. Numbers: the blowup_viz field library.";
+inline constexpr const char* kBlowupScalingLine = "Streamlines of each frame's instant, coloured by angular velocity u_theta / r on one fixed log scale for the whole film. Numbers: the blowup_viz field library.";
 
 // The frame's readout, one line each: tau and s, the peak swirl speed, the core radius, the core's half-height over radius. All from the library's functions at the frame's tau.
 // Precision: tau 4 significant digits, s 3 decimals, the speed 4 significant digits (trailing zeros dropped), the radius 4 significant digits, the aspect 3 decimals.

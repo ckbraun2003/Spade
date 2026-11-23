@@ -41,6 +41,16 @@ namespace {
     return text.substr(start, text.find("\n\n", start) - start);
 }
 
+// Everything under `heading` up to the next "## " heading (the stretch label's sentence is in the paragraph after the quotation).
+[[nodiscard]] std::string section_after(const std::string& text, const std::string& heading) {
+    const size_t at = text.find(heading);
+    EXPECT_NE(at, std::string::npos) << heading;
+    if (at == std::string::npos) return {};
+    const size_t start = at + heading.size();
+    const size_t next = text.find("\n## ", start);
+    return text.substr(start, next == std::string::npos ? std::string::npos : next - start);
+}
+
 [[nodiscard]] std::string cite_sentence(const std::string& cite_paragraph) {
     const size_t open = cite_paragraph.find('"');
     const size_t close = cite_paragraph.find(".\"", open + 1);
@@ -67,16 +77,19 @@ TEST(FlowMovieBlowupCard, TheCardIsTheRecordsWhatItIsAndHowToCiteItTogetherVerba
     EXPECT_EQ(flow_movie::blowup_card(0.005), what + "\n" + cite);
     // the hedges the card must keep
     const std::string card = flow_movie::blowup_card(0.005);
-    EXPECT_NE(card.find("idealised, forced, incompressible Navier-Stokes equations"), std::string::npos);
+    EXPECT_NE(card.find("with no vertical exaggeration"), std::string::npos) << "the shape is the construction's own at h = 0.005";
     EXPECT_NE(card.find("not independently verified"), std::string::npos);
-    EXPECT_NE(card.find("the core is a stand-in"), std::string::npos);
+    EXPECT_NE(card.find("the leading field only"), std::string::npos);
+    EXPECT_NE(card.find("orange faster and teal slower"), std::string::npos) << "what the colour is";
+    EXPECT_NE(card.find("streamlines of each frame's instant"), std::string::npos) << "what the paths are";
+    EXPECT_NE(card.find("no path comes in from the outer skirts"), std::string::npos) << "the differences from the page's figure are said";
     EXPECT_EQ(card.find('`'), std::string::npos) << "no code marks on screen";
     EXPECT_EQ(card.find("**"), std::string::npos);
 }
 
 TEST(FlowMovieBlowupCard, TheStretchLabelIsTheRecordsAndAppearsOnlyAboveTheBoundsH) {
     const std::string record = record_text();
-    const std::string label = stretch_label(paragraph_after(record, "## How to cite it\n\n"));
+    const std::string label = stretch_label(section_after(record, "## How to cite it\n\n"));
     ASSERT_EQ(label, "stretch exaggerated; the construction's bound is h < 0.01");
     const std::string base = flow_movie::blowup_card(0.005);
     EXPECT_EQ(base.find(label), std::string::npos);
@@ -153,7 +166,7 @@ TEST(FlowMovieBlowupCard, TheReadoutWordingAndTheScalingLineAreTheRecordsWords) 
         if (end == std::string::npos) end = body.size();
         const std::string line = body.substr(at, end - at);
         if (line.rfind("- \"", 0) == 0) templates.push_back(quoted_strings(line).front());
-        if (line.rfind("\"Surfaces", 0) == 0) scaling_line = line;
+        if (line.rfind("\"Streamlines", 0) == 0) scaling_line = line;
         at = end + 1;
     }
     ASSERT_EQ(templates.size(), 4u) << "four readout lines in the record";
@@ -183,7 +196,7 @@ TEST(FlowMovieBlowupCard, TheReadoutWordingAndTheScalingLineAreTheRecordsWords) 
     const std::vector<std::string> sentences = quoted_strings(scaling_line);
     ASSERT_EQ(sentences.size(), 2u) << "the scaling line is two quoted sentences";
     EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine), sentences[0] + " " + sentences[1]);
-    EXPECT_NE(std::string(flow_movie::kBlowupScalingLine).find("one colour scale for the whole film"), std::string::npos);
+    EXPECT_NE(std::string(flow_movie::kBlowupScalingLine).find("one fixed log scale for the whole film"), std::string::npos);
     EXPECT_NE(std::string(flow_movie::kBlowupScalingLine).find("blowup_viz field library"), std::string::npos) << "the source is named";
     EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine).find("Users"), std::string::npos) << "no path on screen";
     EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine).find('\\'), std::string::npos);

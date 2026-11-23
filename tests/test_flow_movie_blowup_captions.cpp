@@ -111,7 +111,7 @@ TEST(FlowMovieBlowupLayout, TheBandHoldsEveryCardLineBelowThePictureWithRoomForT
         // the top line of the card (row -lines) starts at 1080 - bottom margin - pitch (lines - 1) - text height; the picture must end above it by the gap
         const int top_of_card = 1080 - static_cast<int>(flow_movie::kBlowupBottomMargin) - static_cast<int>(flow_movie::kBlowupLinePitch) * static_cast<int>(lines - 1) - static_cast<int>(flow_movie::kBlowupTextHeight);
         EXPECT_LE(static_cast<int>(picture) + static_cast<int>(flow_movie::kBlowupBandGap), top_of_card) << "h " << h << ": the picture ends above the card";
-        EXPECT_GE(picture, 700u) << "the picture keeps at least 2/3 of the frame, h " << h;
+        EXPECT_GE(picture, 620u) << "the picture keeps at least 57% of the frame (the record's three-sentence quotation made the card nine lines; it was 2/3 with the earlier wording), h " << h;
     }
     EXPECT_GT(flow_movie::card_line_count(0.3), flow_movie::card_line_count(0.005)) << "the stretch label is one more line, and the band makes room for it";
 }
