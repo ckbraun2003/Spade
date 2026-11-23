@@ -293,7 +293,7 @@ int main(int argc, char** argv) {
     const float half = 0.5f * box.cell * static_cast<float>(box.nx);
     const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
     spade::render::Camera probe;  // the default fov
-    const float distance = flow_movie::web::fit_distance(half, probe.fov_y_radians, aspect, 1.15f);
+    const float distance = flow_movie::blowup_camera_distance(half, probe.fov_y_radians, aspect);
 
     uint32_t drawn = 0;
     const auto t_start = std::chrono::steady_clock::now();

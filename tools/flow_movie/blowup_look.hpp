@@ -14,8 +14,10 @@
 
 #include "blowup_frames.hpp"
 #include "core/flow_volume.hpp"
+#include "core/fp16.hpp"
 #include "render/flow_render.hpp"
 #include "render/transfer_function.hpp"
+#include "web_masters.hpp"
 
 namespace flow_movie {
 
@@ -58,5 +60,27 @@ struct BlowupLook {
     }
     return isos;
 }
+
+// True when a cell on one of the volume's six faces holds q_hat at or above `level`: the shape runs past the sampled box, and a picture of it would be cut at the box's face.
+[[nodiscard]] inline bool touches_box_face(const spade::FlowVolume& volume, double level) {
+    const spade::FlowVolumeHeader& h = volume.header;
+    const auto above = [&](uint32_t i, uint32_t j, uint32_t k) {
+        return static_cast<double>(spade::fp16::to_f32(spade::flow_half(volume, spade::flow_cell_index(h, i, j, k), spade::kFlowQHat))) >= level;
+    };
+    for (uint32_t k = 0; k < h.nz; ++k) {
+        for (uint32_t j = 0; j < h.ny; ++j) {
+            for (uint32_t i = 0; i < h.nx; ++i) {
+                const bool face = i == 0 || j == 0 || k == 0 || i + 1 == h.nx || j + 1 == h.ny || k + 1 == h.nz;
+                if (face && above(i, j, k)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The camera distance at which the sampled box's bounding sphere (radius `half`) sits inside the picture with kBlowupCameraMargin clear on every side (web::fit_distance's margin is a FRACTION of the
+// frame; the tool had passed 1.15, which put the camera too close and cut the picture's edge).
+inline constexpr float kBlowupCameraMargin = 0.08f;
+[[nodiscard]] inline float blowup_camera_distance(float half, float fov_y_radians, float aspect) { return web::fit_distance(half, fov_y_radians, aspect, kBlowupCameraMargin); }
 
 }  // namespace flow_movie

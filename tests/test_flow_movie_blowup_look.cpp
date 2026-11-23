@@ -102,3 +102,33 @@ TEST(FlowMovieBlowupLook, TheLadderIsThreeTubesAtFractionsOfTheFramesOwnPeakOnTh
     EXPECT_TRUE(flow_movie::blowup_isos(empty, look).empty());
     EXPECT_TRUE(flow_movie::blowup_isos(*flow_movie::sample_frame(f, 0), flow_movie::BlowupLook{}).empty());
 }
+
+TEST(FlowMovieBlowupLook, TheCameraKeepsTheWholeBoxSphereInThePictureWithAClearMargin) {
+    const float fov = 1.0471975511965976f;  // the renderer's default
+    for (const float aspect : {1920.0f / 795.0f, 16.0f / 9.0f, 1.0f}) {
+        const float half = 0.37f;
+        const float d = flow_movie::blowup_camera_distance(half, fov, aspect);
+        // the sphere's angular radius, against the half-frame along the narrower axis
+        const double tan_sphere = static_cast<double>(half) / std::sqrt(static_cast<double>(d) * d - static_cast<double>(half) * half);
+        const double tan_frame = std::min(std::tan(0.5 * fov), std::tan(0.5 * fov) * static_cast<double>(aspect));
+        EXPECT_LE(tan_sphere, tan_frame * (1.0 - 2.0 * flow_movie::kBlowupCameraMargin) * 1.0001) << "aspect " << aspect << ": the sphere leaves the margin clear";
+        EXPECT_GE(tan_sphere, tan_frame * (1.0 - 2.0 * flow_movie::kBlowupCameraMargin) * 0.9999) << "aspect " << aspect << ": and no more (the picture is as large as the margin allows)";
+    }
+}
+
+TEST(FlowMovieBlowupLook, ATubeAtTheBoxFaceIsFoundAndTheFilmsBoxHoldsItsFirstFramesWholeLadder) {
+    flow_movie::BlowupFilm tight = small_film();
+    tight.margin = 1.0;  // a box no larger than the largest core: the outer tubes run past it
+    const auto cut = flow_movie::sample_frame(tight, 0);
+    ASSERT_TRUE(cut.has_value()) << cut.error().context;
+    const double cut_peak = cut->header.channel_max[spade::kFlowQHat];
+    EXPECT_TRUE(flow_movie::touches_box_face(*cut, 0.1 * cut_peak)) << "the shape runs past a box that small";
+    // the film's own box: no tube of the ladder reaches a face, at the first frame (the largest shape in the box) or any other
+    const flow_movie::BlowupFilm f = small_film();
+    for (const uint32_t k : {0u, 1u, 3u, 6u}) {
+        const auto volume = flow_movie::sample_frame(f, k);
+        ASSERT_TRUE(volume.has_value()) << volume.error().context;
+        const double q_peak = volume->header.channel_max[spade::kFlowQHat];
+        EXPECT_FALSE(flow_movie::touches_box_face(*volume, 0.1 * q_peak)) << "frame " << k << ": the picture would be cut at the box";
+    }
+}
