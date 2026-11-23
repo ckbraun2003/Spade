@@ -368,8 +368,13 @@ public:
         return -0.5 * tr2;
     }
 
-    // The angular velocity Omega = u_theta / r (the paper's F), finite on the axis. NaN for r < 0 or tau <= 0.
-    [[nodiscard]] double angular_velocity(double, double, double) const noexcept { return std::numeric_limits<double>::quiet_NaN(); }
+    // The angular velocity Omega = u_theta / r = q^-(1 + h) F(X, eta) (the paper's F, Section 7.1: "F is angular velocity"): finite on the axis, where
+    // velocity_cyl's u_theta / r is 0 / 0. NaN for r < 0 or tau <= 0.
+    [[nodiscard]] double angular_velocity(double r, double z, double tau) const noexcept {
+        if (!valid_ || !(r >= 0.0) || !(tau > 0.0)) return std::numeric_limits<double>::quiet_NaN();
+        const Similarity s = similarity(r, z, tau);
+        return std::pow(s.q, -(1.0 + p_.h)) * F(s.x, s.eta);
+    }
 
     [[nodiscard]] GpuTables gpu_tables() const noexcept { return {d_table_, h_table_, kUMin, kUMax, kDu, kappa_nodes_, kappa_values_, p_}; }
 
