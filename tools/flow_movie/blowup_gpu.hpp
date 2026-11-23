@@ -131,6 +131,12 @@ uniform float x_v;
 uniform float x_b;
 uniform float x_blend;
 uniform float u_amp;
+uniform float x_scale;
+uniform float c_inf;
+uniform float inv_gamma;  // 1 / Gamma(1 + h)
+layout(std430, binding = 2) readonly buffer DefectTable { float defect_table[]; };  // log(1 - H) at ln Z = U_MIN + k DU
+layout(std430, binding = 3) readonly buffer HeatTable { float heat_table[]; };      // log H
+layout(std430, binding = 4) readonly buffer KappaTable { float kappa_table[]; };    // KAPPA_N nodes d, then the values kappa
 
 // root of q - z^2 q^(2h) = tau with q > |z|^(1/D): the library's solve_q, Newton from its monotone start, a fixed count of steps
 float solve_q(float z, float tau) {
@@ -164,6 +170,66 @@ float psi_prime(float x) {
     return bump(s) * (2.0 * x - 2.0 * x * x * x / (x_v * x_v * om * om));
 }
 
+// a table read by the library's 6-point Lagrange interpolation, the stencil clamped inside the table; differences from the stencil's third node, which keep fp32 rounding small
+float table_at(bool heat, float u) {
+    float t = (u - U_MIN) / DU;
+    int k = int(floor(t)) - 2;
+    k = clamp(k, 0, TABLE_N - 6);
+    float base = heat ? heat_table[k + 2] : defect_table[k + 2];
+    float sum = 0.0;
+    for (int a = 0; a < 6; ++a) {
+        float l = 1.0;
+        for (int b = 0; b < 6; ++b) {
+            if (b != a) l *= (t - float(k + b)) / float(a - b);
+        }
+        sum += l * ((heat ? heat_table[k + a] : defect_table[k + a]) - base);
+    }
+    return base + sum;
+}
+
+// 1 - H(Z) for 0 < Z <= 1 (below the table the first-order law h (1 + h) Z)
+float heat_defect_small(float z) {
+    float u = log(z);
+    if (u < U_MIN) return h * (1.0 + h) * z;
+    return exp(table_at(false, u));
+}
+
+// H(Z) for Z > 1 (past the table the power-law tail)
+float heat_large(float z) {
+    float u = log(z);
+    if (u > U_MAX) return pow(z, -h) * inv_gamma;
+    return exp(table_at(true, u));
+}
+
+// H(Z), Z >= 0
+float heat_h(float z) {
+    if (z == 0.0) return 1.0;
+    return z <= 1.0 ? 1.0 - heat_defect_small(z) : heat_large(z);
+}
+
+// kappa(d): barycentric interpolation at the Chebyshev-Lobatto nodes, as the library does
+float kappa(float d) {
+    float num = 0.0;
+    float den = 0.0;
+    for (int j = 0; j < KAPPA_N; ++j) {
+        float diff = d - kappa_table[j];
+        float wgt = ((j % 2 == 0) ? 1.0 : -1.0) * ((j == 0 || j == KAPPA_N - 1) ? 0.5 : 1.0);
+        if (diff == 0.0) return kappa_table[KAPPA_N + j];
+        num += wgt / diff * kappa_table[KAPPA_N + j];
+        den += wgt / diff;
+    }
+    return num / den;
+}
+
+// the profile F = E / sqrt(2X): the core's kappa(d) exp(-X / scale) blended by w into the exterior's c_inf X^-(1/2 + h) H(2d / X) / sqrt(2X)
+float profile_f(float x, float eta) {
+    float d = max(0.0, 1.0 - eta * eta);
+    float w = smooth_step((x - x_blend) / (x_b - x_blend));
+    float f = (1.0 - w) * kappa(d) * exp(-x / x_scale);
+    if (w > 0.0) f += w * c_inf * pow(x, -(0.5 + h)) * heat_h(2.0 * d / x) / sqrt(2.0 * x);
+    return f;
+}
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= count) return;
@@ -174,7 +240,18 @@ void main() {
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
     } else if (mode == 2) {
-        result[i] = vec4(0.0);  // STUB (RED): the velocity is not ported yet
+        float r = points[i].x;
+        float z = points[i].y;
+        float tau = points[i].z;
+        float q = solve_q(z, tau);
+        float eta = z * pow(q, -(0.5 - h));
+        float x = r * r / (2.0 * q);
+        float qa = pow(q, -(0.5 + h));
+        float l = 1.0 - 2.0 * h * eta * eta;
+        float pp = psi_prime(x);
+        float v0 = u_amp * (2.0 * eta * eta * pp / l - x * bump(x / x_v));
+        float e = sqrt(2.0 * x) * profile_f(x, eta);
+        result[i] = vec4(r > 0.0 ? x * v0 / r : 0.0, qa * e, qa * u_amp * eta * pp, 0.0);
     } else {
         float x = points[i].x;
         float eta = points[i].y;
@@ -200,7 +277,10 @@ inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader load
         return std::unexpected(spade::Error{spade::Code::unavailable, "BlowupGpu: this GL context has no compute shaders (glDispatchCompute / glMemoryBarrier not found)"});
     }
     const GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
-    const std::string header = "#version 430\n#define NEWTON " + std::to_string(kBlowupGpuNewtonIterations) + "\n";
+    const int table_n = static_cast<int>(std::lround((kBlowupGpuTableUMax - kBlowupGpuTableUMin) / kBlowupGpuTableDu)) + 1;
+    const std::string header = "#version 430\n#define NEWTON " + std::to_string(kBlowupGpuNewtonIterations) + "\n#define TABLE_N " + std::to_string(table_n) +
+                               "\n#define KAPPA_N " + std::to_string(kBlowupGpuKappaNodes) + "\n#define U_MIN " + std::to_string(kBlowupGpuTableUMin) +
+                               "\n#define U_MAX " + std::to_string(kBlowupGpuTableUMax) + "\n#define DU " + std::to_string(kBlowupGpuTableDu) + "\n";
     const char* sources[2] = {header.c_str(), blowup_gpu_detail::kShader};
     glShaderSource(shader, 2, sources, nullptr);
     glCompileShader(shader);
@@ -274,6 +354,9 @@ inline spade::Result<std::vector<std::array<float, 4>>> BlowupGpu::run(int mode,
     set("x_b", static_cast<float>(params_.x_b));
     set("x_blend", static_cast<float>(params_.x_blend));
     set("u_amp", static_cast<float>(params_.u_amp));
+    set("x_scale", static_cast<float>(params_.x_scale));
+    set("c_inf", static_cast<float>(params_.c_inf));
+    set("inv_gamma", static_cast<float>(inv_gamma_));
     dispatch_(static_cast<GLuint>((in.size() + 63u) / 64u), 1u, 1u);
     barrier_(GL_SHADER_STORAGE_BARRIER_BIT);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, out_);
