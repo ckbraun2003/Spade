@@ -110,10 +110,10 @@ void synthesize_imu(std::span<const BodyState> bodies, std::span<ImuSensorRow> s
         if (row.phase < row.rate_divider) continue;
         row.phase = 0u;
 
-        // The interval's mean. A rate_divider of 0 degrades to "every substep" (as the boundary above does), so its divisor is 1.
-        const float interval = static_cast<float>(row.rate_divider > 1u ? row.rate_divider : 1u);
-        const glm::vec3 accel_mean = row.acc_a / interval;
-        const glm::vec3 gyro_mean = row.acc_g / interval;
+        // The interval's mean: the sum times the reciprocal the row carries (set once at attach, 1 / max(rate_divider, 1); imu.hpp). A
+        // multiply, not a divide, so the CPU and the GPU round it identically; at rate_divider 1 the reciprocal is exactly 1.
+        const glm::vec3 accel_mean = row.acc_a * row.inv_interval;
+        const glm::vec3 gyro_mean = row.acc_g * row.inv_interval;
         row.acc_a = glm::vec3(0.0f);
         row.acc_g = glm::vec3(0.0f);
 

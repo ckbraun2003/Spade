@@ -195,10 +195,9 @@ void sensor_imu(uint3 tid : SV_DispatchThreadID) {
     }
     row.phase = 0u;
 
-    // The interval's mean (imu.cpp). A rate_divider of 0 degrades to "every substep", so its divisor is 1.
-    const float interval = float(row.rate_divider > 1u ? row.rate_divider : 1u);
-    const float3 accel_mean = row.acc_a / interval;
-    const float3 gyro_mean = row.acc_g / interval;
+    // The interval's mean (imu.cpp): the sum times the row's reciprocal, a multiply (correctly rounded on both legs), not a divide.
+    const float3 accel_mean = row.acc_a * row.inv_interval;
+    const float3 gyro_mean = row.acc_g * row.inv_interval;
     row.acc_a = float3(0.0f, 0.0f, 0.0f);
     row.acc_g = float3(0.0f, 0.0f, 0.0f);
 

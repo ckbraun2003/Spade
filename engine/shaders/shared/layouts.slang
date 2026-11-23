@@ -316,7 +316,7 @@ struct ImuSensorRow {
     float     turn_on_sigma_a;  // accel turn-on offset stddev per axis, m/s^2 (was half of `_reserved0`) -- read at spawn and reseed on the CPU only
     float     turn_on_sigma_g;  // gyro turn-on offset stddev per axis, rad/s (was the other half) -- the same
     float3    acc_a;         // the interval's running SUM of the true specific force, MOUNT frame (imu.hpp, THE INTERVAL MEAN); 0 at an interval's start
-    float     _p2;           // std430 pad: must stay 0
+    float     inv_interval;  // 1 / max(rate_divider, 1), set once at attach: the mean is sum * inv_interval (a multiply is correctly rounded on both legs)
     float3    acc_g;         // the interval's running SUM of the true angular rate, MOUNT frame
     float     _p3;           // std430 pad: must stay 0
 };

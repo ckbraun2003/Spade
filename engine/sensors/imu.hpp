@@ -338,7 +338,7 @@ static_assert(sizeof(ImuSample::accel) + sizeof(ImuSample::_p0) + sizeof(ImuSamp
 // it closes, so it is the MEAN of the true specific force and of the true angular rate over those substeps (what a real accelerometer's and gyro's own
 // filtering give, and what a flight computer's integral needs: sum of sample * period = the velocity change). Taking one substep's value lost an impact shorter
 // than the interval on seven substeps of eight and counted it eight times over on the eighth. `acc_a` and `acc_g` hold the running sums, in the MOUNT frame, of the
-// true values (before bias and noise); the sample is sum / rate_divider, then bias, noise, range and quantiser, as before. They are REGISTERED state (a divider
+// true values (before bias and noise); the sample is sum * (1 / rate_divider), then bias, noise, range and quantiser, as before. They are REGISTERED state (a divider
 // above the substep count spans steps, and a snapshot taken mid-interval must restore exactly). The first substep of an interval ASSIGNS rather than adds, so at
 // rate_divider 1 the mean is the substep's own value bit for bit. The two channels are still read at the instants the header's section 3 states (accel the
 // substep-start force, gyro the substep-end rate); only what each substep CONTRIBUTES to the interval changed.
@@ -363,7 +363,8 @@ struct alignas(kStd430StructAlignment) ImuSensorRow {
     float turn_on_sigma_a;   // accel turn-on offset stddev per axis, m/s^2; 0 = none (was half of `_reserved0`)
     float turn_on_sigma_g;   // gyro turn-on offset stddev per axis, rad/s; 0 = none (was half of `_reserved0`)
     glm::vec3 acc_a;         // the interval's running SUM of the true specific force, MOUNT frame, m/s^2 over the substeps so far; 0 at an interval's start
-    float _p2;               // std430 pad: must stay 0
+    float inv_interval;      // 1 / max(rate_divider, 1), computed ONCE at attach: the mean is sum * inv_interval, a multiply, which is correctly rounded on the CPU and
+                             // the GPU alike (a divide is within 2.5 ULP on Vulkan and differs by driver); was a pad
     glm::vec3 acc_g;         // the interval's running SUM of the true angular rate, MOUNT frame, rad/s over the substeps so far
     float _p3;               // std430 pad: must stay 0
 };

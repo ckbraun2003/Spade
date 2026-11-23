@@ -111,7 +111,7 @@ void init_imu_row(const RowInit& in) noexcept {
     row.turn_on_sigma_a = imu.turn_on_sigma_a;
     row.turn_on_sigma_g = imu.turn_on_sigma_g;
     row.acc_a = glm::vec3(0.0f);  // the interval's running sums start empty (imu.hpp, THE INTERVAL MEAN)
-    row._p2 = 0.0f;
+    row.inv_interval = 1.0f / static_cast<float>(imu.rate_divider > 1u ? imu.rate_divider : 1u);
     row.acc_g = glm::vec3(0.0f);
     row._p3 = 0.0f;
     // Seeded from the REGISTERED WorldParams row -- the world's rng
