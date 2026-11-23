@@ -31,6 +31,8 @@ struct PathOptions {
     double stop_z = 1.5;          // a leg ends at |z| = stop_z core half-heights
     double stop_radius = 1.5;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil)
     double max_turns = 12.0;      // or after this many turns about the axis
+    double core_share = 0.35;     // this share of the seeds is placed at X in (0, core_x_max): the fast core gets helices of its own (orange in the figure)
+    double core_x_max = 0.5;
     uint32_t max_points = 1400;   // a path keeps at most this many points (render's line budget is 262144 vertices in all)
 };
 
@@ -175,6 +177,19 @@ inline constexpr glm::vec3 kBlowupOrange{0.96f, 0.63f, 0.25f};
 }
 
 // ---- drawing ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+// The paths' half-extents about the axis in world metres: how far they reach sideways (largest horizontal distance) and up or down (largest |y|); a frame's camera fits both.
+struct PathExtent {
+    double horizontal = 0.0;
+    double vertical = 0.0;
+};
+[[nodiscard]] inline PathExtent paths_extent(const std::vector<Path>&, double) { return {}; }  // STUB (RED)
+
+// The camera distance at which a body of these half-extents, centred on the target, fits a picture of this vertical field of view and aspect (width / height), with `margin` (a fraction) clear on every side. STUB (RED).
+[[nodiscard]] inline float camera_distance_for_extent(const PathExtent&, float, float, float) { return 0.0f; }
+
+// A thin tube's diffuse brightness for a light: sqrt(1 - (t . l)^2) of its unit tangent t, kept to [0.55, 1] so a strand along the light stays visible. STUB (RED).
+[[nodiscard]] inline float tube_shade(const glm::vec3&, const glm::vec3&) { return 1.0f; }
 
 // The engine's point for the paper's (x1, x2, z): the swirl axis is +y, (x1, x2, z) = (x, -z, y); `zoom` is the physical length per world metre.
 [[nodiscard]] inline glm::vec3 blowup_world_point(const glm::dvec3& p, double zoom) { return glm::vec3(static_cast<float>(p.x / zoom), static_cast<float>(p.z / zoom), static_cast<float>(-p.y / zoom)); }

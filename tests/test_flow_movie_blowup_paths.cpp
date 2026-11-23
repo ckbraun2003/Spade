@@ -173,3 +173,60 @@ TEST(FlowMovieBlowupPaths, TheRibbonsTaperToPointsAndTheAxisPointsUpWithAnArrowh
     EXPECT_GT(flow_movie::paths_radius(paths, 1.0), 0.0);
     EXPECT_NEAR(flow_movie::paths_radius(paths, 2.0), 0.5 * flow_movie::paths_radius(paths, 1.0), 1.0e-9) << "twice the physical length per world metre halves the world size";
 }
+
+TEST(FlowMovieBlowupPaths, ASharedOfTheSeedsSitsNearTheAxisSoTheFastCoreHasHelicesOfItsOwn) {
+    const bv::Field field{bv::Params{}};
+    for (const double tau : kTaus) {
+        flow_movie::PathOptions options;
+        options.seeds = 100;
+        const auto paths = flow_movie::blowup_paths(field, tau, options);
+        size_t near = 0;
+        double fastest = 0.0, slowest = 1.0e300;
+        for (const auto& path : paths) {
+            const glm::dvec3 seed = path.points[path.seed];
+            const bv::Similarity s = field.similarity(std::hypot(seed.x, seed.y), seed.z, tau);
+            if (s.x < options.core_x_max) ++near;
+            fastest = std::max(fastest, path.omega[path.seed]);
+            slowest = std::min(slowest, path.omega[path.seed]);
+        }
+        EXPECT_GE(near, static_cast<size_t>(0.3 * options.seeds)) << "tau " << tau << ": the core's share of the seeds";
+        EXPECT_LE(near, static_cast<size_t>(0.6 * options.seeds)) << "and the rest is outside it";
+        EXPECT_GT(fastest, 3.0 * slowest) << "tau " << tau << ": the seeds span the fast core and the slow edge";
+    }
+}
+
+TEST(FlowMovieBlowupPaths, TheExtentAndTheCameraDistanceFitBothTheHeightAndTheWidth) {
+    const bv::Field field{bv::Params{}};
+    const auto paths = flow_movie::blowup_paths(field, 1.0e-2);
+    const flow_movie::PathExtent e = flow_movie::paths_extent(paths, 1.0);
+    double up = 0.0, side = 0.0;
+    for (const auto& path : paths) {
+        for (const glm::dvec3& p : path.points) {
+            up = std::max(up, std::fabs(p.z));
+            side = std::max(side, std::hypot(p.x, p.y));
+        }
+    }
+    EXPECT_NEAR(e.vertical, up, 1.0e-6 * up) << "the paper's z is the engine's y";
+    EXPECT_NEAR(e.horizontal, side, 1.0e-6 * side);
+    EXPECT_NEAR(flow_movie::paths_extent(paths, 4.0).vertical, 0.25 * up, 1.0e-6 * up);
+    const float fov = 0.7f;
+    for (const float aspect : {1.0f, 2.7f}) {
+        const float d = flow_movie::camera_distance_for_extent(e, fov, aspect, 0.08f);
+        ASSERT_GT(d, 0.0f);
+        const float half_height = std::tan(0.5f * fov) * d;
+        EXPECT_LE(e.vertical, 0.92 * half_height + 1.0e-4) << "the body is inside the picture's height with the margin (aspect " << aspect << ")";
+        EXPECT_LE(e.horizontal, 0.92 * half_height * aspect + 1.0e-4) << "and inside its width";
+        EXPECT_TRUE(e.vertical >= 0.9 * 0.92 * half_height - 1.0e-4 || e.horizontal >= 0.9 * 0.92 * half_height * aspect - 1.0e-4) << "and one of the two just touches it: no slack beyond the margin (aspect " << aspect << ")";
+    }
+}
+
+TEST(FlowMovieBlowupPaths, ATubeIsDarkestAlongTheLightAndBrightestAcrossIt) {
+    const glm::vec3 light = glm::normalize(glm::vec3(0.3f, 0.8f, 0.5f));
+    EXPECT_NEAR(flow_movie::tube_shade(light, light), 0.55f, 1.0e-5f);
+    EXPECT_NEAR(flow_movie::tube_shade(-light, light), 0.55f, 1.0e-5f) << "a tube has no direction";
+    const glm::vec3 across = glm::normalize(glm::cross(light, glm::vec3(0.0f, 0.0f, 1.0f)));
+    EXPECT_NEAR(flow_movie::tube_shade(across, light), 1.0f, 1.0e-5f);
+    const glm::vec3 slanted = glm::normalize(across + light);
+    EXPECT_GT(flow_movie::tube_shade(slanted, light), 0.55f);
+    EXPECT_LT(flow_movie::tube_shade(slanted, light), 1.0f);
+}
