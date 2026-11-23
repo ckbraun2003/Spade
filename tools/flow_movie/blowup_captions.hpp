@@ -95,11 +95,11 @@ inline constexpr uint32_t kBlowupBandGap = 10;  // black between the picture and
 }
 
 // THE READOUT'S PANEL (O186): the readout sits over the picture, so a dark translucent panel goes behind it and it reads on any frame. The rectangle is in frame pixels (x0, y0 inclusive; x1, y1 exclusive); the
-// recorder's readout rows are at x = 40 and y = 30 (the title row), 92 and 134 (recorder.cpp write_ass: 30 + 62 + 42 (row - 1)), 30 pt text about 10.5 px a character.
+// recorder's readout rows are at x = 40 and y = 30 (the title row), 92, 134 and 176 (recorder.cpp write_ass: 30 + 62 + 42 (row - 1)), 30 pt text about 10.5 px a character.
 struct PixelRect {
     uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
-inline constexpr PixelRect kBlowupReadoutPanel{16, 12, 780, 184};
+inline constexpr PixelRect kBlowupReadoutPanel{16, 12, 780, 224};
 inline constexpr float kBlowupPanelKeep = 0.35f;  // the share of the picture's light that stays under the panel
 
 // Multiplies the RGB of the pixels inside `rect` (clipped to the frame) by `keep` in [0, 1], rounding to nearest; the alpha is untouched. False, and the frame unchanged, when the frame is not

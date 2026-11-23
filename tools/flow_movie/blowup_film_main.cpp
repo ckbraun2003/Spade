@@ -2,7 +2,7 @@
 // world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
 // peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
 //
-//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--far-fraction X] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
 //                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
@@ -62,7 +62,7 @@ struct Options {
 }
 
 [[nodiscard]] int usage(const char* why) {
-    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--far-fraction X] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
+    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
                          "                          [--zoom-exponent E] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
     return 1;
 }
@@ -87,8 +87,6 @@ int main(int argc, char** argv) {
             o.ffmpeg = argv[++i];
         } else if (arg == "--frames" && value(v)) {
             o.film.clock.frames = static_cast<uint32_t>(v);
-        } else if (arg == "--far-fraction" && value(v)) {
-            o.film.far_fraction = v;
         } else if (arg == "--frame-list" && i + 1 < argc) {
             const std::string list = argv[++i];
             for (std::size_t at = 0; at < list.size();) {
@@ -172,9 +170,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (o.stats) {
-        // CPU only. Per sampled frame: the stored peaks (world units, times value_scale), the largest vorticity on each iso level of the ladder, and the cells above it; and the same for a level
-        // FIXED IN PHYSICAL UNITS (0.1 of the first listed frame's peak), converted to this frame's world units by value_scale x zoom.
-        double ref_physical_level = 0.0;
+        // CPU only. Per sampled frame: the stored peaks (world units, times value_scale), and for each tube level of the ladder (0.5, 0.25, 0.1 of the frame's peak) the cells above it and the largest
+        // vorticity there: how the colour range was chosen.
         uint32_t listed = 0;
         for (uint32_t k = 0; k < o.film.clock.frames; k += o.stride, ++listed) {
             if (o.count > 0u && listed >= o.count) break;
@@ -186,10 +183,8 @@ int main(int argc, char** argv) {
             const double tau = o.film.clock.tau_at(k);
             const double zoom = o.film.clock.zoom_at(tau);
             const double q_peak = v->header.channel_max[spade::kFlowQHat];
-            if (listed == 0u) ref_physical_level = 0.1 * q_peak / (o.film.value_scale * zoom);
-            const double fixed_world = ref_physical_level * o.film.value_scale * zoom;
             std::printf("frame %u tau %.4e zoom %.4f q_peak %.4g vort_peak %.4g (stored, world)%s", k, tau, zoom, q_peak, static_cast<double>(v->header.channel_max[spade::kFlowVorticity]), "\n");
-            const std::vector<std::pair<std::string, double>> levels = {{"0.50 q_peak", 0.5 * q_peak}, {"0.25 q_peak", 0.25 * q_peak}, {"0.10 q_peak", 0.1 * q_peak}, {"fixed physical", fixed_world}};
+            const std::vector<std::pair<std::string, double>> levels = {{"0.50 q_peak", 0.5 * q_peak}, {"0.25 q_peak", 0.25 * q_peak}, {"0.10 q_peak", 0.1 * q_peak}};
             for (const auto& [name, level] : levels) {
                 double vort_max = 0.0;
                 std::uint64_t cells = 0;
@@ -304,19 +299,14 @@ int main(int argc, char** argv) {
     const auto t_start = std::chrono::steady_clock::now();
     for (const uint32_t k : frames) {
         const auto t0 = std::chrono::steady_clock::now();
-        const std::array<double, 3> levels = flow_movie::frame_levels(o.film, look, k);
-        if (!(levels[2] > 0.0)) {
-            std::fprintf(stderr, "spade_blowup_film: frame %u has no Q above zero to draw\n", k);
-            return 1;
-        }
-        auto volume = flow_movie::sample_frame(o.film, k, levels);
+        auto volume = flow_movie::sample_frame(o.film, k);
         if (!volume) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, volume.error().context.c_str());
             return 1;
         }
         const auto t1 = std::chrono::steady_clock::now();
         spade::render::RenderScene scene = flow_movie::black_scene(*volume);
-        std::vector<spade::render::IsoSurface> isos = flow_movie::blowup_isos(look);
+        std::vector<spade::render::IsoSurface> isos = flow_movie::blowup_isos(*volume, look);
         if (isos.empty()) {
             std::fprintf(stderr, "spade_blowup_film: frame %u has no Q above zero to draw\n", k);
             return 1;

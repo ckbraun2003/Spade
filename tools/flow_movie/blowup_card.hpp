@@ -31,8 +31,8 @@ inline constexpr double kBlowupConstructionBoundH = 0.01;  // the paper's bound 
     return card;
 }
 
-// The frame's readout, one line each: tau and s, the peak swirl speed, the core's half-height over radius. All from the library's functions at the frame's tau.
-// Precision: tau 4 significant digits, s 3 decimals, the speed 4 significant digits (trailing zeros dropped), the aspect 3 decimals.
+// The frame's readout, one line each: tau and s, the peak swirl speed, the core radius, the core's half-height over radius. All from the library's functions at the frame's tau.
+// Precision: tau 4 significant digits, s 3 decimals, the speed 4 significant digits (trailing zeros dropped), the radius 4 significant digits, the aspect 3 decimals.
 [[nodiscard]] inline std::vector<std::string> readout_lines(const BlowupReadout& r) {
     const auto format = [](const char* fmt, double a) {
         char buffer[160];
@@ -42,6 +42,7 @@ inline constexpr double kBlowupConstructionBoundH = 0.01;  // the paper's bound 
     std::vector<std::string> lines;
     lines.push_back(format("tau = %.3e", r.tau) + format("   s = -ln tau = %.3f", r.s));
     lines.push_back(format("peak swirl speed = %.4g (the construction's units: viscosity 1)", r.peak_speed));
+    lines.push_back(format("core radius = %.3e (the paper's units)", r.core_radius));
     lines.push_back(format("core half-height / radius = %.3f (grows as tau^-h)", r.core_aspect));
     return lines;
 }

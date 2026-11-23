@@ -34,16 +34,8 @@ struct BlowupBox {
 
 inline constexpr double kBlowupHalfMax = 65504.0;  // the largest finite binary16
 
-// THE LEVEL CHANNELS (O186, the ripples): the cache stores half precision, whose relative step is about 2^-11, so an iso-surface of q_hat on a slowly varying far field is read off a staircase of
-// stored values, and its position and its shading gradient show the staircase's contours as concentric ripples. A level channel stores the q_hat RELATIVE to one iso level L instead,
-// q_hat / L - 1, clamped to +-kBlowupLevelClamp: the surface is then the zero of that channel, where half precision is finest, so the crossing and the gradient are as exact as the field. Level i
-// (when above 0) goes in kFlowDye, kFlowPressure, kFlowLambda2Hat for i = 0, 1, 2; a level of 0 leaves its channel 0.
-inline constexpr double kBlowupLevelClamp = 60000.0;
-inline constexpr spade::FlowChannel kLevelChannels[3] = {spade::kFlowDye, spade::kFlowPressure, spade::kFlowLambda2Hat};
-
 template <typename Provider>
-[[nodiscard]] spade::Result<spade::FlowVolume> sample_blowup_volume(const Provider& field, const BlowupBox& box, double tau, unsigned threads = 0u,
-                                                                    const std::array<double, 3>& q_levels = {}) {
+[[nodiscard]] spade::Result<spade::FlowVolume> sample_blowup_volume(const Provider& field, const BlowupBox& box, double tau, unsigned threads = 0u) {
     const auto refuse = [](const std::string& why) { return std::unexpected(spade::Error{spade::Code::invalid_argument, "blowup field: " + why}); };
     if (!(std::isfinite(box.cell) && box.cell > 0.0f)) return refuse("the cell " + std::to_string(box.cell) + " m is not finite and > 0");
     if (box.nx == 0u || box.ny == 0u || box.nz == 0u) return refuse("a box dimension is zero");
@@ -100,9 +92,6 @@ template <typename Provider>
                 value[spade::kFlowW] = u.z;
                 value[spade::kFlowVorticity] = field.vorticity_magnitude(p, tau);
                 value[spade::kFlowQHat] = q_hat;
-                for (int level = 0; level < 3; ++level) {
-                    if (q_levels[level] > 0.0) value[kLevelChannels[level]] = std::clamp(q_hat / q_levels[level] - 1.0, -kBlowupLevelClamp, kBlowupLevelClamp);
-                }
                 const std::size_t cell_index = spade::flow_cell_index(h, i, j, k);
                 for (uint32_t c = 0; c < spade::kFlowChannelCount; ++c) {
                     if (!std::isfinite(value[c])) {

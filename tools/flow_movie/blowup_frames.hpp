@@ -28,7 +28,6 @@ struct BlowupFilm {
     // The cache stores half precision, whose largest finite value is 65504, and the swirl's vorticity at tau = 1e-4 is past it; so the volume holds speeds and vorticity TIMES this (a power of two, exact),
     // and a film divides by it for the colour range and the readouts. 1 would be the physical values.
     double value_scale = 1.0 / 64.0;
-    double far_fraction = 0.1;  // the outer sheet's level, as a fraction of the first frame's peak sqrt(Q) in the paper's units (blowup_look.hpp)
 };
 
 struct BlowupReadout {
@@ -40,7 +39,7 @@ struct BlowupReadout {
     double peak_vorticity = 0.0;
     double core_aspect = 0.0;     // half-height over radius
     double core_radius_world = 0.0;
-    double core_radius = 0.0;     // the core radius in the paper's units (the library's extent): STUB (RED), not set yet
+    double core_radius = 0.0;     // the core radius in the paper's units (the library's extent)
 };
 
 // "" when the film and the frame are usable, else the reason: the library's own for its parameters, the clock's, then this film's.
@@ -81,7 +80,8 @@ struct BlowupReadout {
     r.peak_speed = field.peak_speed(r.tau);
     r.peak_vorticity = field.peak_vorticity(r.tau);
     r.core_aspect = field.core_aspect(r.tau);
-    r.core_radius_world = field.extent(r.tau).core_radius / r.zoom;
+    r.core_radius = field.extent(r.tau).core_radius;
+    r.core_radius_world = r.core_radius / r.zoom;
     return r;
 }
 
@@ -98,13 +98,13 @@ private:
     double value_scale_;
 };
 
-[[nodiscard]] inline spade::Result<spade::FlowVolume> sample_frame(const BlowupFilm& film, uint32_t frame, const std::array<double, 3>& q_levels = {}) {
+[[nodiscard]] inline spade::Result<spade::FlowVolume> sample_frame(const BlowupFilm& film, uint32_t frame) {
     if (const std::string why = refusal(film, frame); !why.empty()) {
         return std::unexpected(spade::Error{spade::Code::invalid_argument, "blowup frames: " + why});
     }
     const BlowupProvider provider{film.params};
     const double tau = film.clock.tau_at(frame);
-    return sample_blowup_volume(ScaledBlowup(provider, film.clock.zoom_at(tau), film.value_scale), world_box(film), tau, 0u, q_levels);
+    return sample_blowup_volume(ScaledBlowup(provider, film.clock.zoom_at(tau), film.value_scale), world_box(film), tau);
 }
 
 }  // namespace flow_movie
