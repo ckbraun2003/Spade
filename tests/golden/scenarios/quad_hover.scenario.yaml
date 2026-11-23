@@ -118,6 +118,12 @@
 #   generated  2026-08-13
 #   toolchain  MSVC 19.44 (VS 2022 Community) x64, /fp:precise, Ninja
 # -----------------------------------------------------------------------------
+#
+#   * REGENERATED 2026-11-23 -- the IMU emits the MEAN of its interval (Interface's PX4 dry runs 3 and 4b; the lead's ruling O167). ImuSensorRow grew by 32
+#     bytes (the interval's two running sums, a stored reciprocal and a pad: 128 to 160), which is registered state, so the walk's schema and every digest of
+#     every world moved, this scenario's IMU samples included. 
+#     No physics value moved: BodyState and every other array are as they were; only the IMU's samples (their mean) and the row's bytes differ.
+#       previous digest 0xa32fe351f85e7eec (before the interval mean)
 
 scenario_version: 1
 name: "quad_hover"
@@ -218,4 +224,4 @@ inputs:
 #   rotor rows carry their hubs, so the digest moves with the arm; nothing in
 #   the step's op order, rng, layout or schedule changed.
 #
-expected_digest: "0xa32fe351f85e7eec"
+expected_digest: "0x7fdb6f58302f5338"

@@ -489,7 +489,7 @@ TEST(TranslationLock, UnlockReleasesFromTheAnchorAtRest) {
 namespace {
 
 // PINNED at the stage 6 slot from the MSVC release build; confirmed on a second run and in the debug preset. Never re-pinned to another compiler's number.
-constexpr uint64_t kHeldQuadDigest = 0x09ad5ceda2474643ull;
+constexpr uint64_t kHeldQuadDigest = 0x027c01b834f4d17cull;
 constexpr int kHeldQuadSteps = 450;
 constexpr uint64_t kQuadDt = 2'000'000;
 

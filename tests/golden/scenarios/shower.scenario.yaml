@@ -76,6 +76,12 @@
 #              leg (TD-12) reproduces it on a fresh -NoSeed volume
 #              (spade-docker-leg-83d33ae26902, PASS 1168/1168)
 # -----------------------------------------------------------------------------
+#
+#   * REGENERATED 2026-11-23 -- the IMU emits the MEAN of its interval (Interface's PX4 dry runs 3 and 4b; the lead's ruling O167). ImuSensorRow grew by 32
+#     bytes (the interval's two running sums, a stored reciprocal and a pad: 128 to 160), which is registered state, so the walk's schema and every digest of
+#     every world moved, this scenario's IMU samples included. 
+#     No physics value moved: BodyState and every other array are as they were; only the IMU's samples (their mean) and the row's bytes differ.
+#       previous digest 0x60f7d661194d86d1 (before the interval mean)
 
 scenario_version: 1
 name: "shower"
@@ -908,4 +914,4 @@ inputs: []
 #   introduces no hand-copied constant, so the continuation above is asserted
 #   on every run rather than asserted once in a comment.
 #
-expected_digest: "0x60f7d661194d86d1"
+expected_digest: "0x8072ba8c4c032bb1"
