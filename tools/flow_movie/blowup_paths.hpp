@@ -209,6 +209,9 @@ struct PathExtent {
     return 0.55f + 0.45f * std::sqrt(std::max(0.0f, 1.0f - c * c));
 }
 
+// The clear fraction round the paths in the picture: the camera looks 18 degrees down, so the near coils are larger than the extent says, and a few long strands reach far.
+inline constexpr float kBlowupPathsMargin = 0.3f;
+
 inline const glm::vec3 kBlowupLight = glm::normalize(glm::vec3(-0.4f, 0.7f, 0.6f));  // from the upper left, in front
 
 // The engine's point for the paper's (x1, x2, z): the swirl axis is +y, (x1, x2, z) = (x, -z, y); `zoom` is the physical length per world metre.

@@ -101,7 +101,7 @@ struct Options {
         const std::vector<flow_movie::Path> paths = flow_movie::blowup_paths(field, tau, path_options);
         const flow_movie::OmegaScale scale = o.frame_colour ? flow_movie::frame_omega_scale(paths) : fixed;
         const flow_movie::PathExtent extent = flow_movie::paths_extent(paths, zoom);
-        const float distance = flow_movie::camera_distance_for_extent(extent, probe.fov_y_radians, aspect, flow_movie::kBlowupCameraMargin);
+        const float distance = flow_movie::camera_distance_for_extent(extent, probe.fov_y_radians, aspect, flow_movie::kBlowupPathsMargin);
         const float radius = static_cast<float>(std::hypot(extent.horizontal, extent.vertical));
         spade::render::RenderScene scene;
         scene.lighting.sky_zenith = glm::vec3(1.0f);
