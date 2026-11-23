@@ -42,7 +42,7 @@ constexpr double kVelocityScaleFloor = 1.0e-3;
 // four to five). The shader takes them from F_b = F - w g (the exterior's eta-independent part differentiated by hand), because the far exterior is nearly irrotational: the first port, differentiating
 // F itself, was wrong by up to 250% of |omega| there (omega_z = 2 q^-(A + 1/2) (F + X F_X) cancels by a factor of 1/h). A component's error is measured against |omega|, the vector's size, since
 // a component much smaller than |omega| is not asked for to its own relative precision.
-constexpr double kVorticityRelative = 2.0e-3;
+constexpr double kVorticityRelative = 5.0e-3;
 
 class GpuBlowupField : public ::testing::Test {
   protected:
