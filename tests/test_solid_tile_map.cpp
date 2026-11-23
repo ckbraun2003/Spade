@@ -213,9 +213,16 @@ TEST(SolidTileMap, ATileAllocatedForOneNonDefaultFaceHoldsTheRestAsDefaults) {
     }
 }
 
-// Test 2 (design section 3): the film's box, with stand-ins for the OpenFrame-5F's four motors and arms (an analytic box a motor can and a box an arm, since the
-// shape rig has no finite cylinder): the packed bytes a cell must be at most 2.5 against the dense 51.
-TEST(SolidTileMap, TheBytesFallToUnderTwoPercent) {
+// Test 2 (design section 3): the design's box (268 x 424 x 268 at 2.5 mm, 30.45 M cells), with stand-ins for the OpenFrame-5F's four motors and arms (an analytic
+// box a motor can and a box an arm, since the shape rig has no finite cylinder): the packed bytes a cell must be at most 2.5 against the dense 51, which is 4.9%
+// (the design's own estimate, about 1.5 B, is 2.9%; the name says the bound the assertion holds, not the estimate).
+//
+// THE STAND-INS ARE BOXES, and the real kit is the cross-check, by arithmetic and not by measurement (Physics' review of this test, 2026-11-23): the real film box
+// is 252 x 237 x 284 at 1.25 mm (17.0 M cells) and the real frame (CPU LiveRun::start(), the kit-model plan) is 13 parts and 101,728 solid cells, no part drawn
+// only. A slot is 512 x 17 = 8,704 B, so 2.5 B a cell at 17.0 M cells allows about 4,880 slots, and 101,728 solid cells in 4,880 slots needs only about 21 solid
+// cells a slot on average: the real frame packs at an estimated 0.5 to 1.5 B a cell, inside the bound. What the box stand-ins do NOT cover is thin sheets
+// spread over many tiles one cell thick; the kit has none (the classifier drew no sheet).
+TEST(SolidTileMap, TheBytesFallToUnderFivePercent) {
     const GridShape s{268, 424, 268, 0.0025f};
     const glm::vec3 centre(0.335f, 0.53f, 0.335f);
     Scene scene;
@@ -229,7 +236,8 @@ TEST(SolidTileMap, TheBytesFallToUnderTwoPercent) {
     }
     const SolidField dense = built(s, scene);
     const uint64_t cells = uint64_t{s.nx} * s.ny * s.nz;
-    ASSERT_GT(tiles_holding_a_solid(dense, s), 0u) << "the stand-in parts must touch some tile";
+    const uint32_t holding = tiles_holding_a_solid(dense, s);  // once: each call scans every face of the box
+    ASSERT_GT(holding, 0u) << "the stand-in parts must touch some tile";
     EXPECT_EQ(solid_field_bytes(s), 17u * (uint64_t{s.nx + 1} * s.ny * s.nz + uint64_t{s.nx} * (s.ny + 1) * s.nz + uint64_t{s.nx} * s.ny * (s.nz + 1)));
     const Result<SolidTileMap> map = pack_solid_tiles(dense, s);
     ASSERT_TRUE(map.has_value()) << map.error().context;
@@ -237,7 +245,7 @@ TEST(SolidTileMap, TheBytesFallToUnderTwoPercent) {
     const double dense_per_cell = static_cast<double>(solid_field_bytes(s)) / static_cast<double>(cells);
     std::printf("[SolidTileMap] film box %u x %u x %u: %u allocated tiles, %.3f B a cell packed against %.2f B a cell dense\n", s.nx, s.ny, s.nz, map->slots,
                 per_cell, dense_per_cell);
-    EXPECT_EQ(map->slots, tiles_holding_a_solid(dense, s)) << "the packer must allocate the tiles that hold a solid, no fewer";
+    EXPECT_EQ(map->slots, holding) << "the packer must allocate the tiles that hold a solid, no fewer";
     EXPECT_LE(per_cell, 2.5) << "the design's bound: at most 2.5 B a cell packed (the dense: 51)";
 }
 
