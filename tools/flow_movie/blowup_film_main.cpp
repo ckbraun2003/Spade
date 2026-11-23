@@ -2,7 +2,7 @@
 // world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
 // peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
 //
-//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E] [--margin M]
 //                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
@@ -63,7 +63,7 @@ struct Options {
 
 [[nodiscard]] int usage(const char* why) {
     std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
-                         "                          [--zoom-exponent E] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
+                         "                          [--zoom-exponent E] [--margin M] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
     return 1;
 }
 
@@ -124,6 +124,8 @@ int main(int argc, char** argv) {
             o.film.clock.tau_last = v;
         } else if (arg == "--zoom-exponent" && value(v)) {
             o.film.clock.zoom_exponent = v;
+        } else if (arg == "--margin" && value(v)) {
+            o.film.margin = v;
         } else if (arg == "--width" && value(v)) {
             o.width = static_cast<uint32_t>(v);
         } else if (arg == "--height" && value(v)) {
