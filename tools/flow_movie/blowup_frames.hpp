@@ -28,6 +28,7 @@ struct BlowupFilm {
     // The cache stores half precision, whose largest finite value is 65504, and the swirl's vorticity at tau = 1e-4 is past it; so the volume holds speeds and vorticity TIMES this (a power of two, exact),
     // and a film divides by it for the colour range and the readouts. 1 would be the physical values.
     double value_scale = 1.0 / 64.0;
+    double far_fraction = 0.1;  // the outer sheet's level, as a fraction of the first frame's peak sqrt(Q) in the paper's units (blowup_look.hpp)
 };
 
 struct BlowupReadout {
@@ -96,13 +97,13 @@ private:
     double value_scale_;
 };
 
-[[nodiscard]] inline spade::Result<spade::FlowVolume> sample_frame(const BlowupFilm& film, uint32_t frame) {
+[[nodiscard]] inline spade::Result<spade::FlowVolume> sample_frame(const BlowupFilm& film, uint32_t frame, const std::array<double, 3>& q_levels = {}) {
     if (const std::string why = refusal(film, frame); !why.empty()) {
         return std::unexpected(spade::Error{spade::Code::invalid_argument, "blowup frames: " + why});
     }
     const BlowupProvider provider{film.params};
     const double tau = film.clock.tau_at(frame);
-    return sample_blowup_volume(ScaledBlowup(provider, film.clock.zoom_at(tau), film.value_scale), world_box(film), tau);
+    return sample_blowup_volume(ScaledBlowup(provider, film.clock.zoom_at(tau), film.value_scale), world_box(film), tau, 0u, q_levels);
 }
 
 }  // namespace flow_movie

@@ -93,4 +93,16 @@ inline constexpr uint32_t kBlowupBandGap = 10;  // black between the picture and
     return frame;
 }
 
+// THE READOUT'S PANEL (O186): the readout sits over the picture, so a dark translucent panel goes behind it and it reads on any frame. The rectangle is in frame pixels (x0, y0 inclusive; x1, y1 exclusive); the
+// recorder's readout rows are at x = 40 and y = 30 (the title row), 92 and 134 (recorder.cpp write_ass: 30 + 62 + 42 (row - 1)), 30 pt text about 10.5 px a character. STUB (RED): nothing here is written yet.
+struct PixelRect {
+    uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+inline constexpr PixelRect kBlowupReadoutPanel{0, 0, 0, 0};
+inline constexpr float kBlowupPanelKeep = 1.0f;  // the share of the picture's light that stays under the panel
+
+// Multiplies the RGB of the pixels inside `rect` (clipped to the frame) by `keep` in [0, 1], rounding to nearest; the alpha is untouched. False, and the frame unchanged, when the frame is not
+// width x height RGBA8 or keep is outside [0, 1].
+[[nodiscard]] inline bool dim_rect(std::vector<uint8_t>&, uint32_t, uint32_t, const PixelRect&, float) { return false; }
+
 }  // namespace flow_movie

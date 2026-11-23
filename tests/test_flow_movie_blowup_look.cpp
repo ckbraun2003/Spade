@@ -2,8 +2,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include "../tools/flow_movie/blowup_look.hpp"
 #include "core/flow_volume.hpp"
@@ -65,40 +67,82 @@ TEST(FlowMovieBlowupLook, TheColourTopIsAFractionOfTheLastFramesPeakAndItsCoreTu
     EXPECT_EQ(again.far_level_physical, look.far_level_physical);
 }
 
-TEST(FlowMovieBlowupLook, TheLadderIsTwoCoreTubesAndAFarFieldSheetFixedInThePapersUnits) {
+TEST(FlowMovieBlowupLook, TheLadderIsTwoCoreTubesAndAFarFieldSheetFixedInThePapersUnitsEachOnItsOwnLevelChannel) {
     const flow_movie::BlowupFilm f = small_film();
     const flow_movie::BlowupLook look = flow_movie::film_look(f);
     ASSERT_GT(look.far_level_physical, 0.0);
+    // the ladder is the same three surfaces in every frame: the zero of each level channel, the colour map the film's fixed one
+    const std::vector<spade::render::IsoSurface> isos = flow_movie::blowup_isos(look);
+    ASSERT_EQ(isos.size(), 3u);
+    const spade::render::FlowQuantity quantities[3] = {spade::render::FlowQuantity::dye, spade::render::FlowQuantity::pressure, spade::render::FlowQuantity::lambda2_hat};
+    const float opacities[3] = {0.95f, 0.6f, 0.3f};
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(isos[i].quantity, quantities[i]) << i;
+        EXPECT_FLOAT_EQ(isos[i].value, 0.0f) << i;
+        EXPECT_FLOAT_EQ(isos[i].opacity, opacities[i]) << i;
+        ASSERT_TRUE(isos[i].colour_by.has_value());
+        EXPECT_FALSE(isos[i].colour_by->auto_range) << "the colour range is fixed";
+        EXPECT_FLOAT_EQ(isos[i].colour_by->range_min, 0.0f);
+        EXPECT_FLOAT_EQ(isos[i].colour_by->range_max, look.vorticity_top) << "the same top in every frame";
+    }
     double last_share = 0.0, first_share = 0.0;
     for (const uint32_t k : {0u, 3u, 6u}) {
-        const auto volume = flow_movie::sample_frame(f, k);
+        // the frame's own peak, measured on the 64^3 sample the levels are taken from
+        flow_movie::BlowupFilm coarse = f;
+        coarse.cells = flow_movie::kBlowupFarSampleCells;
+        const auto sampled = flow_movie::sample_frame(coarse, k);
+        ASSERT_TRUE(sampled.has_value()) << sampled.error().context;
+        const double p = sampled->header.channel_max[spade::kFlowQHat];
+        const double far_world = look.far_level_physical * f.value_scale * f.clock.zoom_at(f.clock.tau_at(k));
+        const std::array<double, 3> levels = flow_movie::frame_levels(f, look, k);
+        EXPECT_NEAR(levels[0], 0.5 * p, 1e-9 * p) << "frame " << k;
+        EXPECT_NEAR(levels[1], 0.25 * p, 1e-9 * p);
+        EXPECT_NEAR(levels[2], std::min(far_world, 0.1 * p), 1e-9 * p) << "frame " << k;
+        EXPECT_GT(levels[0], levels[1]);
+        EXPECT_GT(levels[1], levels[2]);
+        EXPECT_GT(levels[2], 0.0);
+        if (k == 0u) EXPECT_NEAR(levels[2], 0.1 * p, 1e-9 * p) << "the film starts on the level it always had";
+        const auto volume = flow_movie::sample_frame(f, k, levels);
         ASSERT_TRUE(volume.has_value()) << volume.error().context;
-        const double q_peak = volume->header.channel_max[spade::kFlowQHat];
-        const double tau = f.clock.tau_at(k);
-        const double far_world = look.far_level_physical * f.value_scale * f.clock.zoom_at(tau);
-        const std::vector<spade::render::IsoSurface> isos = flow_movie::blowup_isos(*volume, f, look, k);
-        ASSERT_EQ(isos.size(), 3u) << "frame " << k;
-        EXPECT_NEAR(isos[0].value, 0.5 * q_peak, 1e-5 * q_peak);
-        EXPECT_NEAR(isos[1].value, 0.25 * q_peak, 1e-5 * q_peak);
-        EXPECT_NEAR(isos[2].value, std::min(far_world, 0.1 * q_peak), 1e-5 * isos[2].value) << "frame " << k;
-        EXPECT_GT(isos[0].value, isos[1].value);
-        EXPECT_GT(isos[1].value, isos[2].value);
-        EXPECT_FLOAT_EQ(isos[0].opacity, 0.95f);
-        EXPECT_FLOAT_EQ(isos[1].opacity, 0.6f);
-        EXPECT_FLOAT_EQ(isos[2].opacity, 0.3f);
-        for (const spade::render::IsoSurface& iso : isos) {
-            ASSERT_TRUE(iso.colour_by.has_value());
-            EXPECT_FALSE(iso.colour_by->auto_range) << "the colour range is fixed";
-            EXPECT_FLOAT_EQ(iso.colour_by->range_min, 0.0f);
-            EXPECT_FLOAT_EQ(iso.colour_by->range_max, look.vorticity_top) << "the same top in every frame";
+        // the far sheet's level channel is positive where q_hat is above the level and negative below it (clear of half precision's own step)
+        uint64_t inside = 0, total = 0;
+        const spade::FlowVolumeHeader& h = volume->header;
+        for (uint32_t kk = 0; kk < h.nz; ++kk) {
+            for (uint32_t jj = 0; jj < h.ny; ++jj) {
+                for (uint32_t ii = 0; ii < h.nx; ++ii) {
+                    const double q = stored(*volume, ii, jj, kk, spade::kFlowQHat);
+                    const double shifted = stored(*volume, ii, jj, kk, spade::kFlowLambda2Hat);
+                    if (q > 1.01 * levels[2]) EXPECT_GT(shifted, 0.0);
+                    if (q < 0.99 * levels[2]) EXPECT_LT(shifted, 0.0);
+                    inside += shifted >= 0.0 ? 1u : 0u;
+                    ++total;
+                }
+            }
         }
-        const double share = above_level(*volume, isos[2].value).above;
+        const double share = static_cast<double>(inside) / static_cast<double>(total);
         if (k == 0u) first_share = share;
         if (k == 6u) last_share = share;
-        if (k == 0u) EXPECT_NEAR(isos[2].value, 0.1 * q_peak, 1e-5 * q_peak) << "the film starts on the level it always had";
     }
     // the outer sheet is not lost as the core sharpens: in the last frame a tenth-of-peak level would have no cell worth drawing, this one still encloses a real share of the box
     EXPECT_GT(last_share, 0.02);
     EXPECT_LT(last_share, 0.9) << "and it is a surface inside the box, not the whole box";
     EXPECT_GT(first_share, 0.0);
+}
+
+TEST(FlowMovieBlowupLook, TheFarFractionScalesTheOuterSheetsFixedLevelAndNothingElse) {
+    flow_movie::BlowupFilm base = small_film();
+    flow_movie::BlowupFilm raised = small_film();
+    raised.far_fraction = 0.3;
+    const flow_movie::BlowupLook a = flow_movie::film_look(base);
+    const flow_movie::BlowupLook b = flow_movie::film_look(raised);
+    ASSERT_GT(a.far_level_physical, 0.0);
+    EXPECT_NEAR(b.far_level_physical / a.far_level_physical, 3.0, 1e-9);
+    EXPECT_EQ(a.vorticity_top, b.vorticity_top) << "the colour map is not touched";
+    const std::array<double, 3> la = flow_movie::frame_levels(base, a, 6);
+    const std::array<double, 3> lb = flow_movie::frame_levels(raised, b, 6);
+    EXPECT_NEAR(lb[2] / la[2], 3.0, 1e-9) << "in the last frame the far level is the fixed one, three times higher";
+    EXPECT_EQ(lb[0], la[0]);
+    EXPECT_EQ(lb[1], la[1]);
+    // the first frame is capped at a tenth of its own peak whatever the fraction, so the film opens the same
+    EXPECT_EQ(flow_movie::frame_levels(raised, b, 0)[2], flow_movie::frame_levels(base, a, 0)[2]);
 }

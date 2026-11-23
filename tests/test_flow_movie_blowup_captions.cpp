@@ -128,3 +128,56 @@ TEST(FlowMovieBlowupLayout, TheComposedFrameHasThePictureOnTopAndOpaqueBlackBelo
     EXPECT_TRUE(flow_movie::compose_frame(std::span<const uint8_t>(picture.data(), picture.size() - 1u), w, ph, fh).empty()) << "a picture of the wrong size is refused";
     EXPECT_TRUE(flow_movie::compose_frame(picture, w, ph, ph - 1u).empty()) << "a frame shorter than the picture is refused";
 }
+
+TEST(FlowMovieBlowupPanel, DimRectScalesTheRgbInsideTheRectAndNothingElse) {
+    const uint32_t w = 40, h = 30;
+    std::vector<uint8_t> frame(size_t{w} * h * 4u);
+    for (size_t i = 0; i < frame.size(); i += 4) {
+        frame[i] = 200;
+        frame[i + 1] = 100;
+        frame[i + 2] = 50;
+        frame[i + 3] = 255;
+    }
+    const std::vector<uint8_t> original = frame;
+    ASSERT_TRUE(flow_movie::dim_rect(frame, w, h, flow_movie::PixelRect{5, 5, 15, 10}, 0.5f));
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = (size_t{y} * w + x) * 4u;
+            const bool inside = x >= 5 && x < 15 && y >= 5 && y < 10;
+            EXPECT_EQ(frame[i], inside ? 100 : 200) << x << "," << y;
+            EXPECT_EQ(frame[i + 1], inside ? 50 : 100);
+            EXPECT_EQ(frame[i + 2], inside ? 25 : 50);
+            EXPECT_EQ(frame[i + 3], 255) << "the alpha is untouched";
+        }
+    }
+    // a rectangle past the frame is clipped; a frame of the wrong size or a keep outside [0, 1] is refused and nothing changes
+    std::vector<uint8_t> clipped = original;
+    EXPECT_TRUE(flow_movie::dim_rect(clipped, w, h, flow_movie::PixelRect{30, 20, 400, 300}, 0.0f));
+    EXPECT_EQ(clipped[(size_t{25} * w + 35) * 4u], 0);
+    EXPECT_EQ(clipped[(size_t{5} * w + 5) * 4u], 200);
+    std::vector<uint8_t> untouched = original;
+    EXPECT_FALSE(flow_movie::dim_rect(untouched, w + 1, h, flow_movie::PixelRect{0, 0, 5, 5}, 0.5f));
+    EXPECT_FALSE(flow_movie::dim_rect(untouched, w, h, flow_movie::PixelRect{0, 0, 5, 5}, 1.5f));
+    EXPECT_FALSE(flow_movie::dim_rect(untouched, w, h, flow_movie::PixelRect{0, 0, 5, 5}, -0.1f));
+    EXPECT_EQ(untouched, original);
+}
+
+TEST(FlowMovieBlowupPanel, ThePanelCoversEveryReadoutLineAndLeavesTheCardBandAlone) {
+    // the readout rows: x = 40, y = 30 (title, 42 pt), 92 and 134 (30 pt, about 36 px tall); the widest line a four-digit speed with an exponent could make
+    flow_movie::BlowupReadout r;
+    r.tau = 1.0e-4;
+    r.s = 9.21034;
+    r.peak_speed = 1.2345e5;
+    r.core_aspect = 0.758;
+    size_t longest = 0;
+    for (const std::string& line : flow_movie::readout_lines(r)) longest = std::max(longest, line.size());
+    const flow_movie::PixelRect p = flow_movie::kBlowupReadoutPanel;
+    EXPECT_LE(p.x0, 40u);
+    EXPECT_LE(p.y0, 30u);
+    EXPECT_GE(p.y1, 134u + 36u) << "through the third row's text";
+    EXPECT_GE(p.x1, 40u + static_cast<uint32_t>(10.5 * static_cast<double>(longest))) << "through the widest line: " << longest << " characters";
+    EXPECT_LE(p.x1, 1920u);
+    EXPECT_LT(p.y1, 400u) << "it is a panel behind the readout, not a slab across the picture";
+    EXPECT_GT(flow_movie::kBlowupPanelKeep, 0.1f);
+    EXPECT_LT(flow_movie::kBlowupPanelKeep, 0.6f) << "dark enough to read light text on any frame, translucent enough to see the flow through it";
+}
