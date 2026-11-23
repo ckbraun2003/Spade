@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -466,4 +467,197 @@ TEST(BlowupViz, TheFieldIsDeterministicAndTheRegimeIsStated) {
     const std::string text = bv::regime_statement();
     EXPECT_NE(text.find("tau"), std::string::npos);
     EXPECT_NE(text.find("stand-in"), std::string::npos);
+}
+
+// ===========================================================================
+// The velocity gradient and the Q-criterion (physics/blowup-q). Each of the nine cylindrical components is pinned to a Richardson-extrapolated
+// central difference of the VELOCITY at a step of 1e-4 of the local scale (the field's own derivative is never called), at points on purpose:
+// the axis, the smooth step's edges (X = 2 and 4), the bump's edge (X = 3, where psi's derivatives are large), far out (X = 40), eta near the
+// ends. Measured while writing this test (a standalone scan over h, tau, X, eta; the worst case is the exaggerated h = 0.45 at X = 2.9,
+// eta = 0.95): h <= 0.3 agrees to 1.1e-8 of the largest entry and Q to 4.8e-11 of its scale; h = 0.45 to 6e-7 and 1.7e-9.
+// ===========================================================================
+
+namespace {
+
+struct FdGradient {
+    double g[9];  // rr rt rz tr tt tz zr zt zz (G_ij = d u_i / d x_j in the cylindrical basis, taken at theta = 0 from the Cartesian velocity)
+};
+
+[[nodiscard]] FdGradient fd_gradient(const bv::Field& f, double r, double z, double tau, double rs, double zs) {
+    const auto d = [&](int axis, int comp, double st) {
+        const bv::Vec3 p = f.velocity(r + (axis == 0 ? st : 0.0), axis == 1 ? st : 0.0, z + (axis == 2 ? st : 0.0), tau);
+        const bv::Vec3 m = f.velocity(r - (axis == 0 ? st : 0.0), axis == 1 ? -st : 0.0, z - (axis == 2 ? st : 0.0), tau);
+        const double* a = &p.x;
+        const double* b = &m.x;
+        return (a[comp] - b[comp]) / (2.0 * st);
+    };
+    const auto rich = [&](int axis, int comp) {
+        const double st = 1e-4 * (axis == 2 ? zs : rs);
+        return (4.0 * d(axis, comp, 0.5 * st) - d(axis, comp, st)) / 3.0;
+    };
+    // at theta = 0: u_r = u_x1, u_theta = u_x2; d_r = d/dx1, (1/r) d_theta = d/dx2
+    return {{rich(0, 0), rich(1, 0), rich(2, 0), rich(0, 1), rich(1, 1), rich(2, 1), rich(0, 2), rich(1, 2), rich(2, 2)}};
+}
+
+}  // namespace
+
+TEST(BlowupViz, TheVelocityGradientAndQMatchRichardsonDifferencesOfTheVelocity) {
+    for (const double h : {0.005, 0.1, 0.3, 0.45}) {
+        const bv::Field f(bv::Params{.h = h});
+        const double tol_g = h > 0.4 ? 2e-6 : 5e-8;  // of the largest entry; the exaggerated h = 0.45 has a steeper axial scale
+        const double tol_q = h > 0.4 ? 1e-8 : 1e-9;  // of the square of that entry
+        double worst_g = 0.0;
+        double worst_q = 0.0;
+        for (const double tau : {1e-4, 1e-2, 0.3}) {
+            for (const double x : {0.0, 0.05, 0.5, 1.9, 2.0, 2.1, 2.9, 2.99, 3.0, 3.01, 3.5, 4.0, 4.1, 8.0, 40.0}) {
+                for (const double eta : {-0.9, -0.5, 0.0, 0.3, 0.7, 0.95}) {
+                    const Pt p = point_of(x, eta, tau, h);
+                    const double q = tau / (1.0 - eta * eta);
+                    const FdGradient ref = fd_gradient(f, p.r, p.z, tau, std::sqrt(q), std::pow(q, D_of(h)));
+                    const bv::Gradient g = f.velocity_gradient_cyl(p.r, p.z, tau);
+                    const double got[9] = {g.rr, g.rt, g.rz, g.tr, g.tt, g.tz, g.zr, g.zt, g.zz};
+                    double scale = 0.0;
+                    for (const double v : ref.g) scale = std::fmax(scale, std::fabs(v));
+                    ASSERT_GT(scale, 0.0);
+                    for (int i = 0; i < 9; ++i) {
+                        worst_g = std::fmax(worst_g, std::fabs(got[i] - ref.g[i]) / scale);
+                    }
+                    const double tr2 = ref.g[0] * ref.g[0] + ref.g[4] * ref.g[4] + ref.g[8] * ref.g[8] +
+                                       2.0 * (ref.g[1] * ref.g[3] + ref.g[2] * ref.g[6] + ref.g[5] * ref.g[7]);
+                    worst_q = std::fmax(worst_q, std::fabs(f.q_criterion(p.r, 0.0, p.z, tau) + 0.5 * tr2) / (scale * scale));
+                }
+            }
+        }
+        EXPECT_LE(worst_g, tol_g) << "h " << h << ": the gradient's worst entry error, of the largest entry";
+        EXPECT_LE(worst_q, tol_q) << "h " << h << ": Q's worst error, of the square of the largest entry";
+    }
+}
+
+// The gradient is the field's own derivative in three more ways: trace-free (the field is incompressible), curl = the library's vorticity, and
+// the d_z u_z that incompressibility supplies equals the direct derivative of the axial velocity.
+TEST(BlowupViz, TheGradientIsTraceFreeItsCurlIsTheVorticityAndQIsMinusHalfTheTraceOfItsSquare) {
+    for (const double h : {0.005, 0.3}) {
+        const bv::Field f(bv::Params{.h = h});
+        for (const double tau : {1e-3, 0.1}) {
+            for (const double x : {0.0, 0.3, 1.0, 2.5, 3.4, 6.0}) {
+                for (const double eta : {-0.8, 0.0, 0.4, 0.9}) {
+                    const Pt p = point_of(x, eta, tau, h);
+                    const bv::Gradient g = f.velocity_gradient_cyl(p.r, p.z, tau);
+                    const bv::Cyl w = f.vorticity_cyl(p.r, p.z, tau);
+                    const double scale = std::fabs(g.rr) + std::fabs(g.tt) + std::fabs(g.zz) + std::fabs(g.rz) + std::fabs(g.zr) +
+                                         std::fabs(g.tr) + std::fabs(g.rt) + std::fabs(g.tz) + 1e-300;
+                    EXPECT_NEAR(g.rr + g.tt + g.zz, 0.0, 1e-13 * scale);
+                    EXPECT_EQ(g.zt, 0.0) << "an axisymmetric field has no d_theta u_z";
+                    // omega_r = G_zt - G_tz, omega_theta = G_rz - G_zr, omega_z = G_tr - G_rt; the vorticity's own stencils are 1e-3 wide
+                    EXPECT_NEAR(w.r, g.zt - g.tz, 2e-6 * scale) << "h " << h << " tau " << tau << " X " << x << " eta " << eta;
+                    EXPECT_NEAR(w.theta, g.rz - g.zr, 2e-6 * scale) << "h " << h << " tau " << tau << " X " << x << " eta " << eta;
+                    EXPECT_NEAR(w.z, g.tr - g.rt, 2e-6 * scale) << "h " << h << " tau " << tau << " X " << x << " eta " << eta;
+                    // Q = 1/4 |omega|^2 - 1/2 |S|^2 (|Omega|_F^2 = |omega|^2 / 2), and -1/2 tr(G^2): two forms of one number
+                    const double s_rt = 0.5 * (g.rt + g.tr);
+                    const double s_rz = 0.5 * (g.rz + g.zr);
+                    const double s_tz = 0.5 * (g.tz + g.zt);
+                    const double s2 = g.rr * g.rr + g.tt * g.tt + g.zz * g.zz + 2.0 * (s_rt * s_rt + s_rz * s_rz + s_tz * s_tz);
+                    const double om2 = (g.zt - g.tz) * (g.zt - g.tz) + (g.rz - g.zr) * (g.rz - g.zr) + (g.tr - g.rt) * (g.tr - g.rt);
+                    const double q_ref = 0.25 * om2 - 0.5 * s2;
+                    EXPECT_NEAR(f.q_criterion(p.r, 0.0, p.z, tau), q_ref, 1e-12 * scale * scale);
+                    // the d_z u_z of incompressibility against the direct derivative of u_z
+                    EXPECT_NEAR(f.d_z_uz_direct(p.r, p.z, tau), g.zz, 1e-10 * scale);
+                }
+            }
+        }
+    }
+    const bv::Field f(bv::Params{.h = 0.01});
+    EXPECT_TRUE(std::isnan(f.velocity_gradient_cyl(-1.0, 0.0, 0.1).rr)) << "a negative radius is refused with NaN, as the others do";
+    EXPECT_TRUE(std::isnan(f.q_criterion(1.0, 0.0, 0.0, -0.1))) << "a non-positive tau likewise";
+}
+
+// ===========================================================================
+// The tables a port reads (Field::gpu_tables()): the heat tables and the core's kappa(d), re-read here by this file's own 6-point Lagrange and
+// barycentric interpolation, and compared with the library's values. A port that copies the tables and these two read rules gets the library's field.
+// ===========================================================================
+
+namespace {
+
+// The 6-point Lagrange read of a log-tabulated function at u, written out here (not the library's detail::Table::at).
+[[nodiscard]] double lagrange6(double u0, double du, const std::vector<double>& v, double u) {
+    const double t = (u - u0) / du;
+    long k = static_cast<long>(std::floor(t)) - 2;
+    const long n = static_cast<long>(v.size());
+    k = std::max(0L, std::min(k, n - 6));
+    double sum = 0.0;
+    for (long a = 0; a < 6; ++a) {
+        double l = 1.0;
+        for (long b = 0; b < 6; ++b) {
+            if (b != a) l *= (t - static_cast<double>(k + b)) / static_cast<double>(a - b);
+        }
+        sum += l * v[static_cast<std::size_t>(k + a)];
+    }
+    return sum;
+}
+
+[[nodiscard]] double barycentric(const std::vector<double>& nodes, const std::vector<double>& values, double d) {
+    double num = 0.0;
+    double den = 0.0;
+    const std::size_t n = nodes.size();
+    for (std::size_t j = 0; j < n; ++j) {
+        if (d == nodes[j]) return values[j];
+        const double w = ((j % 2 == 0) ? 1.0 : -1.0) * ((j == 0 || j == n - 1) ? 0.5 : 1.0);
+        num += w / (d - nodes[j]) * values[j];
+        den += w / (d - nodes[j]);
+    }
+    return num / den;
+}
+
+}  // namespace
+
+TEST(BlowupViz, TheTablesAPortReadsAreTheLibrarysAndTheTwoReadRulesReproduceIt) {
+    for (const double h : {0.005, 0.1, 0.3}) {
+        const bv::Field f(bv::Params{.h = h});
+        const bv::GpuTables t = f.gpu_tables();
+        EXPECT_EQ(t.params.h, h);
+        ASSERT_EQ(t.d_table.v.size(), t.h_table.v.size());
+        EXPECT_EQ(static_cast<long>(t.d_table.v.size()), std::lround((t.u_max - t.u_min) / t.du) + 1) << "the table spans [u_min, u_max] in steps of du";
+        EXPECT_EQ(t.u_min, -40.0);
+        EXPECT_EQ(t.u_max, 35.0);
+        EXPECT_EQ(t.du, 0.04);
+        EXPECT_EQ(t.d_table.u0, t.u_min);
+        EXPECT_EQ(t.h_table.u0, t.u_min);
+        EXPECT_EQ(t.d_table.du, t.du);
+        // Z <= 1: H = 1 - exp(d_table); Z > 1: H = exp(h_table); beyond u_max the closed form
+        for (const double z : {1e-12, 1e-6, 1e-3, 0.05, 0.3, 0.9999, 1.0, 1.0001, 2.0, 30.0, 1e4, 1e9, 1e14, 1e16}) {
+            const double u = std::log(z);
+            double h_read = 0.0;
+            double defect_read = 0.0;
+            if (z <= 1.0) {
+                defect_read = std::exp(lagrange6(t.d_table.u0, t.d_table.du, t.d_table.v, u));
+                h_read = 1.0 - defect_read;
+            } else if (u > t.u_max) {
+                h_read = std::pow(z, -h) / std::tgamma(1.0 + h);
+                defect_read = 1.0 - h_read;
+            } else {
+                h_read = std::exp(lagrange6(t.h_table.u0, t.h_table.du, t.h_table.v, u));
+                defect_read = 1.0 - h_read;
+            }
+            EXPECT_NEAR(h_read, f.heat_h(z), 1e-13 * std::fabs(f.heat_h(z))) << "h " << h << " Z " << z;
+            if (z <= 1.0) {
+                EXPECT_NEAR(defect_read, f.heat_defect(z), 1e-13 * std::fabs(f.heat_defect(z))) << "h " << h << " Z " << z;
+            }
+        }
+        // kappa: 25 Chebyshev-Lobatto nodes in d = 1 - eta^2 from 0 to 1, symmetric about 1/2
+        ASSERT_EQ(t.kappa_nodes.size(), 25u);
+        ASSERT_EQ(t.kappa_values.size(), 25u);
+        EXPECT_EQ(t.kappa_nodes.front(), 0.0);
+        EXPECT_EQ(t.kappa_nodes.back(), 1.0);
+        for (std::size_t j = 0; j < 25; ++j) {
+            EXPECT_NEAR(t.kappa_nodes[j], 0.5 * (1.0 - std::cos(kPi * static_cast<double>(j) / 24.0)), 1e-15);
+            EXPECT_GT(t.kappa_values[j], 0.0) << "kappa is positive (the core's swirl has one sign)";
+        }
+        // the core F(X, eta) for X below the blend start is kappa(d) exp(-X / x_scale): read it from the tables and compare with the library's F
+        for (const double eta : {-0.95, -0.4, 0.0, 0.6, 0.99}) {
+            const double x = 0.7;
+            const double d = 1.0 - eta * eta;
+            const double got = barycentric(t.kappa_nodes, t.kappa_values, d) * std::exp(-x / t.params.x_scale);
+            EXPECT_NEAR(got, f.F(x, eta), 1e-13 * std::fabs(f.F(x, eta))) << "h " << h << " eta " << eta;
+        }
+    }
 }

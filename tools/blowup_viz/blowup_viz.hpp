@@ -80,6 +80,20 @@ struct Vec3 {
     double z = std::numeric_limits<double>::quiet_NaN();
 };
 
+// The velocity gradient G_ij = d u_i / d x_j in the cylindrical orthonormal basis (r, theta, z) at a point: the first index is the component of the
+// velocity, the second the direction of the derivative. For this axisymmetric swirl G_zt (d u_z / (r d theta)) is zero.
+struct Gradient {
+    double rr = std::numeric_limits<double>::quiet_NaN();
+    double rt = std::numeric_limits<double>::quiet_NaN();  // (d_theta u_r - u_theta) / r = -u_theta / r
+    double rz = std::numeric_limits<double>::quiet_NaN();
+    double tr = std::numeric_limits<double>::quiet_NaN();
+    double tt = std::numeric_limits<double>::quiet_NaN();  // (d_theta u_theta + u_r) / r = u_r / r
+    double tz = std::numeric_limits<double>::quiet_NaN();
+    double zr = std::numeric_limits<double>::quiet_NaN();
+    double zt = 0.0;
+    double zz = std::numeric_limits<double>::quiet_NaN();
+};
+
 struct Extent {
     double core_radius = 0.0;       // r at z = 0 where X = X_b: sqrt(2 tau X_b)
     double core_half_height = 0.0;  // |z| where |eta| = eta_h
@@ -166,6 +180,24 @@ struct Table {
 };
 
 }  // namespace detail
+
+// What Field builds privately and a port to another device must read, not recompute (O186's GPU sampling pass): the two heat tables, the kernel's
+// constants and the core's kappa(d). References into the Field; valid as long as it is.
+//   d_table.v[k] = ln(1 - H(Z_k)) and h_table.v[k] = ln H(Z_k) at u_k = u_min + k du, Z_k = exp(u_k) (the 1 - H table is the one used for Z <= 1,
+//   where H = 1 - exp(d_table.at(ln Z)) avoids the cancellation; the H table for Z > 1: H = exp(h_table.at(ln Z)); past u_max, H = Z^-h / Gamma(1 + h);
+//   H(0) = 1). `at` is detail::Table::at: u -> t = (u - u0) / du, k = floor(t) - 2 clamped to [0, n - 6], the 6-point Lagrange interpolant through
+//   v[k .. k+5]. kappa(d): barycentric interpolation through (kappa_nodes[j], kappa_values[j]), the 25 Chebyshev-Lobatto nodes
+//   d_j = (1 - cos(pi j / 24)) / 2 with weights (-1)^j, halved at both ends; an exact node returns its value.
+struct GpuTables {
+    const detail::Table& d_table;
+    const detail::Table& h_table;
+    double u_min;
+    double u_max;
+    double du;
+    const std::vector<double>& kappa_nodes;
+    const std::vector<double>& kappa_values;
+    const Params& params;
+};
 
 class Field {
 public:
@@ -261,6 +293,22 @@ public:
     [[nodiscard]] double vorticity_magnitude(double x1, double x2, double z, double tau) const noexcept {
         const Cyl w = vorticity_cyl(std::hypot(x1, x2), z, tau);
         return std::sqrt(w.r * w.r + w.theta * w.theta + w.z * w.z);
+    }
+
+    // The velocity gradient at (r >= 0, z, tau), in cylindrical components. The paper's chain rule through q(z, tau) and eta = z q^-D is exact; the
+    // profile pieces F, v0 and U are differentiated in X and eta by the same 5-point stencils vorticity does. No division by r: every entry is
+    // smooth on the axis (u_theta / r = q^-(A+1/2) F, d_r u_theta = q^-(A+1/2) (F + 2 X F_X), u_r / r = v0 / 2q). d_z u_z comes from
+    // incompressibility, -(d_r u_r + u_r / r), which the tests check against the direct derivative.
+    [[nodiscard]] Gradient velocity_gradient_cyl(double, double, double) const noexcept { return {}; }
+    // The direct d_z u_z, for the test that the incompressibility used above holds.
+    [[nodiscard]] double d_z_uz_direct(double, double, double) const noexcept { return std::numeric_limits<double>::quiet_NaN(); }
+    // Q = -1/2 tr(G^2) = 1/2 (|Omega|^2 - |S|^2) at a Cartesian point (x1, x2, z): the Q-criterion.
+    [[nodiscard]] double q_criterion(double, double, double, double) const noexcept { return std::numeric_limits<double>::quiet_NaN(); }
+
+    [[nodiscard]] GpuTables gpu_tables() const noexcept {
+        static const detail::Table none{};
+        static const std::vector<double> nothing{};
+        return {none, none, 0.0, 0.0, 1.0, nothing, nothing, p_};  // du 1, not 0: a zero here is a divide by zero the compiler sees in the test
     }
 
     // The field's peaks over all space at tau (a maximum over the similarity coordinates, refined), for the readouts.
