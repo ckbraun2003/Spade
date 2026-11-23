@@ -46,6 +46,8 @@ constexpr double kVelocityScaleFloor = 1.0e-3;
 // F itself, was wrong by up to 250% of |omega| there (omega_z = 2 q^-(A + 1/2) (F + X F_X) cancels by a factor of 1/h). A component's error is measured against |omega|, the vector's size, since
 // a component much smaller than |omega| is not asked for to its own relative precision.
 constexpr double kVorticityRelative = 5.0e-3;
+// Q = -1/2 tr(G^2): measured against half the gradient's squared Frobenius norm, the size of the two terms whose difference Q is (a Q near zero is not asked for to its own relative precision).
+constexpr double kQRelativeToGradient = 1.0e-3;
 // The volume, per channel, against the CPU volume of the same frame: the largest difference over the box, in units of the CPU channel's largest magnitude. The texels are binary16 (half an ulp is 5e-4 of
 // a value, and the two paths may round a hair apart), the velocity and vorticity are the fp32 pieces above, and q_hat is a central difference of the fp32 velocity at half a cell.
 constexpr double kVolumeVelocityRelative = 1.0e-3;
@@ -278,5 +280,30 @@ TEST_F(GpuBlowupField, TheVolumeMatchesTheCpuSamplerOfTheSameFrame) {
             EXPECT_NEAR(got->header.channel_min[check.channel], want->header.channel_min[check.channel], check.tolerance * largest) << "frame " << frame << " channel " << check.name << " header min";
             std::printf("volume parity frame %u channel %-9s: worst %.3e of the channel's largest magnitude %.4g\n", frame, check.name, largest > 0.0 ? worst / largest : worst, largest);
         }
+    }
+}
+
+TEST_F(GpuBlowupField, TheQCriterionMatchesTheCpuLibraryAtThePinnedPointsForBothH) {
+    const auto points = pinned_points();
+    for (const double h : {0.005, 0.3}) {
+        spade::blowup_viz::Params params;
+        params.h = h;
+        const spade::blowup_viz::Field field{params};
+        auto gpu = flow_movie::BlowupGpu::create(loader(), field);
+        ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
+        const auto got = (*gpu)->q_criterion(points);
+        ASSERT_TRUE(got.has_value()) << got.error().context;
+        ASSERT_EQ(got->size(), points.size());
+        double worst = 0.0;
+        for (size_t i = 0; i < points.size(); ++i) {
+            const double r = points[i][0], z = points[i][1], tau = points[i][2];
+            const double want = field.q_criterion(r, 0.0, z, tau);
+            const spade::blowup_viz::Gradient g = field.velocity_gradient_cyl(r, z, tau);
+            const double scale = 0.5 * (g.rr * g.rr + g.rt * g.rt + g.rz * g.rz + g.tr * g.tr + g.tt * g.tt + g.tz * g.tz + g.zr * g.zr + g.zz * g.zz);
+            const double err = std::fabs((*got)[i] - want) / std::max(scale, 1.0e-30);
+            worst = std::max(worst, err);
+            EXPECT_LE(err, kQRelativeToGradient) << "h " << h << " (r, z, tau) = (" << r << ", " << z << ", " << tau << ") Q gpu " << (*got)[i] << " cpu " << want << " (gradient scale " << scale << ")";
+        }
+        std::printf("Q parity h %.3f over %zu points: worst error %.3e of half the gradient's squared norm\n", h, points.size(), worst);
     }
 }

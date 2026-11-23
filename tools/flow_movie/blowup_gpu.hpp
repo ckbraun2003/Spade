@@ -105,6 +105,8 @@ class BlowupGpu {
     // One frame's volume, as sample_blowup_volume makes it on the CPU (the same box, the same channels: u, v, w, |omega| and q_hat by central differences of the velocity at half a cell, in the provider's
     // scaling: the velocity and vorticity times value_scale at the physical point p * zoom; the paper's (x1, x2, z) is this engine's (x, -z, y)), written as half-precision texels and read back whole.
     [[nodiscard]] spade::Result<spade::FlowVolume> sample_volume(const BlowupBox& box, double tau, double zoom, double value_scale);
+    // The Q-criterion, Q = -1/2 tr(G^2) of the velocity gradient, at each (r, z, tau): the library's analytic gradient (the paper's chain rule through q(z, tau) and eta, no difference of the velocity).
+    [[nodiscard]] spade::Result<std::vector<float>> q_criterion(const std::vector<std::array<float, 3>>& points);
     // The velocity (cylindrical components) at each (r, z, tau).
     [[nodiscard]] spade::Result<std::vector<GpuVelocity>> velocity(const std::vector<std::array<float, 3>>& points);
     // The vorticity (cylindrical components and magnitude) at each (r, z, tau), by the library's chain rule with its 5-point stencils on the profile pieces.
@@ -395,6 +397,8 @@ void main() {
         float tau = points[i].z;
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
+    } else if (mode == 5) {
+        result[i] = vec4(0.0);  // STUB (RED): the Q-criterion is not ported yet
     } else if (mode == 3) {
         float r = points[i].x;
         float z = points[i].y;
@@ -619,6 +623,16 @@ inline spade::Result<spade::FlowVolume> BlowupGpu::sample_volume(const BlowupBox
         h.channel_max[c] = static_cast<float>(hi[c]);
     }
     out.generation = spade::next_flow_generation();
+    return out;
+}
+
+inline spade::Result<std::vector<float>> BlowupGpu::q_criterion(const std::vector<std::array<float, 3>>& points) {
+    std::vector<std::array<float, 4>> in(points.size());
+    for (size_t i = 0; i < points.size(); ++i) in[i] = {points[i][0], points[i][1], points[i][2], 0.0f};
+    auto back = run(5, in);
+    if (!back) return std::unexpected(back.error());
+    std::vector<float> out(points.size());
+    for (size_t i = 0; i < points.size(); ++i) out[i] = (*back)[i][0];
     return out;
 }
 
