@@ -71,9 +71,51 @@ void synthesize_imu(std::span<const BodyState> bodies, std::span<ImuSensorRow> s
         // `<` so a rate_divider of 0 degrades to "every substep" rather than
         // looping or dividing by zero.
         // -------------------------------------------------------------------
+        // -------------------------------------------------------------------
+        // THE TRUE QUANTITIES AT THE MOUNT, accumulated EVERY substep (the interval mean, imu.hpp). Read before the rate boundary
+        // is decided, because a substep that does not close the interval still contributes to it.
+        //
+        // THE TWO READS BELOW ARE NOT AT THE SAME INSTANT, and that is a documented, accepted asymmetry rather than an
+        // oversight -- read imu.hpp section 3 before "fixing" it. This pass runs after Integrate, so `omega_body` is the
+        // SUBSTEP-END value (integrator.cpp step 4c has already added this substep's angular acceleration to it) while
+        // `specific_force` is a SUBSTEP-START quantity, captured by integrator.cpp step 2 against the pre-update orientation on
+        // purpose. The gap is exactly alpha*h, zero at zero torque, and the state holds no pre-update omega to close it with.
+        // test_imu.cpp's GyroReadsThePostUpdateOmegaOfItsSubstep and AccelUsesTheSubstepStartOrientation pin which value each
+        // channel reads, so changing either instant fails loudly.
+        //
+        // The centripetal term omega x (omega x r) is the lever arm's whole v2 contribution; the Euler term alpha x r is
+        // deliberately absent (imu.hpp section 2). It is zero for a COM mount (r == 0) and zero at zero spin.
+        // -------------------------------------------------------------------
+        const glm::vec3 omega = body.omega_body;
+        const glm::vec3 centripetal = glm::cross(omega, glm::cross(omega, row.mount_pos));
+        const glm::vec3 specific_force_mount_body = body.specific_force + centripetal;
+
+        // mount_orient is mount -> body, so its conjugate reads a body-frame vector in the mount frame -- the same construction, for
+        // the same reason, as integrator.cpp's conjugate(orient) reaching the body frame from the world frame.
+        const glm::quat body_to_mount = glm::conjugate(row.mount_orient);
+        const glm::vec3 accel_true = body_to_mount * specific_force_mount_body;
+        const glm::vec3 gyro_true = body_to_mount * omega;
+
+        // The first substep of an interval ASSIGNS: a divider of 1 then reads the substep's own value exactly (no 0 + x, whose
+        // sign of zero could differ), and an interval never inherits a stale sum.
+        if (row.phase == 0u) {
+            row.acc_a = accel_true;
+            row.acc_g = gyro_true;
+        } else {
+            row.acc_a += accel_true;
+            row.acc_g += gyro_true;
+        }
+
         row.phase += 1u;
         if (row.phase < row.rate_divider) continue;
         row.phase = 0u;
+
+        // The interval's mean. A rate_divider of 0 degrades to "every substep" (as the boundary above does), so its divisor is 1.
+        const float interval = static_cast<float>(row.rate_divider > 1u ? row.rate_divider : 1u);
+        const glm::vec3 accel_mean = row.acc_a / interval;
+        const glm::vec3 gyro_mean = row.acc_g / interval;
+        row.acc_a = glm::vec3(0.0f);
+        row.acc_g = glm::vec3(0.0f);
 
         // -------------------------------------------------------------------
         // THE DRAWS. TWELVE STANDARD NORMALS PER EMITTED SAMPLE, IN THIS ORDER,
@@ -98,39 +140,6 @@ void synthesize_imu(std::span<const BodyState> bodies, std::span<ImuSensorRow> s
         row.bias_g += row.sigma_bg * bias_walk_g;
 
         // -------------------------------------------------------------------
-        // THE TRUE QUANTITIES AT THE MOUNT, body frame.
-        //
-        // The centripetal term omega x (omega x r) is the lever arm's whole
-        // v2 contribution; the Euler term alpha x r is deliberately absent (see
-        // imu.hpp section 2). It is zero for a COM mount (r == 0) and zero at
-        // zero spin, so the common case pays nothing for it either way.
-        //
-        // THE TWO READS BELOW ARE NOT AT THE SAME INSTANT, and that is a
-        // documented, accepted asymmetry rather than an oversight -- read
-        // imu.hpp section 3 before "fixing" it. This pass runs after Integrate,
-        // so `omega_body` is the SUBSTEP-END value (integrator.cpp step 4c has
-        // already added this substep's angular acceleration to it) while
-        // `specific_force` is a SUBSTEP-START quantity, captured by
-        // integrator.cpp step 2 against the pre-update orientation on purpose.
-        // The gap is exactly alpha*h, zero at zero torque, and the state holds
-        // no pre-update omega to close it with. test_imu.cpp's
-        // GyroReadsThePostUpdateOmegaOfItsSubstep and
-        // AccelUsesTheSubstepStartOrientation pin which value each channel
-        // reads, so changing either instant fails loudly.
-        // -------------------------------------------------------------------
-        const glm::vec3 omega = body.omega_body;
-        const glm::vec3 centripetal = glm::cross(omega, glm::cross(omega, row.mount_pos));
-        const glm::vec3 specific_force_mount_body = body.specific_force + centripetal;
-
-        // mount_orient is mount -> body, so its conjugate reads a body-frame
-        // vector in the mount frame -- the same construction, for the same
-        // reason, as integrator.cpp's conjugate(orient) reaching the body frame
-        // from the world frame.
-        const glm::quat body_to_mount = glm::conjugate(row.mount_orient);
-        const glm::vec3 accel_true = body_to_mount * specific_force_mount_body;
-        const glm::vec3 gyro_true = body_to_mount * omega;
-
-        // -------------------------------------------------------------------
         // THE MEASUREMENT. Bias and white noise are added AFTER the rotation
         // into the mount frame, because both are properties of the SENSOR (its
         // own axes), not of the body. Left-to-right: true, then bias, then
@@ -138,9 +147,9 @@ void synthesize_imu(std::span<const BodyState> bodies, std::span<ImuSensorRow> s
         // of the parity contract like every other op order in the engine.
         // -------------------------------------------------------------------
         ImuSample sample;
-        sample.accel = accel_true + row.bias_a + row.sigma_a * white_a;
+        sample.accel = accel_mean + row.bias_a + row.sigma_a * white_a;
         sample._p0 = 0.0f;
-        sample.gyro = gyro_true + row.bias_g + row.sigma_g * white_g;
+        sample.gyro = gyro_mean + row.bias_g + row.sigma_g * white_g;
         sample._p1 = 0.0f;
 
         // THE CONVERTER, after bias and white noise, per axis in the mount frame. Skipped outright when a channel has no

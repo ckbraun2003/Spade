@@ -110,6 +110,10 @@ void init_imu_row(const RowInit& in) noexcept {
     // BEFORE reseed_imu_row below: the reseed takes the turn-on offset from these two sigmas.
     row.turn_on_sigma_a = imu.turn_on_sigma_a;
     row.turn_on_sigma_g = imu.turn_on_sigma_g;
+    row.acc_a = glm::vec3(0.0f);  // the interval's running sums start empty (imu.hpp, THE INTERVAL MEAN)
+    row._p2 = 0.0f;
+    row.acc_g = glm::vec3(0.0f);
+    row._p3 = 0.0f;
     // Seeded from the REGISTERED WorldParams row -- the world's rng
     // authority (see WorldConfig's "NO `seed` MEMBER" note) -- and from
     // the WORLD-LOCAL slot, so a world's noise does not depend on where

@@ -159,20 +159,48 @@ void sensor_imu(uint3 tid : SV_DispatchThreadID) {
     }
 
     // -------------------------------------------------------------------
-    // THE RATE BOUNDARY (imu.cpp:51-53). `phase` counts substeps within the
+    // THE TRUE QUANTITIES AT THE MOUNT, accumulated EVERY substep (the interval mean, imu.hpp): a substep that does not close the interval still
+    // contributes to it. See imu.cpp for the two reads' instants and the centripetal term.
+    // -------------------------------------------------------------------
+    const float3 omega = bodies[body_slot].omega_body;
+    const float3 centripetal = glm_cross(omega, glm_cross(omega, row.mount_pos));
+    const float3 specific_force_mount_body = bodies[body_slot].specific_force + centripetal;
+    const float4 body_to_mount = glm_quat_conjugate(row.mount_orient);
+    const float3 accel_true = glm_quat_rotate(body_to_mount, specific_force_mount_body);
+    const float3 gyro_true = glm_quat_rotate(body_to_mount, omega);
+
+    // The first substep of an interval ASSIGNS (imu.cpp): a divider of 1 reads the substep's own value exactly.
+    if (row.phase == 0u) {
+        row.acc_a = accel_true;
+        row.acc_g = gyro_true;
+    } else {
+        row.acc_a = row.acc_a + accel_true;
+        row.acc_g = row.acc_g + gyro_true;
+    }
+
+    // -------------------------------------------------------------------
+    // THE RATE BOUNDARY (imu.cpp). `phase` counts substeps within the
     // current sensor period; a sample is emitted on the substep that completes
     // it. Spelled `<` so a rate_divider of 0 degrades to "every substep" rather
     // than looping or dividing by zero -- the comparison can never hold.
     // -------------------------------------------------------------------
     row.phase += 1u;
     if (row.phase < row.rate_divider) {
-        // The ONLY field the CPU changed on this path. Written on its own
-        // rather than storing the whole row back, so "this pass wrote nothing
-        // else" is true of the bytes and not merely of the values.
+        // The fields the CPU changed on this path: the phase and the two running sums. Written on their own rather than storing the whole row
+        // back, so "this pass wrote nothing else" is true of the bytes and not merely of the values.
         imu_sensors[slot].phase = row.phase;
+        imu_sensors[slot].acc_a = row.acc_a;
+        imu_sensors[slot].acc_g = row.acc_g;
         return;
     }
     row.phase = 0u;
+
+    // The interval's mean (imu.cpp). A rate_divider of 0 degrades to "every substep", so its divisor is 1.
+    const float interval = float(row.rate_divider > 1u ? row.rate_divider : 1u);
+    const float3 accel_mean = row.acc_a / interval;
+    const float3 gyro_mean = row.acc_g / interval;
+    row.acc_a = float3(0.0f, 0.0f, 0.0f);
+    row.acc_g = float3(0.0f, 0.0f, 0.0f);
 
     // imu.cpp:67-70 -- the twelve draws, in the pinned order, unconditionally.
     const float3 bias_walk_a = draw_gauss3(row.noise);
@@ -187,28 +215,6 @@ void sensor_imu(uint3 tid : SV_DispatchThreadID) {
     row.bias_g = row.bias_g + row.sigma_bg * bias_walk_g;
 
     // -------------------------------------------------------------------
-    // THE TRUE QUANTITIES AT THE MOUNT, body frame (imu.cpp:98-108).
-    //
-    // The centripetal term omega x (omega x r) is the lever arm's whole v2
-    // contribution; the Euler term alpha x r is deliberately absent (imu.hpp
-    // section 2) -- zero for a COM mount and zero at zero spin, so the common
-    // case pays nothing for it either way.
-    //
-    // THE TWO READS ARE NOT AT THE SAME INSTANT; see this file's header.
-    // -------------------------------------------------------------------
-    const float3 omega = bodies[body_slot].omega_body;
-    const float3 centripetal = glm_cross(omega, glm_cross(omega, row.mount_pos));
-    const float3 specific_force_mount_body = bodies[body_slot].specific_force + centripetal;
-
-    // mount_orient is mount -> body, so its CONJUGATE reads a body-frame vector
-    // in the mount frame -- the same construction, for the same reason, as
-    // integrator.cpp's conjugate(orient) reaching the body frame from the world
-    // frame.
-    const float4 body_to_mount = glm_quat_conjugate(row.mount_orient);
-    const float3 accel_true = glm_quat_rotate(body_to_mount, specific_force_mount_body);
-    const float3 gyro_true = glm_quat_rotate(body_to_mount, omega);
-
-    // -------------------------------------------------------------------
     // THE MEASUREMENT (imu.cpp:117-121). Bias and white noise are added AFTER
     // the rotation into the mount frame, because both are properties of the
     // SENSOR (its own axes), not of the body. Left-to-right: true, then bias,
@@ -216,9 +222,9 @@ void sensor_imu(uint3 tid : SV_DispatchThreadID) {
     // of the parity contract like every other op order in the engine.
     // -------------------------------------------------------------------
     ImuSample sample;
-    sample.accel = accel_true + row.bias_a + row.sigma_a * white_a;
+    sample.accel = accel_mean + row.bias_a + row.sigma_a * white_a;
     sample._p0 = 0.0f;
-    sample.gyro = gyro_true + row.bias_g + row.sigma_g * white_g;
+    sample.gyro = gyro_mean + row.bias_g + row.sigma_g * white_g;
     sample._p1 = 0.0f;
 
     // imu.cpp:124-126 -- monotonic, per sensor, starting at 1 (editor tech spec
@@ -245,4 +251,6 @@ void sensor_imu(uint3 tid : SV_DispatchThreadID) {
     imu_sensors[slot].bias_g = row.bias_g;
     imu_sensors[slot].noise = row.noise;
     imu_sensors[slot].last_index = row.last_index;
+    imu_sensors[slot].acc_a = row.acc_a;
+    imu_sensors[slot].acc_g = row.acc_g;
 }
