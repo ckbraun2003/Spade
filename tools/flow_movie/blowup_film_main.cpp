@@ -2,12 +2,13 @@
 // world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
 // peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
 //
-//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--far-fraction X] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E]
 //                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
 // What the picture is, and is not: docs/design/physics/records/2026-11-23-blowup-scaling-illustration.md. It is a scaling illustration, not a simulation and not a check of the paper.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -42,6 +43,7 @@ struct Options {
     uint32_t stride = 1;
     uint32_t count = 0;  // 0: every strided frame
     uint32_t first_frame = 0;  // the first frame drawn (not in a chunk run)
+    std::vector<uint32_t> frame_list;  // --frame-list a,b,c: exactly these frames (stills), in this order
     uint32_t chunk_per = 0;    // --chunk-per N: the film is cut into chunks of at most N frames (blowup_chunks.hpp)
     int64_t chunk = -1;        // --chunk I: draw chunk I of the plan, to <out>/<its name>.mp4
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
@@ -58,7 +60,7 @@ struct Options {
 }
 
 [[nodiscard]] int usage(const char* why) {
-    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
+    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--far-fraction X] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
                          "                          [--zoom-exponent E] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
     return 1;
 }
@@ -83,6 +85,17 @@ int main(int argc, char** argv) {
             o.ffmpeg = argv[++i];
         } else if (arg == "--frames" && value(v)) {
             o.film.clock.frames = static_cast<uint32_t>(v);
+        } else if (arg == "--far-fraction" && value(v)) {
+            o.film.far_fraction = v;
+        } else if (arg == "--frame-list" && i + 1 < argc) {
+            const std::string list = argv[++i];
+            for (std::size_t at = 0; at < list.size();) {
+                const std::size_t comma = std::min(list.find(',', at), list.size());
+                double f = 0.0;
+                if (!parse_number(list.substr(at, comma - at).c_str(), f) || f < 0.0) return usage("--frame-list wants frame numbers separated by commas");
+                o.frame_list.push_back(static_cast<uint32_t>(f));
+                at = comma + 1;
+            }
         } else if (arg == "--join") {
             o.join = true;
         } else if (arg == "--first-frame" && value(v)) {
@@ -221,6 +234,11 @@ int main(int argc, char** argv) {
         const flow_movie::Chunk& c = plan[static_cast<std::size_t>(o.chunk)];
         for (uint32_t k = 0; k < c.count; ++k) frames.push_back(c.first + k);
         clip_name = flow_movie::chunk_name(c);
+    } else if (!o.frame_list.empty()) {
+        for (const uint32_t k : o.frame_list) {
+            if (k >= o.film.clock.frames) return usage("a frame in --frame-list is past the film");
+            frames.push_back(k);
+        }
     } else {
         for (uint32_t k = o.first_frame, n = 0; k < o.film.clock.frames && (o.count == 0u || n < o.count); k += o.stride, ++n) frames.push_back(k);
     }
@@ -251,14 +269,19 @@ int main(int argc, char** argv) {
     const auto t_start = std::chrono::steady_clock::now();
     for (const uint32_t k : frames) {
         const auto t0 = std::chrono::steady_clock::now();
-        auto volume = flow_movie::sample_frame(o.film, k);
+        const std::array<double, 3> levels = flow_movie::frame_levels(o.film, look, k);
+        if (!(levels[2] > 0.0)) {
+            std::fprintf(stderr, "spade_blowup_film: frame %u has no Q above zero to draw\n", k);
+            return 1;
+        }
+        auto volume = flow_movie::sample_frame(o.film, k, levels);
         if (!volume) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, volume.error().context.c_str());
             return 1;
         }
         const auto t1 = std::chrono::steady_clock::now();
         spade::render::RenderScene scene = flow_movie::black_scene(*volume);
-        std::vector<spade::render::IsoSurface> isos = flow_movie::blowup_isos(*volume, o.film, look, k);
+        std::vector<spade::render::IsoSurface> isos = flow_movie::blowup_isos(look);
         if (isos.empty()) {
             std::fprintf(stderr, "spade_blowup_film: frame %u has no Q above zero to draw\n", k);
             return 1;
@@ -271,8 +294,8 @@ int main(int argc, char** argv) {
             return 1;
         }
         const auto t2 = std::chrono::steady_clock::now();
-        const std::vector<uint8_t> frame = flow_movie::compose_frame(picture, o.width, picture_rows, o.height);
-        if (frame.empty()) {
+        std::vector<uint8_t> frame = flow_movie::compose_frame(picture, o.width, picture_rows, o.height);
+        if (frame.empty() || !flow_movie::dim_rect(frame, o.width, o.height, flow_movie::kBlowupReadoutPanel, flow_movie::kBlowupPanelKeep)) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: the picture is not %ux%u\n", k, o.width, picture_rows);
             return 1;
         }
