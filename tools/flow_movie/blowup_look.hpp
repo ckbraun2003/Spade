@@ -42,13 +42,47 @@ inline constexpr uint32_t kBlowupFarSampleCells = 64;  // the box the first fram
     const auto first = sample_frame(coarse, 0u);
     if (first) {
         const double zoom = film.clock.zoom_at(film.clock.tau_at(0u));
-        look.far_level_physical = kBlowupFarFraction * static_cast<double>(first->header.channel_max[spade::kFlowQHat]) / (film.value_scale * zoom);
+        look.far_level_physical = film.far_fraction * static_cast<double>(first->header.channel_max[spade::kFlowQHat]) / (film.value_scale * zoom);
     }
     return look;
 }
 
-// STUB (RED): the ladder's levels and isos are not written yet.
-[[nodiscard]] inline std::array<double, 3> frame_levels(const BlowupFilm&, const BlowupLook&, uint32_t) { return {1.0, 0.5, 0.25}; }
-[[nodiscard]] inline std::vector<spade::render::IsoSurface> blowup_isos(const BlowupLook&) { return {}; }
+// The frame's three tube levels in world q_hat units, highest first: 0.5 and 0.25 of the frame's peak (read off a 64^3 sample of the same frame, so the levels are known before the full box is
+// sampled) and the far-field sheet at the film's fixed level in this frame's units (never above 0.1 of the frame's peak). All zero when the frame cannot be sampled or has no Q above zero.
+[[nodiscard]] inline std::array<double, 3> frame_levels(const BlowupFilm& film, const BlowupLook& look, uint32_t frame) {
+    BlowupFilm coarse = film;
+    coarse.cells = kBlowupFarSampleCells;
+    const auto sampled = sample_frame(coarse, frame);
+    if (!sampled) return {};
+    const double peak = static_cast<double>(sampled->header.channel_max[spade::kFlowQHat]);
+    if (!(std::isfinite(peak) && peak > 0.0)) return {};
+    const double far_world = look.far_level_physical * film.value_scale * film.clock.zoom_at(film.clock.tau_at(frame));
+    const double third = far_world > 0.0 ? std::min(far_world, kBlowupFarFraction * peak) : kBlowupFarFraction * peak;
+    return {0.5 * peak, 0.25 * peak, third};
+}
+
+// The ladder, the same in every frame: the zero of each level channel (kFlowDye, kFlowPressure, kFlowLambda2Hat, which a volume sampled with frame_levels() holds as q_hat / level - 1: see
+// blowup_field.hpp), highest level first, each coloured by the vorticity on the film's fixed map.
+[[nodiscard]] inline std::vector<spade::render::IsoSurface> blowup_isos(const BlowupLook& look) {
+    if (!(look.vorticity_top > 0.0f)) return {};
+    spade::render::TransferFunction colours;
+    colours.quantity = spade::render::FlowQuantity::vorticity;
+    colours.colours = spade::render::ColourMapId::blue_magenta;
+    colours.auto_range = false;
+    colours.range_min = 0.0f;
+    colours.range_max = look.vorticity_top;
+    const spade::render::FlowQuantity quantity[3] = {spade::render::FlowQuantity::dye, spade::render::FlowQuantity::pressure, spade::render::FlowQuantity::lambda2_hat};
+    const float opacity[3] = {0.95f, 0.6f, 0.3f};
+    std::vector<spade::render::IsoSurface> isos;
+    for (int i = 0; i < 3; ++i) {
+        spade::render::IsoSurface iso;
+        iso.quantity = quantity[i];
+        iso.value = 0.0f;
+        iso.opacity = opacity[i];
+        iso.colour_by = colours;
+        isos.push_back(std::move(iso));
+    }
+    return isos;
+}
 
 }  // namespace flow_movie
