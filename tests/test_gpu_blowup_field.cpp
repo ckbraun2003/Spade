@@ -28,9 +28,12 @@ constexpr double kQRelative = 2.0e-6;
 constexpr double kEtaAbsolute = 2.0e-6;
 constexpr double kXRelative = 4.0e-6;
 // The table-free profile pieces: w (a smooth step, an exp pair) and U, v0 (the bump's exp(1 - 1/(1 - s^2)), whose fp32 error grows with the exponent). Relative to the larger of the CPU value and
-// the floor below (a value under the floor is below anything the film draws).
+// the floor below (a value under the floor is below anything the film draws). v0 is a DIFFERENCE of two terms (2 eta^2 psi'/L and X b), so its fp32 error is a few ulps of the terms, not of the
+// result: at (X, eta) = (0.1, -0.5) the result is 4.2e-5 from terms of 0.03, and the first run, measured against the result, failed there at 5.1e-5 relative (2e-9 absolute). v0 is measured
+// against the larger of its value and the terms' size.
 constexpr double kWRelative = 1.0e-5;
-constexpr double kProfileRelative = 2.0e-5;
+constexpr double kProfileRelative = 1.0e-5;
+constexpr double kV0RelativeToTerms = 2.0e-6;
 constexpr double kProfileFloor = 1.0e-12;
 
 class GpuBlowupField : public ::testing::Test {
@@ -117,7 +120,17 @@ TEST_F(GpuBlowupField, TheSimilarityCoordinatesMatchTheCpuLibraryAtThePinnedPoin
     return pts;
 }
 
-[[nodiscard]] double relative_to_floor(double have, double want) { return std::fabs(have - want) / std::max(std::fabs(want), kProfileFloor); }
+[[nodiscard]] double relative_to_floor(double have, double want, double scale = 0.0) { return std::fabs(have - want) / std::max({std::fabs(want), scale, kProfileFloor}); }
+
+// The size of v0's two terms, u_amp (2 eta^2 |psi'| / L + X b(X / X_v)), psi' = b (2X - 2 X^3 / (X_v^2 (1 - s^2)^2)) (the library's own formula, for a scale only).
+[[nodiscard]] double v0_term_scale(const spade::blowup_viz::Params& p, double x, double eta) {
+    const double s = x / p.x_v;
+    if (!(s > -1.0 && s < 1.0)) return 0.0;
+    const double om = 1.0 - s * s;
+    const double b = std::exp(1.0 - 1.0 / om);
+    const double psi_prime = b * (2.0 * x - 2.0 * x * x * x / (p.x_v * p.x_v * om * om));
+    return p.u_amp * (2.0 * eta * eta * std::fabs(psi_prime) / (1.0 - 2.0 * p.h * eta * eta) + x * b);
+}
 
 TEST_F(GpuBlowupField, TheSmoothStepAndTheAxialProfilePiecesMatchTheCpuLibraryAtThePinnedPointsForBothH) {
     const auto points = pinned_profile_points();
@@ -139,13 +152,13 @@ TEST_F(GpuBlowupField, TheSmoothStepAndTheAxialProfilePiecesMatchTheCpuLibraryAt
             const flow_movie::GpuProfile& have = (*got)[i];
             const double dw = relative_to_floor(have.w, want_w);
             const double du = relative_to_floor(have.u, want_u);
-            const double dv = relative_to_floor(have.v0, want_v0);
+            const double dv = relative_to_floor(have.v0, want_v0, v0_term_scale(params, x, eta));
             worst_w = std::max(worst_w, dw);
             worst_u = std::max(worst_u, du);
             worst_v0 = std::max(worst_v0, dv);
             EXPECT_LE(dw, kWRelative) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") w gpu " << have.w << " cpu " << want_w;
             EXPECT_LE(du, kProfileRelative) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") U gpu " << have.u << " cpu " << want_u;
-            EXPECT_LE(dv, kProfileRelative) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") v0 gpu " << have.v0 << " cpu " << want_v0;
+            EXPECT_LE(dv, kV0RelativeToTerms) << "h " << h << " (X, eta) = (" << x << ", " << eta << ") v0 gpu " << have.v0 << " cpu " << want_v0;
         }
         std::printf("profile parity h %.3f over %zu points: worst w %.3e, U %.3e, v0 %.3e (relative)\n", h, points.size(), worst_w, worst_u, worst_v0);
     }

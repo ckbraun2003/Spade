@@ -100,6 +100,25 @@ float solve_q(float z, float tau) {
     return q;
 }
 
+// C-infinity step: 0 for s <= 0, 1 for s >= 1
+float smooth_step(float s) {
+    if (s <= 0.0) return 0.0;
+    if (s >= 1.0) return 1.0;
+    float a = exp(-1.0 / s);
+    float b = exp(-1.0 / (1.0 - s));
+    return a / (a + b);
+}
+
+float bump(float s) { return (s > -1.0 && s < 1.0) ? exp(1.0 - 1.0 / (1.0 - s * s)) : 0.0; }
+
+// psi = X^2 b(X / X_v); psi'(X) = b (2X - 2 X^3 / (X_v^2 (1 - s^2)^2))
+float psi_prime(float x) {
+    float s = x / x_v;
+    if (!(s > -1.0 && s < 1.0)) return 0.0;
+    float om = 1.0 - s * s;
+    return bump(s) * (2.0 * x - 2.0 * x * x * x / (x_v * x_v * om * om));
+}
+
 void main() {
     uint i = gl_GlobalInvocationID.x;
     if (i >= count) return;
@@ -110,7 +129,14 @@ void main() {
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
     } else {
-        result[i] = vec4(0.0);  // STUB (RED): the profile pieces are not ported yet
+        float x = points[i].x;
+        float eta = points[i].y;
+        float l = 1.0 - 2.0 * h * eta * eta;
+        float pp = psi_prime(x);
+        result[i] = vec4(smooth_step((x - x_blend) / (x_b - x_blend)),
+                         u_amp * eta * pp,
+                         u_amp * (2.0 * eta * eta * pp / l - x * bump(x / x_v)),
+                         0.0);
     }
 }
 )GLSL";
