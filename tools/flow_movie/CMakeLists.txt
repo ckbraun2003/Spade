@@ -65,6 +65,7 @@ add_executable(spade_blowup_film
     blowup_clock.hpp
     blowup_field.hpp
     blowup_frames.hpp
+    blowup_gpu.hpp
     recorder.hpp
     recorder.cpp
     views.hpp

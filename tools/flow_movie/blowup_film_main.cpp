@@ -2,7 +2,7 @@
 // world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
 // peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
 //
-//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E] [--margin M]
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E] [--margin M] [--cpu-sample]
 //                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
@@ -19,12 +19,14 @@
 #include <utility>
 #include <vector>
 
+#include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 
 #include "blowup_alias.hpp"
 #include "blowup_captions.hpp"
 #include "blowup_chunks.hpp"
 #include "blowup_frames.hpp"
+#include "blowup_gpu.hpp"
 #include "blowup_adapter.hpp"
 #include "blowup_look.hpp"
 #include "core/flow_volume.hpp"
@@ -50,6 +52,7 @@ struct Options {
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
     bool profile = false;      // --profile: no film; sqrt(Q) along a radial line at the last frame, by two difference steps (a diagnostic for the sheet's ripples)
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
+    bool cpu_sample = false;   // --cpu-sample: sample every frame on the CPU (the reference) instead of the GPU pass
     bool alias_check = false;  // --alias-check: no film; report the sampled field against the analytic one in the blend region at the last strided frame and the film's last
     uint32_t width = 1920, height = 1080, fps = 30;
     std::string ffmpeg = "ffmpeg";
@@ -63,7 +66,7 @@ struct Options {
 
 [[nodiscard]] int usage(const char* why) {
     std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
-                         "                          [--zoom-exponent E] [--margin M] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
+                         "                          [--zoom-exponent E] [--margin M] [--cpu-sample] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
     return 1;
 }
 
@@ -108,6 +111,8 @@ int main(int argc, char** argv) {
             o.profile = true;
         } else if (arg == "--stats") {
             o.stats = true;
+        } else if (arg == "--cpu-sample") {
+            o.cpu_sample = true;
         } else if (arg == "--alias-check") {
             o.alias_check = true;
         } else if (arg == "--stride" && value(v)) {
@@ -290,6 +295,16 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // The sampling pass: the GPU's, in the stage's own GL context (the CPU library is the reference and stays behind --cpu-sample).
+    std::unique_ptr<flow_movie::BlowupGpu> gpu;
+    if (!o.cpu_sample) {
+        auto made = flow_movie::BlowupGpu::create(reinterpret_cast<flow_movie::GlLoader>(glfwGetProcAddress), flow_movie::BlowupProvider{o.film.params}.field());
+        if (!made) {
+            std::fprintf(stderr, "spade_blowup_film: the GPU sampling pass: %s (--cpu-sample samples on the CPU)\n", made.error().context.c_str());
+            return 1;
+        }
+        gpu = std::move(*made);
+    }
     const flow_movie::BlowupLook look = flow_movie::film_look(o.film);
     const flow_movie::BlowupBox box = flow_movie::world_box(o.film);
     const float box_half = 0.5f * box.cell * static_cast<float>(box.nx);
@@ -307,7 +322,7 @@ int main(int argc, char** argv) {
     const auto t_start = std::chrono::steady_clock::now();
     for (const uint32_t k : frames) {
         const auto t0 = std::chrono::steady_clock::now();
-        auto volume = flow_movie::sample_frame(o.film, k);
+        auto volume = gpu ? flow_movie::sample_frame_gpu(*gpu, o.film, k) : flow_movie::sample_frame(o.film, k);
         if (!volume) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, volume.error().context.c_str());
             return 1;

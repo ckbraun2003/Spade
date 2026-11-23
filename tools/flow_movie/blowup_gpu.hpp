@@ -6,9 +6,11 @@
 // loader, and the three enums are defined behind #ifndef. The caller's GL context must be current on the calling thread, 4.3 core.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -122,6 +124,10 @@ class BlowupGpu {
   private:
     BlowupGpu() = default;
     [[nodiscard]] spade::Result<std::vector<std::array<float, 4>>> run(int mode, const std::vector<std::array<float, 4>>& in);
+    void bind_program(int mode, size_t count);  // uses the program, sets the library's parameters and the mode
+    void dispatch_cells(size_t count);          // one invocation per point or cell, laid out over a 2-D grid of groups (a dimension holds at most 65535)
+    [[nodiscard]] GLint uniform(const char* name) const { return glGetUniformLocation(program_, name); }
+    uint32_t stride_ = 0;
     using PfnDispatchCompute = void(APIENTRYP)(GLuint, GLuint, GLuint);
     using PfnMemoryBarrier = void(APIENTRYP)(GLbitfield);
     PfnDispatchCompute dispatch_ = nullptr;
@@ -149,6 +155,17 @@ uniform float u_amp;
 uniform float x_scale;
 uniform float c_inf;
 uniform float inv_gamma;  // 1 / Gamma(1 + h)
+uniform uint stride;      // the invocations of one row of the dispatch (a point or a cell is gid.y * stride + gid.x)
+// mode 4 (the volume): the box, the frame's tau, zoom and value scale
+uniform vec3 vol_origin;
+uniform float vol_cell;
+uniform uvec3 vol_n;
+uniform float frame_tau;
+uniform float zoom;
+uniform float value_scale;
+layout(std430, binding = 5) writeonly buffer VolumeV { uint volume_v[]; };  // u, v, w, dye as binary16 pairs
+layout(std430, binding = 6) writeonly buffer VolumeS { uint volume_s[]; };  // pressure, |omega|, q_hat, lambda2
+layout(std430, binding = 7) buffer Flag { uint first_bad; };                // the lowest cell holding a value that is not finite or is past binary16
 layout(std430, binding = 2) readonly buffer DefectTable { float defect_table[]; };  // log(1 - H) at ln Z = U_MIN + k DU
 layout(std430, binding = 3) readonly buffer HeatTable { float heat_table[]; };      // log H
 layout(std430, binding = 4) readonly buffer KappaTable { float kappa_table[]; };    // KAPPA_N nodes d, then the values kappa
@@ -310,8 +327,76 @@ vec3 vorticity_at(float x, float eta, float q, float r) {
     return vec3(w_r, w_theta, w_z);
 }
 
+// the velocity in cylindrical components at (r, z, tau)
+vec3 velocity_cyl(float r, float z, float tau) {
+    float q = solve_q(z, tau);
+    float eta = z * pow(q, -(0.5 - h));
+    float x = r * r / (2.0 * q);
+    float qa = pow(q, -(0.5 + h));
+    float l = 1.0 - 2.0 * h * eta * eta;
+    float pp = psi_prime(x);
+    float v0 = u_amp * (2.0 * eta * eta * pp / l - x * bump(x / x_v));
+    float e = sqrt(2.0 * x) * profile_f(x, eta);
+    return vec3(r > 0.0 ? x * v0 / r : 0.0, qa * e, qa * u_amp * eta * pp);
+}
+
+// the engine-frame velocity at world point p, in the provider's scaling: the paper's (x1, x2, z) is the engine's (x, -z, y), the physical point is p * zoom, the value is times value_scale
+vec3 velocity_world(vec3 p) {
+    vec3 ph = p * zoom;
+    float x1 = ph.x;
+    float x2 = -ph.z;
+    float r = sqrt(x1 * x1 + x2 * x2);
+    vec3 u = velocity_cyl(r, ph.y, frame_tau);  // (u_r, u_theta, u_z)
+    float c = r > 0.0 ? x1 / r : 1.0;
+    float s = r > 0.0 ? x2 / r : 0.0;
+    vec3 v = vec3(u.x * c - u.y * s, u.x * s + u.y * c, u.z);  // (v1, v2, v3)
+    return value_scale * vec3(v.x, v.z, -v.y);
+}
+
+float vorticity_magnitude_world(vec3 p) {
+    vec3 ph = p * zoom;
+    float r = sqrt(ph.x * ph.x + ph.z * ph.z);
+    float z = ph.y;
+    float q = solve_q(z, frame_tau);
+    return value_scale * length(vorticity_at(r * r / (2.0 * q), z * pow(q, -(0.5 - h)), q, r));
+}
+
 void main() {
-    uint i = gl_GlobalInvocationID.x;
+    uint i = gl_GlobalInvocationID.y * stride + gl_GlobalInvocationID.x;
+    if (mode == 4) {
+        uint cells = vol_n.x * vol_n.y * vol_n.z;
+        if (i >= cells) return;
+        uint ci = i % vol_n.x;
+        uint cj = (i / vol_n.x) % vol_n.y;
+        uint ck = i / (vol_n.x * vol_n.y);
+        vec3 p = vol_origin + vol_cell * (vec3(ci, cj, ck) + 0.5);
+        vec3 u = velocity_world(p);
+        float step_ = 0.5 * vol_cell;
+        mat3 grad;  // grad[c][a] = d u_a / d x_c by central differences of the field itself
+        for (int c = 0; c < 3; ++c) {
+            vec3 d = vec3(0.0);
+            d[c] = step_;
+            grad[c] = (velocity_world(p + d) - velocity_world(p - d)) / (2.0 * step_);
+        }
+        float trace_g2 = 0.0;  // Q = -1/2 tr(G^2), G_ab = d u_a / d x_b = grad[b][a]
+        for (int a = 0; a < 3; ++a) {
+            for (int b = 0; b < 3; ++b) trace_g2 += grad[b][a] * grad[a][b];
+        }
+        float q = -0.5 * trace_g2;
+        float q_hat = q >= 0.0 ? sqrt(q) : -sqrt(-q);
+        float vort = vorticity_magnitude_world(p);
+        bool bad = false;
+        float values[5] = float[5](u.x, u.y, u.z, vort, q_hat);
+        for (int c = 0; c < 5; ++c) {
+            if (isnan(values[c]) || isinf(values[c]) || abs(values[c]) > 65504.0) bad = true;
+        }
+        if (bad) atomicMin(first_bad, i);
+        volume_v[2u * i] = packHalf2x16(vec2(u.x, u.y));
+        volume_v[2u * i + 1u] = packHalf2x16(vec2(u.z, 0.0));
+        volume_s[2u * i] = packHalf2x16(vec2(0.0, vort));
+        volume_s[2u * i + 1u] = packHalf2x16(vec2(q_hat, 0.0));
+        return;
+    }
     if (i >= count) return;
     if (mode == 0) {
         float r = points[i].x;
@@ -319,8 +404,6 @@ void main() {
         float tau = points[i].z;
         float q = solve_q(z, tau);
         result[i] = vec4(q, z * pow(q, -(0.5 - h)), r * r / (2.0 * q), 0.0);
-    } else if (mode == 4) {
-        result[i] = vec4(0.0);  // STUB (RED): the volume is not ported yet
     } else if (mode == 3) {
         float r = points[i].x;
         float z = points[i].y;
@@ -333,15 +416,7 @@ void main() {
         float r = points[i].x;
         float z = points[i].y;
         float tau = points[i].z;
-        float q = solve_q(z, tau);
-        float eta = z * pow(q, -(0.5 - h));
-        float x = r * r / (2.0 * q);
-        float qa = pow(q, -(0.5 + h));
-        float l = 1.0 - 2.0 * h * eta * eta;
-        float pp = psi_prime(x);
-        float v0 = u_amp * (2.0 * eta * eta * pp / l - x * bump(x / x_v));
-        float e = sqrt(2.0 * x) * profile_f(x, eta);
-        result[i] = vec4(r > 0.0 ? x * v0 / r : 0.0, qa * e, qa * u_amp * eta * pp, 0.0);
+        result[i] = vec4(velocity_cyl(r, z, tau), 0.0);
     } else {
         float x = points[i].x;
         float eta = points[i].y;
@@ -401,6 +476,9 @@ inline spade::Result<std::unique_ptr<BlowupGpu>> BlowupGpu::create(GlLoader load
     glGenBuffers(1, &gpu->defect_);
     glGenBuffers(1, &gpu->heat_);
     glGenBuffers(1, &gpu->kappa_);
+    glGenBuffers(1, &gpu->volume_v_);
+    glGenBuffers(1, &gpu->volume_s_);
+    glGenBuffers(1, &gpu->flag_);
     const GpuTables tables = gpu_tables_of(field);
     const auto upload = [](GLuint buffer, const std::vector<float>& data) {
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer);
@@ -419,7 +497,34 @@ inline BlowupGpu::~BlowupGpu() {
     if (defect_ != 0) glDeleteBuffers(1, &defect_);
     if (heat_ != 0) glDeleteBuffers(1, &heat_);
     if (kappa_ != 0) glDeleteBuffers(1, &kappa_);
+    if (volume_v_ != 0) glDeleteBuffers(1, &volume_v_);
+    if (volume_s_ != 0) glDeleteBuffers(1, &volume_s_);
+    if (flag_ != 0) glDeleteBuffers(1, &flag_);
     if (program_ != 0) glDeleteProgram(program_);
+}
+
+inline void BlowupGpu::bind_program(int mode, size_t count) {
+    glUseProgram(program_);
+    const auto set = [&](const char* name, float v) { glUniform1f(uniform(name), v); };
+    glUniform1i(uniform("mode"), mode);
+    glUniform1ui(uniform("count"), static_cast<GLuint>(count));
+    set("h", static_cast<float>(params_.h));
+    set("x_v", static_cast<float>(params_.x_v));
+    set("x_b", static_cast<float>(params_.x_b));
+    set("x_blend", static_cast<float>(params_.x_blend));
+    set("u_amp", static_cast<float>(params_.u_amp));
+    set("x_scale", static_cast<float>(params_.x_scale));
+    set("c_inf", static_cast<float>(params_.c_inf));
+    set("inv_gamma", static_cast<float>(inv_gamma_));
+}
+
+inline void BlowupGpu::dispatch_cells(size_t count) {
+    const size_t groups = (count + 63u) / 64u;
+    const GLuint gx = static_cast<GLuint>(std::min<size_t>(groups, 32768u));
+    const GLuint gy = static_cast<GLuint>((groups + gx - 1u) / gx);
+    stride_ = gx * 64u;
+    glUniform1ui(uniform("stride"), stride_);
+    dispatch_(gx, gy, 1u);
 }
 
 inline spade::Result<std::vector<std::array<float, 4>>> BlowupGpu::run(int mode, const std::vector<std::array<float, 4>>& in) {
@@ -435,19 +540,8 @@ inline spade::Result<std::vector<std::array<float, 4>>> BlowupGpu::run(int mode,
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, defect_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, heat_);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, kappa_);
-    glUseProgram(program_);
-    const auto set = [&](const char* name, float v) { glUniform1f(glGetUniformLocation(program_, name), v); };
-    glUniform1i(glGetUniformLocation(program_, "mode"), mode);
-    glUniform1ui(glGetUniformLocation(program_, "count"), static_cast<GLuint>(in.size()));
-    set("h", static_cast<float>(params_.h));
-    set("x_v", static_cast<float>(params_.x_v));
-    set("x_b", static_cast<float>(params_.x_b));
-    set("x_blend", static_cast<float>(params_.x_blend));
-    set("u_amp", static_cast<float>(params_.u_amp));
-    set("x_scale", static_cast<float>(params_.x_scale));
-    set("c_inf", static_cast<float>(params_.c_inf));
-    set("inv_gamma", static_cast<float>(inv_gamma_));
-    dispatch_(static_cast<GLuint>((in.size() + 63u) / 64u), 1u, 1u);
+    bind_program(mode, in.size());
+    dispatch_cells(in.size());
     barrier_(GL_SHADER_STORAGE_BARRIER_BIT);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, out_);
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, out.data());
@@ -467,17 +561,73 @@ inline spade::Result<std::vector<GpuSimilarity>> BlowupGpu::similarity(const std
     return out;
 }
 
-inline spade::Result<spade::FlowVolume> BlowupGpu::sample_volume(const BlowupBox& box, double, double, double) {
-    // STUB (RED): the right shape, all zeros.
-    spade::FlowVolume out;
-    out.header.origin = box.origin;
-    out.header.cell = box.cell;
-    out.header.nx = box.nx;
-    out.header.ny = box.ny;
-    out.header.nz = box.nz;
+inline spade::Result<spade::FlowVolume> BlowupGpu::sample_volume(const BlowupBox& box, double tau, double zoom, double value_scale) {
+    const auto refuse = [](const std::string& why) { return std::unexpected(spade::Error{spade::Code::invalid_argument, "blowup field: " + why}); };
+    if (!(std::isfinite(box.cell) && box.cell > 0.0f)) return refuse("the cell " + std::to_string(box.cell) + " m is not finite and > 0");
+    if (box.nx == 0u || box.ny == 0u || box.nz == 0u) return refuse("a box dimension is zero");
+    if (!(std::isfinite(box.origin.x) && std::isfinite(box.origin.y) && std::isfinite(box.origin.z))) return refuse("the origin is not finite");
     const size_t cells = size_t{box.nx} * box.ny * box.nz;
-    out.v.assign(cells * spade::kFlowHalvesPerCell, 0u);
-    out.s.assign(cells * spade::kFlowHalvesPerCell, 0u);
+    if (cells / box.nx / box.ny != box.nz || cells > (std::numeric_limits<uint32_t>::max() / 2u)) return refuse("the box is too large");
+    const GLsizeiptr bytes = static_cast<GLsizeiptr>(cells * 2u * sizeof(uint32_t));
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, volume_v_);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, bytes, nullptr, GL_DYNAMIC_READ);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, volume_s_);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, bytes, nullptr, GL_DYNAMIC_READ);
+    const uint32_t none = std::numeric_limits<uint32_t>::max();
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, flag_);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(uint32_t), &none, GL_DYNAMIC_READ);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, defect_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, heat_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, kappa_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, volume_v_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, volume_s_);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, flag_);
+    bind_program(4, cells);
+    glUniform3f(uniform("vol_origin"), box.origin.x, box.origin.y, box.origin.z);
+    glUniform1f(uniform("vol_cell"), box.cell);
+    glUniform3ui(uniform("vol_n"), box.nx, box.ny, box.nz);
+    glUniform1f(uniform("frame_tau"), static_cast<float>(tau));
+    glUniform1f(uniform("zoom"), static_cast<float>(zoom));
+    glUniform1f(uniform("value_scale"), static_cast<float>(value_scale));
+    dispatch_cells(cells);
+    barrier_(GL_SHADER_STORAGE_BARRIER_BIT);
+
+    spade::FlowVolume out;
+    spade::FlowVolumeHeader& h = out.header;
+    h.origin = box.origin;
+    h.cell = box.cell;
+    h.nx = box.nx;
+    h.ny = box.ny;
+    h.nz = box.nz;
+    out.v.resize(cells * spade::kFlowHalvesPerCell);
+    out.s.resize(cells * spade::kFlowHalvesPerCell);
+    uint32_t first_bad = none;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, flag_);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, sizeof(uint32_t), &first_bad);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, volume_v_);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, out.v.data());
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, volume_s_);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, bytes, out.s.data());
+    if (const GLenum error = glGetError(); error != GL_NO_ERROR) {
+        return std::unexpected(spade::Error{spade::Code::internal, "BlowupGpu: GL error " + std::to_string(error)});
+    }
+    if (first_bad != none) {
+        const uint32_t i = first_bad % box.nx, j = (first_bad / box.nx) % box.ny, k = first_bad / (box.nx * box.ny);
+        return refuse("a channel is not finite or is past half precision's 65504 at cell (" + std::to_string(i) + ", " + std::to_string(j) + ", " + std::to_string(k) + "): scale the field or stop earlier");
+    }
+    // the header's ranges: the stored values of each channel, as the CPU sampler takes them
+    std::array<double, spade::kFlowChannelCount> lo{}, hi{};
+    for (size_t cell = 0; cell < cells; ++cell) {
+        for (uint32_t c = 0; c < spade::kFlowChannelCount; ++c) {
+            const double stored = static_cast<double>(spade::fp16::to_f32(spade::flow_half(out, cell, static_cast<spade::FlowChannel>(c))));
+            lo[c] = cell == 0 ? stored : std::min(lo[c], stored);
+            hi[c] = cell == 0 ? stored : std::max(hi[c], stored);
+        }
+    }
+    for (uint32_t c = 0; c < spade::kFlowChannelCount; ++c) {
+        h.channel_min[c] = static_cast<float>(lo[c]);
+        h.channel_max[c] = static_cast<float>(hi[c]);
+    }
     out.generation = spade::next_flow_generation();
     return out;
 }
@@ -510,6 +660,15 @@ inline spade::Result<std::vector<GpuProfile>> BlowupGpu::profile(const std::vect
     std::vector<GpuProfile> out(points.size());
     for (size_t i = 0; i < points.size(); ++i) out[i] = GpuProfile{(*back)[i][0], (*back)[i][1], (*back)[i][2]};
     return out;
+}
+
+// One frame of the film on the GPU: sample_frame's checks and box, the sampling on the GPU. (The gpu must have been made from a field of film.params.)
+[[nodiscard]] inline spade::Result<spade::FlowVolume> sample_frame_gpu(BlowupGpu& gpu, const BlowupFilm& film, uint32_t frame) {
+    if (const std::string why = refusal(film, frame); !why.empty()) {
+        return std::unexpected(spade::Error{spade::Code::invalid_argument, "blowup frames: " + why});
+    }
+    const double tau = film.clock.tau_at(frame);
+    return gpu.sample_volume(world_box(film), tau, film.clock.zoom_at(tau), film.value_scale);
 }
 
 }  // namespace flow_movie

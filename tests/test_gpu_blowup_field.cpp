@@ -48,9 +48,9 @@ constexpr double kVelocityScaleFloor = 1.0e-3;
 constexpr double kVorticityRelative = 5.0e-3;
 // The volume, per channel, against the CPU volume of the same frame: the largest difference over the box, in units of the CPU channel's largest magnitude. The texels are binary16 (half an ulp is 5e-4 of
 // a value, and the two paths may round a hair apart), the velocity and vorticity are the fp32 pieces above, and q_hat is a central difference of the fp32 velocity at half a cell.
-constexpr double kVolumeVelocityRelative = 4.0e-3;
-constexpr double kVolumeVorticityRelative = 6.0e-3;
-constexpr double kVolumeQHatRelative = 2.0e-2;
+constexpr double kVolumeVelocityRelative = 1.0e-3;
+constexpr double kVolumeVorticityRelative = 1.5e-3;
+constexpr double kVolumeQHatRelative = 1.5e-3;
 
 class GpuBlowupField : public ::testing::Test {
   protected:
@@ -252,11 +252,9 @@ TEST_F(GpuBlowupField, TheVolumeMatchesTheCpuSamplerOfTheSameFrame) {
     auto gpu = flow_movie::BlowupGpu::create(loader(), provider.field());
     ASSERT_TRUE(gpu.has_value()) << gpu.error().context;
     for (const uint32_t frame : {0u, 3u, 6u}) {
-        const double tau = film.clock.tau_at(frame);
-        const flow_movie::BlowupBox box = flow_movie::world_box(film);
         const auto want = flow_movie::sample_frame(film, frame);
         ASSERT_TRUE(want.has_value()) << want.error().context;
-        const auto got = (*gpu)->sample_volume(box, tau, film.clock.zoom_at(tau), film.value_scale);
+        const auto got = flow_movie::sample_frame_gpu(**gpu, film, frame);
         ASSERT_TRUE(got.has_value()) << got.error().context;
         EXPECT_EQ(got->header.nx, want->header.nx);
         EXPECT_EQ(got->header.cell, want->header.cell);
