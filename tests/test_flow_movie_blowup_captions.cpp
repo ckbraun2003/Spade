@@ -73,18 +73,21 @@ TEST(FlowMovieBlowupCaptions, ReadoutRowsRunDownFromTheTopAndTheCardRowsUpFromTh
             if (nl == std::string::npos) break;
             at = nl + 1;
         }
+        expected.push_back(flow_movie::kBlowupScalingLine);  // the scaling line is the last line of the card's band
         EXPECT_EQ(card_lines, expected) << "h " << h;
         for (const flow_movie::Caption& c : captions) {
             EXPECT_EQ(c.text.find("Users"), std::string::npos) << "no path on screen";
             EXPECT_EQ(c.text.find('\\'), std::string::npos);
         }
     }
-    // the stretch label is the card's last line, on its own row, only above the bound
+    // the scaling line is the last line, on row -1; the stretch label is the one above it, on its own row, only above the bound
     const std::vector<flow_movie::Caption> stretched = flow_movie::frame_captions(0.3, r);
-    EXPECT_EQ(stretched.back().text, std::string(flow_movie::kBlowupStretchLabel));
+    EXPECT_EQ(stretched.back().text, std::string(flow_movie::kBlowupScalingLine));
     EXPECT_EQ(stretched.back().row, -1);
+    EXPECT_EQ(stretched[stretched.size() - 2].text, std::string(flow_movie::kBlowupStretchLabel));
+    EXPECT_EQ(stretched[stretched.size() - 2].row, -2);
     const std::vector<flow_movie::Caption> plain = flow_movie::frame_captions(0.005, r);
-    EXPECT_NE(plain.back().text, std::string(flow_movie::kBlowupStretchLabel));
+    EXPECT_NE(plain[plain.size() - 2].text, std::string(flow_movie::kBlowupStretchLabel));
 }
 
 TEST(FlowMovieBlowupLayout, TheBandHoldsEveryCardLineBelowThePictureWithRoomForTheStretchLabel) {
@@ -99,6 +102,7 @@ TEST(FlowMovieBlowupLayout, TheBandHoldsEveryCardLineBelowThePictureWithRoomForT
                 if (nl == std::string::npos) break;
                 at = nl + 1;
             }
+            all.push_back(flow_movie::kBlowupScalingLine);
             return all;
         }();
         EXPECT_EQ(lines, expected.size()) << "h " << h;

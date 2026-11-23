@@ -31,6 +31,9 @@ inline constexpr double kBlowupConstructionBoundH = 0.01;  // the paper's bound 
     return card;
 }
 
+// The scaling line under the card (the record's "On-screen readout and scaling line": its two sentences on one line, separated by a space); a test reads the record and pins it.
+inline constexpr const char* kBlowupScalingLine = "Surfaces at 50, 25 and 10% of each frame's peak; one colour scale for the whole film. Numbers: the blowup_viz field library.";
+
 // The frame's readout, one line each: tau and s, the peak swirl speed, the core radius, the core's half-height over radius. All from the library's functions at the frame's tau.
 // Precision: tau 4 significant digits, s 3 decimals, the speed 4 significant digits (trailing zeros dropped), the radius 4 significant digits, the aspect 3 decimals.
 [[nodiscard]] inline std::vector<std::string> readout_lines(const BlowupReadout& r) {

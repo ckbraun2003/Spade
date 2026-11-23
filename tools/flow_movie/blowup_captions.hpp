@@ -42,7 +42,7 @@ inline constexpr std::size_t kBlowupCaptionWidth = 175;  // characters a line (S
     return lines;
 }
 
-// The card's lines: each paragraph of the card wrapped to the caption width.
+// The card's lines: each paragraph of the card wrapped to the caption width, then the scaling line.
 [[nodiscard]] inline std::vector<std::string> card_lines(double h, std::size_t width = kBlowupCaptionWidth) {
     std::vector<std::string> lines;
     const std::string card = blowup_card(h);
@@ -53,6 +53,7 @@ inline constexpr std::size_t kBlowupCaptionWidth = 175;  // characters a line (S
         if (nl == std::string::npos) break;
         at = nl + 1;
     }
+    for (std::string& line : wrap_words(kBlowupScalingLine, width)) lines.push_back(std::move(line));  // the scaling line closes the band
     return lines;
 }
 

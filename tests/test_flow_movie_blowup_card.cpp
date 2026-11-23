@@ -100,3 +100,89 @@ TEST(FlowMovieBlowupCard, TheReadoutLinesAreFormattedToAStatedPrecision) {
     EXPECT_EQ(lines[2], "core radius = 1.235e-03 (the paper's units)");
     EXPECT_EQ(lines[3], "core half-height / radius = 1.839 (grows as tau^-h)");
 }
+
+namespace {
+
+// The record's section "## On-screen readout and scaling line": the readout templates ("- "..."" lines) and the scaling line's two quoted sentences.
+[[nodiscard]] std::string section(const std::string& record) {
+    const std::string heading = "## On-screen readout and scaling line\n";
+    const size_t at = record.find(heading);
+    EXPECT_NE(at, std::string::npos);
+    if (at == std::string::npos) return {};
+    const size_t next = record.find("\n## ", at + heading.size());
+    return record.substr(at, next == std::string::npos ? std::string::npos : next - at);
+}
+
+[[nodiscard]] std::vector<std::string> quoted_strings(const std::string& line) {
+    std::vector<std::string> out;
+    for (size_t at = line.find('"'); at != std::string::npos;) {
+        const size_t close = line.find('"', at + 1);
+        if (close == std::string::npos) break;
+        out.push_back(line.substr(at + 1, close - at - 1));
+        at = line.find('"', close + 1);
+    }
+    return out;
+}
+
+// The template's fixed words, in order: the text between its <placeholders>.
+[[nodiscard]] std::vector<std::string> fixed_words(const std::string& templ) {
+    std::vector<std::string> out;
+    size_t at = 0;
+    for (;;) {
+        const size_t open = templ.find('<', at);
+        if (open == std::string::npos) {
+            out.push_back(templ.substr(at));
+            break;
+        }
+        out.push_back(templ.substr(at, open - at));
+        at = templ.find('>', open) + 1;
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(FlowMovieBlowupCard, TheReadoutWordingAndTheScalingLineAreTheRecordsWords) {
+    const std::string body = section(record_text());
+    ASSERT_FALSE(body.empty());
+    std::vector<std::string> templates;
+    std::string scaling_line;
+    size_t at = 0;
+    while (at < body.size()) {
+        size_t end = body.find('\n', at);
+        if (end == std::string::npos) end = body.size();
+        const std::string line = body.substr(at, end - at);
+        if (line.rfind("- \"", 0) == 0) templates.push_back(quoted_strings(line).front());
+        if (line.rfind("\"Surfaces", 0) == 0) scaling_line = line;
+        at = end + 1;
+    }
+    ASSERT_EQ(templates.size(), 4u) << "four readout lines in the record";
+    flow_movie::BlowupReadout r;
+    r.tau = 0.0123456;
+    r.s = 4.39449;
+    r.peak_speed = 24.8004;
+    r.core_radius = 0.00123456;
+    r.core_aspect = 1.83912;
+    const std::vector<std::string> lines = flow_movie::readout_lines(r);
+    ASSERT_EQ(lines.size(), 4u);
+    for (size_t i = 0; i < 4; ++i) {
+        const std::vector<std::string> words = fixed_words(templates[i]);
+        size_t from = 0;
+        for (size_t w = 0; w < words.size(); ++w) {
+            const size_t found = lines[i].find(words[w], from);
+            ASSERT_NE(found, std::string::npos) << "line " << i << " lacks the record's words: \"" << words[w] << "\" in \"" << lines[i] << "\"";
+            if (w == 0) EXPECT_EQ(found, 0u) << "line " << i << " starts with the record's first words";
+            from = found + words[w].size();
+        }
+        if (!words.back().empty()) {  // a template ending in a placeholder ends with the number's own text
+            EXPECT_EQ(from, lines[i].size()) << "line " << i << " ends with the record's last words";
+        }
+    }
+    const std::vector<std::string> sentences = quoted_strings(scaling_line);
+    ASSERT_EQ(sentences.size(), 2u) << "the scaling line is two quoted sentences";
+    EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine), sentences[0] + " " + sentences[1]);
+    EXPECT_NE(std::string(flow_movie::kBlowupScalingLine).find("one colour scale for the whole film"), std::string::npos);
+    EXPECT_NE(std::string(flow_movie::kBlowupScalingLine).find("blowup_viz field library"), std::string::npos) << "the source is named";
+    EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine).find("Users"), std::string::npos) << "no path on screen";
+    EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine).find('\\'), std::string::npos);
+}
