@@ -139,10 +139,11 @@ struct Options {
         const spade::render::Camera camera = camera_at(distance);
         (void)half_width;
         {  // the world's reach at each band of |z| / half-height, over the mid-plane band's reach: the silhouette from the data
+            const double core_half_height = field.extent(tau).core_half_height;  // once: extent() solves, it is not cheap
             double reach[6] = {0, 0, 0, 0, 0, 0};
             for (const flow_movie::Path& path : paths) {
                 for (const glm::dvec3& p : path.points) {
-                    const std::size_t b = std::min<std::size_t>(5u, static_cast<std::size_t>(std::fabs(p.z) / field.extent(tau).core_half_height * 2.0));
+                    const std::size_t b = std::min<std::size_t>(5u, static_cast<std::size_t>(std::fabs(p.z) / core_half_height * 2.0));
                     reach[b] = std::max(reach[b], std::hypot(p.x, p.y));
                 }
             }
