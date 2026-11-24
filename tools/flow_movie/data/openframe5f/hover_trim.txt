@@ -1,5 +1,6 @@
 # The FPV hover trim with the frame's air force in the loop (O158): Physics' GpuFpvTrim.HoverTrimOnTheFilmBox on the film's box (kD1FpvGrid, 1.25 mm, 25 us),
 # LiveRun's own rotors and frame, the throttle as the control, windows of 516 steps, gain 0.25, floor 12 windows, cap 16,000 steps.
+# The solve below is the one the trim RAN at (GpuFpvTrim.HoverTrimOnTheFilmBox: no CG floor set, so the engine's 8, and the rotors from rest); `flow_movie --hover-trim refuses a film whose solve differs.
 # `flow_movie --hover-trim <this file>` flies the film at this throttle and refuses to start unless the setup's rotor_omega_for_duty(duty) gives omega_t within 0.25%.
 drone: openframe5f
 throttle: 0.17817
@@ -12,3 +13,8 @@ windows: 26
 ticket: spade-physics-fpv-trim-gpu-3628eec9
 sha: 3628eec9
 date: 2026-11-24
+cg_floor: 8
+cell_mm: 1.25
+step_us: 25
+start: rest
+lines_hash: 94fe2587f49143c6
