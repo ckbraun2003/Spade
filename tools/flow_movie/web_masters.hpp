@@ -275,6 +275,16 @@ inline constexpr float kD1WebSgsCs = 0.17f;
     return {};
 }
 
+// The vorticity peak log (the cloud remake, O258): a streamed run cannot read the clip's largest vorticity from a cache it deletes as it goes, so a first pass writes each frame's header maximum
+// to a log (--peak-log FILE: "<frame> <max> <bits>" a line, the bits the float's exact pattern in hex) and a second pass reads it (--cloud-range-from FILE): the range is the log's largest, and every
+// frame's own maximum must equal the log's bit for bit, or the run stops naming the frame (the solve is repeatable, or the film is not the one whose range was measured).
+// These four are STUBS: the tests are written first and fail.
+[[nodiscard]] inline std::string peak_log_line(uint32_t, float) { return {}; }
+[[nodiscard]] inline std::string parse_peak_log(const std::string&, uint32_t, std::vector<float>&) { return "stub"; }
+[[nodiscard]] inline float peak_log_largest(const std::vector<float>&) { return 0.0f; }
+[[nodiscard]] inline std::string peak_mismatch(const std::vector<float>&, uint32_t, float) { return {}; }
+[[nodiscard]] inline std::string peak_log_refusal(bool, bool, bool, bool, bool) { return {}; }
+
 // How far past a solid the pressure film reads (cells): it paints the detailed kit meshes with the air of Physics' proxy solids, so a drawn point can sit inside a solid
 // cell, and the read goes on outward along the normal to the nearest fluid cell, up to this far (render::FlowSurfaceColouring::search_cells).
 inline constexpr float kSurfacePressureSearchCells = 3.0f;
