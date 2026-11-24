@@ -30,5 +30,30 @@ A 9,400-step solve (to 0.235 s) is 67, 71, 83, 106 and 127 minutes at floors 8, 
 ## What follows
 
 - The film runs `--cg-floor 16` (the knee: 24 and 32 buy nothing inside the window but 23 and 44 minutes a solve).
-- The hover trim (`2026-11-24`, `tools/flow_movie/data/openframe5f/hover_trim.txt`) is re-run at the film's exact settings, floor 16 and hover-start, so the record states what ran: `flow_movie --hover-trim` refuses, by name, a film whose `cg_floor`, `cell_mm`, `step_us`, `start` or propeller file (`lines_hash`) differs from the record's. The first trim (ticket `spade-physics-fpv-trim-gpu-3628eec9`: omega 1053.766 rad/s, throttle 0.17817, share 0.99502, 13,416 steps) ran at the engine's floor 8 from rest; the data above say its share would have differed by about 2e-5 of the weight at floor 16, and it is replaced by the re-run in any case.
+- The hover trim is re-run at the film's exact settings, floor 16 and hover-start (section below), so the record states what ran: `flow_movie --hover-trim` refuses, by name, a film whose `cg_floor`, `cell_mm`, `step_us`, `start` or propeller file (`lines_hash`) differs from the record's. The first trim (ticket `spade-physics-fpv-trim-gpu-3628eec9`: omega 1053.766 rad/s, throttle 0.17817, share 0.99502, 13,416 steps) ran at the engine's floor 8 from rest and is replaced.
 - Limits that remain, for any caption: this is 600 steps (15 ms) at the trim's throttle; the pressure health past step 600 is the film's own line, and a floor that is healthy here is measured nowhere else.
+
+## The trim at the film's settings (ticket `spade-physics-fpv-trim-gpu-0e1735e4-f16hs`, 2026-11-24)
+
+`GpuFpvTrim.HoverTrimOnTheFilmBox` at `SPADE_FPV_TRIM_FLOOR=16` and `SPADE_FPV_TRIM_HOVER_START=1`: LiveRun on the film box, the rotors starting at the first controls' speed (973.704 rad/s, the old chain trim), the throttle as the control, windows of 516 steps, gain 0.25, floor 12 windows, cap 16,000 steps (3,569 MiB peak device memory measured, about 0.53 s a step, 3,249 s). The run wrote its own record, `tools/flow_movie/data/openframe5f/hover_trim.txt`.
+
+**SETTLED after 6,192 steps (12 windows, the floor): commanded speed 1058.294 rad/s (10,106 rpm), throttle 0.17921, duty 0.22025, share 1.00437.** The settling rule at the last window: the speed changed 0.042% from the window before (limit 0.25%), the share 0.099% (limit 0.5%), and the share is 0.437% from 1 (limit 1%).
+
+| window (steps) | commanded speed, rad/s | throttle | lines, N | frame force, N | share |
+|---|---|---|---|---|---|
+| 516 | 973.704 | 0.15984 | 4.53080 | 0.18584 | 0.84901 |
+| 1032 | 995.350 | 0.16478 | 5.12619 | -0.08909 | 0.90669 |
+| 1548 | 1008.154 | 0.16770 | 5.36826 | -0.42154 | 0.89042 |
+| 2064 | 1023.662 | 0.17126 | 5.51917 | -0.49191 | 0.90492 |
+| 2580 | 1037.106 | 0.17434 | 5.67174 | -0.50598 | 0.92985 |
+| 3096 | 1046.886 | 0.17659 | 5.82250 | -0.53014 | 0.95264 |
+| 3612 | 1053.392 | 0.17809 | 5.94969 | -0.52880 | 0.97578 |
+| 4128 | 1056.661 | 0.17884 | 6.03314 | -0.54301 | 0.98824 |
+| 4644 | 1058.232 | 0.17920 | 6.09273 | -0.56293 | 0.99538 |
+| 5160 | 1058.846 | 0.17934 | 6.13102 | -0.57108 | 1.00081 |
+| 5676 | 1058.740 | 0.17932 | 6.14821 | -0.57396 | 1.00338 |
+| 6192 | 1058.294 | 0.17921 | 6.16069 | -0.58096 | 1.00437 |
+
+- The share rises from 0.849 to 1.004 because the downwash builds on the frame (the frame's force goes from +0.186 N to -0.581 N) while the lines' thrust rises 4.53 to 6.16 N; the controller moves the speed up from 973.7 to 1058.3 rad/s and the share crosses 1 at window 10. Its rise per window is still +0.1% at the end, so the plant had not stopped drifting at 6,192 steps (0.155 s); the rule's tolerances cover that, and the film's setup asserts the speed (the check below) rather than the share.
+- Against the first trim (floor 8, from rest): the speed is 0.43% higher (1058.294 against 1053.766 rad/s) and the duty 0.22025 against 0.21926. That is more than the floor's own effect measured in the section above (about 2e-5 of the weight), so the difference is the start (hover-start from 973.7 against from rest) and the length of the run (6,192 against 13,416 steps), not the pressure floor; the trim is an equilibrium estimate with the stated tolerance, not a pin.
+- The film's setup checks it: `flow_movie --hover-trim` refuses to start unless rotor_omega_for_duty(armed_duty(throttle)) gives 1058.294 rad/s within 0.25%, and `FlowMovieHoverTrim.TheCommittedRecordParsesAndTheFilmsSetupGivesItsOmega` runs that check on the committed record.
