@@ -138,10 +138,14 @@ TEST(WorldFileV5, APatternedMaterialIsWrittenAsVersion5AndRoundTrips) {
         const std::string text = yaml_ok(world);
         EXPECT_TRUE(contains(text, "world_version: 5\n")) << text;
         EXPECT_TRUE(contains(text, "pattern: {kind: ")) << text;
-        EXPECT_EQ(contains(text, "contrast:"), has_contrast_and_seed) << text;
-        EXPECT_EQ(contains(text, "seed:"), has_contrast_and_seed) << text;
-        EXPECT_EQ(contains(text, "axis:"), has_axis) << text;
-        EXPECT_TRUE(contains(text, "scale_m:")) << text;
+        // Inside the pattern mapping only: the world's environment has a `seed:` of its own.
+        const std::size_t flow_begin = text.find("pattern: {");
+        ASSERT_NE(flow_begin, std::string::npos) << text;
+        const std::string flow = text.substr(flow_begin, text.find('}', flow_begin) - flow_begin + 1);
+        EXPECT_EQ(contains(flow, "contrast:"), has_contrast_and_seed) << flow;
+        EXPECT_EQ(contains(flow, "seed:"), has_contrast_and_seed) << flow;
+        EXPECT_EQ(contains(flow, "axis:"), has_axis) << flow;
+        EXPECT_TRUE(contains(flow, "scale_m:")) << flow;
         const spade::Result<WorldDesc> loaded = spade::world_from_yaml(text);
         ASSERT_TRUE(loaded.has_value()) << loaded.error().context;
         ASSERT_TRUE(loaded->materials[0].pattern.has_value());
@@ -186,14 +190,14 @@ TEST(WorldFileV5, AWorldWithNeitherKeyIsWrittenExactlyAsBefore) {
     const std::string v2 = yaml_ok(plain_world);
     EXPECT_TRUE(contains(v2, "world_version: 2\n")) << "no new key: still version 2, not 5";
     EXPECT_FALSE(contains(v2, "pattern")) << v2;
-    EXPECT_FALSE(contains(v2, "layer")) << v2;
+    EXPECT_FALSE(contains(v2, ", layer:")) << "the word is in the older text; the KEY is what is absent: " << v2;
 
     WorldDesc anchored = plain_world;
     anchored.anchor = spade::geo::Geodetic{47.0, 8.0, 400.0};
     const std::string v3 = yaml_ok(anchored);
     EXPECT_TRUE(contains(v3, "world_version: 3\n"));
     EXPECT_FALSE(contains(v3, "pattern"));
-    EXPECT_FALSE(contains(v3, "layer"));
+    EXPECT_FALSE(contains(v3, ", layer:"));
 
     WorldDesc labelled = plain_world;
     labelled.sdf.node_labels.assign(labelled.sdf.nodes.size(), 0);
