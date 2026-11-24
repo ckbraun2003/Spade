@@ -1,6 +1,7 @@
 // The blow-up illustration's paths (tools/flow_movie/blowup_paths.hpp, O186, re-founded on the announcement page's figure): streamlines of the library's leading field at one frame's tau, coloured by the
 // angular rotation Omega = u_theta / r on a log scale from teal (slow) through blue to orange (fast), drawn as tapered ribbons.
 #include <gtest/gtest.h>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -346,6 +347,110 @@ TEST(FlowMovieBlowupPaths, ATubeIsThreeStackedLayersRimBodyHighlightEachTaperedA
         EXPECT_FALSE(l.aa) << "hard edges, the picture is supersampled: overlapping soft capsule edges bead a strand at every joint";
     }
     EXPECT_LT(lines[0].width_px, 0.5f * lines[mid].width_px) << "the layers taper toward the ends, as the ribbons do";
+}
+
+TEST(FlowMovieBlowupPaths, TheDepthCueKeepsTheFarStrandsSaturatedAndTheFadeIsTheLooksNotAConstant) {
+    const flow_movie::OmegaScale scale{1.0, 100.0};
+    flow_movie::TubeLook look;
+    EXPECT_LE(look.fade, 0.15f) << "the cue was 0.25: the last frame's skirt read lavender-grey";
+    const size_t pieces = flow_movie::kBlowupTaperPieces;
+    const auto far_body = [&](float fade) {
+        look.fade = fade;
+        const auto lines = flow_movie::tube_polylines({straight_path({-1.0, 5.0, 0.0}, {0.07, 0.0, 0.0}, 90.0)}, scale, 1.0, look);  // orange, 15 from the eye: the far end of the cue
+        return lines.at(pieces + pieces / 2).colours.at(lines.at(pieces + pieces / 2).colours.size() / 2);
+    };
+    const glm::vec3 saturated = far_body(0.12f), washed = far_body(0.25f);
+    const auto spread = [](const glm::vec3& c) { return std::max(c.x, std::max(c.y, c.z)) - std::min(c.x, std::min(c.y, c.z)); };
+    EXPECT_GT(spread(saturated), spread(washed)) << "less fade, more colour";
+    EXPECT_GT(spread(saturated), 0.3f) << "an orange strand at the far end of the cue is still orange, not near white";
+    EXPECT_LT(std::min(saturated.x, std::min(saturated.y, saturated.z)), 0.6f) << "its dullest channel is nowhere near white";
+}
+
+TEST(FlowMovieBlowupPaths, TheCameraShiftsLeftSoTheSceneSitsRightOfTheReadoutPanel) {
+    spade::render::Camera c;
+    c.position = glm::vec3(1.0f, 2.0f, 3.0f);
+    c.orientation = glm::angleAxis(0.5f, glm::vec3(0.0f, 1.0f, 0.0f));
+    const spade::render::Camera moved = flow_movie::shifted_right_of_panel(c, 0.2f);
+    const glm::vec3 right = c.orientation * glm::vec3(1.0f, 0.0f, 0.0f);
+    EXPECT_NEAR(glm::length(moved.position - (c.position - 0.2f * right)), 0.0f, 1.0e-6f);
+    EXPECT_EQ(moved.orientation, c.orientation);
+    EXPECT_EQ(flow_movie::shifted_right_of_panel(c, 0.0f).position, c.position);
+}
+
+// ---- iteration 4 (Cameron O253): can the TRUE flow make the page's spindle? --------------------------------------------------------------------------------------------------------------------
+
+TEST(FlowMovieBlowupPaths, TheSpindleRingsSeedTheOuterStrandsOnlyInAMidPlaneBandAndTheInnerOnesNearTheAxis) {
+    const auto rings = flow_movie::spindle_rings();
+    size_t inner = 0, middle = 0, outer = 0;
+    for (const auto& r : rings) {
+        EXPECT_GT(r.count, 1u);
+        EXPECT_LT(r.x, 3.9) << "inside the larger X_v the spindle runs with";
+        (r.x < 0.5 ? inner : (r.x < 1.0 ? middle : outer)) += r.count;
+        if (r.x >= 0.5) EXPECT_LE(std::fabs(r.eta), 0.1) << "nothing is seeded at a large radius away from the mid-plane (X " << r.x << ")";
+        if (r.x < 0.5) EXPECT_GE(std::fabs(r.eta), 0.15) << "the inner strands start off the mid-plane, where their axial flow lifts them";
+    }
+    EXPECT_GE(outer, 40u);
+    EXPECT_GE(inner, 50u);
+    EXPECT_GT(middle, 0u);
+    const flow_movie::PathOptions o = flow_movie::spindle_options();
+    EXPECT_EQ(o.rings.size(), rings.size());
+    EXPECT_GE(o.stop_z, 2.5) << "the helices climb well past the sheet";
+    EXPECT_GE(o.max_turns, 5.0);
+}
+
+TEST(FlowMovieBlowupPaths, WithTheStandInsLargerAmplitudeTheTrueFlowDrawsASpindleWideAtTheMidPlaneAndNarrowAbove) {
+    for (const double u_amp : {1.0, 2.0}) {
+        bv::Params params;
+        params.u_amp = u_amp;
+        params.x_v = 3.9;
+        const bv::Field field{params};
+        for (const double tau : {1.0e-1, 1.0e-2, 1.0e-4}) {
+            const auto paths = flow_movie::blowup_paths(field, tau, flow_movie::spindle_options());
+            const auto extent = field.extent(tau);
+            double mid_reach = 0.0, high_reach = 0.0, highest = 0.0;
+            for (const auto& path : paths) {
+                for (const glm::dvec3& p : path.points) {
+                    const double r = std::hypot(p.x, p.y), z = std::fabs(p.z) / extent.core_half_height;
+                    if (z <= 0.3) mid_reach = std::max(mid_reach, r);
+                    if (z >= 2.0) high_reach = std::max(high_reach, r);
+                    highest = std::max(highest, z);
+                }
+            }
+            EXPECT_GT(highest, 1.5) << "u_amp " << u_amp << " tau " << tau << ": some strand climbs to 1.5 core half-heights (the highest is " << highest << ")";
+            EXPECT_GT(mid_reach, 0.0);
+            EXPECT_LT(high_reach, 0.95 * mid_reach) << "u_amp " << u_amp << " tau " << tau << ": above 2 half-heights the strands are inside the mid-plane sheet's reach (" << high_reach << " against " << mid_reach << ")";
+        }
+    }
+}
+
+TEST(FlowMovieBlowupPaths, AFunnelNarrowsTheRadialLimitWithHeightSoTheSilhouetteIsASpindleAndZeroLeavesTheCylinder) {
+    bv::Params params;
+    params.u_amp = 1.0;
+    params.x_v = 3.9;
+    const bv::Field field{params};
+    const double tau = 1.0e-2;
+    const auto extent = field.extent(tau);
+    flow_movie::PathOptions cylinder = flow_movie::spindle_options();
+    cylinder.funnel = 0.0;
+    flow_movie::PathOptions spindle = flow_movie::spindle_options();
+    EXPECT_GE(spindle.funnel, 0.5) << "the spindle layout narrows";
+    const double z_stop = spindle.stop_z * extent.core_half_height, r_stop = spindle.stop_radius * extent.core_radius;
+    double cylinder_top = 0.0, spindle_top = 0.0, highest = 0.0;
+    for (const auto& path : flow_movie::blowup_paths(field, tau, cylinder)) {
+        for (const glm::dvec3& p : path.points) {
+            if (std::fabs(p.z) >= 0.5 * z_stop) cylinder_top = std::max(cylinder_top, std::hypot(p.x, p.y));
+        }
+    }
+    for (const auto& path : flow_movie::blowup_paths(field, tau, spindle)) {
+        for (const glm::dvec3& p : path.points) {
+            const double limit = r_stop * (1.0 - spindle.funnel * std::min(1.0, std::fabs(p.z) / z_stop));
+            EXPECT_LE(std::hypot(p.x, p.y), 1.05 * limit + 1.0e-12) << "z " << p.z / extent.core_half_height << " half-heights: inside the funnel (one step's slack)";
+            if (std::fabs(p.z) >= 0.5 * z_stop) spindle_top = std::max(spindle_top, std::hypot(p.x, p.y));
+            highest = std::max(highest, std::fabs(p.z) / extent.core_half_height);
+        }
+    }
+    EXPECT_LT(spindle_top, 0.75 * cylinder_top) << "above half the axial stop the funnel's strands are inside 0.75 of the cylinder's (" << spindle_top << " against " << cylinder_top << ")";
+    EXPECT_GT(highest, 1.5) << "the helices still climb";
 }
 
 TEST(FlowMovieBlowupPaths, ATubeWiderThanTheRenderersLimitIsClampedToIt) {

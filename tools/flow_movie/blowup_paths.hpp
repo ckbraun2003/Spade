@@ -19,6 +19,7 @@
 #include "../blowup_viz/blowup_viz.hpp"
 #include "blowup_frames.hpp"
 #include "render/flow_lines.hpp"
+#include "render/target.hpp"
 
 namespace flow_movie {
 
@@ -42,6 +43,24 @@ struct SeedRing {
     return rings;
 }
 
+// ITERATION 4 (Cameron O253): the page's silhouette is a SPINDLE: a wide inward-spiral sheet at the mid-plane feeding narrow helices that climb the axis above and below. The spindle layout seeds the
+// outer strands only in a band at the mid-plane (|eta| = 0.05, X from 1.0 to 3.4: they spiral in and, the field's axial flow carrying them, climb), a middle pair of radii a little off it, and the
+// fast inner strands near the axis a little above and below (their own axial flow lifts them out). Nothing is seeded at a large radius away from the mid-plane. It wants the stand-in's own larger
+// u_amp and x_v (the construction admits x_v < x_b) and a long axial stop; spindle_options() sets the trace to match.
+[[nodiscard]] inline std::vector<SeedRing> spindle_rings() {
+    std::vector<SeedRing> rings;
+    for (const double x : {1.0, 1.8, 2.6, 3.4}) {
+        for (const double eta : {-0.05, 0.05}) rings.push_back({x, eta, 6u});
+    }
+    for (const double x : {0.5, 0.8}) {
+        for (const double eta : {-0.1, 0.1}) rings.push_back({x, eta, 6u});
+    }
+    for (const double x : {0.06, 0.14, 0.26, 0.4}) {
+        for (const double eta : {-0.2, 0.2}) rings.push_back({x, eta, 8u});
+    }
+    return rings;
+}
+
 struct PathOptions {
     std::vector<SeedRing> rings = default_rings();  // empty: the golden-ratio seeds below (`seeds` of them); else exactly these rings
     uint32_t seeds = 90;          // the figure draws about 100 to 150 ribbons; fewer here so that each helix stays separate
@@ -50,6 +69,7 @@ struct PathOptions {
     double step = 0.02;           // the RK4 step in arc length, in units of the local sqrt(q)
     uint32_t max_steps = 60000;   // per direction
     double stop_z = 1.3;          // a leg ends at |z| = stop_z core half-heights (the envelope's height: a compact silhouette, no strand shoots away)
+    double funnel = 0.0;          // the radial limit narrows with height: r <= stop_radius core radii x (1 - funnel x min(1, |z| / stop_z)); 0 is a cylinder, 0.75 a spindle (a crop of true streamlines, said on the card)
     double stop_radius = 1.2;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil; the envelope's radius)
     double max_turns = 3.0;       // or after this many turns about the axis (each direction)
     double core_share = 0.35;     // this share of the seeds is placed at X in (0, core_x_max): the fast core gets helices of its own (orange in the figure)
@@ -88,6 +108,16 @@ namespace detail {
 }
 
 }  // namespace detail
+
+// The spindle's trace: the spindle rings, a long axial stop (the helices climb well past the sheet), six turns each way.
+[[nodiscard]] inline PathOptions spindle_options() {
+    PathOptions o;
+    o.rings = spindle_rings();
+    o.stop_z = 3.0;
+    o.max_turns = 6.0;
+    o.funnel = 0.75;
+    return o;
+}
 
 // The frame's paths at tau, one per seed.
 [[nodiscard]] inline std::vector<Path> blowup_paths(const spade::blowup_viz::Field& field, double tau, const PathOptions& o = {}) {
@@ -130,7 +160,7 @@ namespace detail {
             double turned = 0.0;
             for (uint32_t s = 0; s < o.max_steps; ++s) {
                 const spade::blowup_viz::Similarity sim = field.similarity(std::hypot(p.x, p.y), p.z, tau);
-                if (!(sim.q > 0.0) || std::fabs(p.z) > z_stop || std::hypot(p.x, p.y) > r_stop) break;
+                if (!(sim.q > 0.0) || std::fabs(p.z) > z_stop || std::hypot(p.x, p.y) > r_stop * (1.0 - o.funnel * std::min(1.0, std::fabs(p.z) / z_stop))) break;
                 const glm::dvec3 before = p;
                 if (!detail::step(field, p, direction * o.step * std::sqrt(sim.q), tau)) break;
                 turned += std::fabs(std::atan2(before.x * p.y - before.y * p.x, before.x * p.x + before.y * p.y));
@@ -313,6 +343,7 @@ struct TubeLook {
     float depth_far = 15.0f;
     float lift = 0.0f;                 // world metres toward the eye per layer
     glm::vec3 light = glm::normalize(glm::vec3(-0.4f, 0.7f, 0.6f));
+    float fade = 0.12f;   // the depth cue: the farthest point is this share toward white (0.25 washed the last frame's skirt to lavender-grey; the cue stays, the colour stays saturated)
     uint32_t layers = 3;  // 3: rim, body, highlight; 2: rim, body; 1: the body alone (a diagnostic: --tube-layers)
 };
 inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, body, highlight, as shares of the strand's width
@@ -350,7 +381,7 @@ inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, 
                         const float spec = std::pow(std::sqrt(std::max(0.0f, 1.0f - th * th)), 24.0f);
                         colour = colour + (white - colour) * (0.4f + 0.5f * spec);  // the light on the ridge
                     }
-                    const float fade = 0.25f * std::min(std::max((distance - look.depth_near) / depth_span, 0.0f), 1.0f);
+                    const float fade = look.fade * std::min(std::max((distance - look.depth_near) / depth_span, 0.0f), 1.0f);
                     colour = colour + (white - colour) * fade;
                     line.points.push_back(p + view * (look.lift * static_cast<float>(layer)));
                     line.colours.push_back(colour);
@@ -363,6 +394,12 @@ inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, 
         }
     }
     return lines;
+}
+
+// The camera moved `amount` of its own right vector to the LEFT, so the scene sits that far to the right in the picture (the readout panel's room).
+[[nodiscard]] inline spade::render::Camera shifted_right_of_panel(spade::render::Camera camera, float amount) {
+    camera.position -= camera.orientation * glm::vec3(1.0f, 0.0f, 0.0f) * amount;
+    return camera;
 }
 
 // The axis: a thin grey line along +y from `below` to `above`, with an arrowhead at the top (the figure's axis).

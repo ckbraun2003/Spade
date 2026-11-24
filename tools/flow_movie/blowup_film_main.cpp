@@ -58,6 +58,9 @@ struct Options {
     uint32_t seeds = 90;       // --seeds N: the paths drawn
     double turns = 3.0;        // --turns T: the most turns about the axis each way a path makes
     double ribbon_px = 30.0;   // --ribbon-px P: the widest ribbon at 1080 rows
+    bool spindle = false;      // --layout spindle: the spindle's seeds and long axial stop (blowup_paths.hpp)
+    double funnel = -1.0;      // --funnel F: the radial limit narrows with height (-1: the layout's own)
+    double shift = 0.1;        // --shift F: the scene is moved right by F of the half-width, off the readout panel
     double tube_lift = 0.02;   // --tube-lift F: each tube layer is lifted toward the eye by F of the paths' radius (a diagnostic)
     uint32_t tube_layers = 3;  // --tube-layers N: 1 the body alone, 2 rim and body, 3 with the highlight (a diagnostic)
     uint32_t ssaa = 2;         // --ssaa N: the picture is drawn N x N times as large and averaged down (smooth thin strands); 1 for none
@@ -89,10 +92,11 @@ struct Options {
 // The camera is fixed for the film: it fits the largest world radius of the first and the last frame's paths.
 [[nodiscard]] int run_paths(const Options& o, flow_movie::GlStage& stage, flow_movie::Clip& clip, const std::vector<uint32_t>& frames, uint32_t picture_rows) {
     const spade::blowup_viz::Field field{o.film.params};
-    flow_movie::PathOptions path_options;
+    flow_movie::PathOptions path_options = o.spindle ? flow_movie::spindle_options() : flow_movie::PathOptions{};
     path_options.seeds = o.seeds;
     if (o.golden_seeds) path_options.rings.clear();
-    path_options.max_turns = o.turns;
+    if (!o.spindle) path_options.max_turns = o.turns;
+    if (o.funnel >= 0.0) path_options.funnel = o.funnel;
     const flow_movie::OmegaScale fixed = flow_movie::film_omega_scale(o.film, path_options);
     const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
     spade::render::Camera probe;
@@ -114,7 +118,8 @@ struct Options {
         scene.lighting.sky_zenith = glm::vec3(1.0f);
         scene.lighting.sky_horizon = glm::vec3(1.0f);
         scene.bounds = spade::render::Aabb{.min = glm::vec3(-radius), .max = glm::vec3(radius)};
-        const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, static_cast<float>(o.elevation));
+        const float half_width = distance * std::tan(0.5f * probe.fov_y_radians) * aspect;
+        const spade::render::Camera camera = flow_movie::shifted_right_of_panel(flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, static_cast<float>(o.elevation)), static_cast<float>(o.shift) * half_width);
         flow_movie::TubeLook look;
         look.max_px = width_px * static_cast<float>(o.ssaa);
         look.eye = camera.position;
@@ -202,6 +207,18 @@ int main(int argc, char** argv) {
         } else if (arg == "--seeds" && value(v)) {
             o.seeds = static_cast<uint32_t>(v);
             o.golden_seeds = true;
+        } else if (arg == "--u-amp" && value(v)) {
+            o.film.params.u_amp = v;
+        } else if (arg == "--x-v" && value(v)) {
+            o.film.params.x_v = v;
+        } else if (arg == "--layout" && i + 1 < argc) {
+            const std::string layout = argv[++i];
+            if (layout != "rings" && layout != "spindle") return usage("--layout wants rings or spindle");
+            o.spindle = layout == "spindle";
+        } else if (arg == "--funnel" && value(v)) {
+            o.funnel = v;
+        } else if (arg == "--shift" && value(v)) {
+            o.shift = v;
         } else if (arg == "--tube-lift" && value(v)) {
             o.tube_lift = v;
         } else if (arg == "--tube-layers" && value(v)) {
