@@ -2947,7 +2947,7 @@ struct WebFilming {
     }
     std::vector<float> peak_log;                // --cloud-range-from: the first pass's maximum of every frame
     std::shared_ptr<std::ofstream> peak_out;     // --peak-log: the file pass 1 writes
-    if (const std::string why = web::peak_log_refusal(!opt.peak_log.empty(), !opt.cloud_range_from.empty(), opt.nasa_cloud, opt.stream, opt.fixed_cloud_range); !why.empty()) {
+    if (const std::string why = web::peak_log_refusal(!opt.peak_log.empty(), !opt.cloud_range_from.empty(), opt.nasa_cloud, opt.pressure_colour, opt.stream, opt.fixed_cloud_range); !why.empty()) {
         std::fprintf(stderr, "flow_movie: %s\n", why.c_str());
         return 2;
     }
@@ -2966,7 +2966,7 @@ struct WebFilming {
         }
         std::ostringstream text;
         text << in.rdbuf();
-        if (const std::string why = web::parse_peak_log(text.str(), plan.frames, peak_log); !why.empty()) {
+        if (const std::string why = web::parse_peak_log(text.str(), plan.frames, web::peak_log_channel(opt.pressure_colour), peak_log); !why.empty()) {
             std::fprintf(stderr, "flow_movie: --cloud-range-from %s: %s\n", opt.cloud_range_from.c_str(), why.c_str());
             return 2;
         }
@@ -3070,7 +3070,7 @@ struct WebFilming {
                 if (peak_out) {
                     *peak_out << web::peak_log_line(k, *got) << '\n';
                     peak_out->flush();
-                } else if (const std::string why = web::peak_mismatch(peak_log, k, *got); !why.empty()) {
+                } else if (const std::string why = web::peak_mismatch(peak_log, k, web::peak_log_channel(opt.pressure_colour), *got); !why.empty()) {
                     return std::unexpected(spade::Error{spade::Code::internal, why});
                 }
             }

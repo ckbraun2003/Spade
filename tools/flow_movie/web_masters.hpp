@@ -284,8 +284,19 @@ inline constexpr float kD1WebSgsCs = 0.17f;
     std::memcpy(&bits, &max, sizeof bits);
     return std::format("{} {:.9g} {:08x}", frame, max, bits);
 }
+// The channel a log holds the maxima of, and its first line (O158): the cloud's range is the clip's largest VORTICITY, the tubes' levels are fractions of the clip's largest Q_HAT, and a pass 2 given the
+// other pass 1's log would fix the wrong range without a word. STUBS: the tests are written first and fail.
+[[nodiscard]] inline std::string_view peak_log_channel(bool pressure_colour) {
+    (void)pressure_colour;
+    return "vorticity";
+}
+[[nodiscard]] inline std::string peak_log_header(std::string_view channel) {
+    (void)channel;
+    return {};
+}
 // Parses a whole log of exactly `frames` lines, frame 0 first, into `out` (each maximum from its exact bits). The empty string when it is whole and gives a range; else why not, naming the frame.
-[[nodiscard]] inline std::string parse_peak_log(const std::string& text, uint32_t frames, std::vector<float>& out) {
+[[nodiscard]] inline std::string parse_peak_log(const std::string& text, uint32_t frames, std::string_view channel, std::vector<float>& out) {
+    (void)channel;
     out.clear();
     if (text.empty()) return "the peak log is empty";
     if (text.back() != '\n') return "the peak log is truncated: its last line has no newline (the run that wrote it stopped mid-write)";
@@ -328,7 +339,8 @@ inline constexpr float kD1WebSgsCs = 0.17f;
     return largest;
 }
 // Empty when this frame's maximum is the log's, bit for bit; else the run's stop message.
-[[nodiscard]] inline std::string peak_mismatch(const std::vector<float>& log, uint32_t frame, float max) {
+[[nodiscard]] inline std::string peak_mismatch(const std::vector<float>& log, uint32_t frame, std::string_view channel, float max) {
+    (void)channel;
     if (frame >= log.size()) return "frame " + std::to_string(frame) + " is not in the peak log (it has " + std::to_string(log.size()) + " frames)";
     uint32_t a = 0, b = 0;
     std::memcpy(&a, &log[frame], sizeof a);
@@ -338,7 +350,8 @@ inline constexpr float kD1WebSgsCs = 0.17f;
                        log[frame], a);
 }
 // The flags' own refusals: pass 1 (--peak-log) and pass 2 (--cloud-range-from) are for a streamed run, pass 2 sets the cloud's range so it needs the cloud, and neither goes with --fixed-cloud-range.
-[[nodiscard]] inline std::string peak_log_refusal(bool write, bool read, bool nasa_cloud, bool stream, bool fixed_cloud_range) {
+[[nodiscard]] inline std::string peak_log_refusal(bool write, bool read, bool nasa_cloud, bool pressure_colour, bool stream, bool fixed_cloud_range) {
+    (void)pressure_colour;
     if (!write && !read) return {};
     if (write && read) return "--peak-log writes pass 1's log and --cloud-range-from reads it in pass 2: use one";
     if (!stream) return "--peak-log and --cloud-range-from are for a streamed run: add --stream";
