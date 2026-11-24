@@ -1,14 +1,17 @@
-// test_imu_hover_x500.cpp -- "no aliasing at hover", on the X500 with its rotor lag (the lead's check for the IMU interval mean, 2026-11-23).
+// test_imu_interval_x500.cpp -- the IMU interval mean on the PX4 dry runs' plant: the X500 with its rotor lag, its tilted mount and its lever arm.
 //
-// tests/test_imu_hover.cpp does it on the fc-host test quad. This does it on the PX4 dry runs' plant: tools/flow_movie/data/x500/x500.model.yaml (four rotors with
-// their time constants, the kit's mass and inertia, the IMU mount tilted 5.4 degrees), in a world with no ground, spinning at the speed that holds a quarter of its
-// weight, at the 0.5 ms tick the autopilot link runs at. The model's own IMU is at rate_divider 1, where a sample is the substep's own value and the interval mean
-// changes nothing, so the test sets the mount to rate_divider 8: the divider at which an impact or a periodic thrust ripple can alias.
+// tests/test_imu_hover.cpp is the STEADY HOVER check (a quad held in trim: the emitted mean equals the true mean to 1e-6). This is NOT a hover. A free X500 cannot
+// hold one without an attitude controller: its centre of mass sits 4 mm off the thrust axis and the rotors' inflow factor falls as it sinks, so commanded at the
+// quarter-weight speed (the kit's k_T gives 567 rad/s; 5450 rpm is 571) it tumbles and sinks, and the run's mean specific force is a fraction of g (printed below).
+// What it IS: a moving flight on the real plant, with every part of the sensor path the kit has (tools/flow_movie/data/x500/x500.model.yaml: four rotors with their
+// time constants, the kit's mass and inertia, the IMU mount tilted 5.4 degrees, the mount's lever arm). The model's own IMU is at rate_divider 1, where a sample
+// is the substep's own value and the mean changes nothing, so the test sets the mount to rate_divider 8, the divider where an impact or a ripple can alias.
 //
 // ONE RUN GIVES BOTH NUMBERS, BEFORE AND AFTER. Every substep's true mount-frame specific force is recorded from BodyState (exactly what the IMU pass reads: the
 // substep-start specific force plus the lever-arm term, rotated by the mount). The emitted sample of an interval is compared with (1) the true mean of that
 // interval, which the interval mean must equal (the AFTER), and (2) the value at the interval's closing substep, which is what the code emitted BEFORE the change
-// (it read BodyState::specific_force at the emit substep). The difference between the two over the run is the aliasing the old rule had at this hover.
+// (it read BodyState::specific_force at the emit substep). The difference between the two over the run is the error the old rule had on a signal that changes
+// across the interval (here by the sinking and the tumble); at a steady hover the two coincide, which is test_imu_hover.cpp's claim.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -45,7 +48,7 @@ constexpr uint32_t kDivider = 8;
 constexpr int kSteps = 4000;  // 2 s
 constexpr float kG = 9.80665f;
 
-TEST(ImuHoverX500, NoAliasingAtHoverWithTheRotorLag) {
+TEST(ImuIntervalX500, TheEmittedSampleIsTheIntervalMeanOnTheKitsPlant) {
     const std::filesystem::path file = std::filesystem::path(SPADE_REPO_DIR) / "tools" / "flow_movie" / "data" / "x500" / "x500.model.yaml";
     spade::Result<sc::ModelFile> loaded = sc::load_model_file(file);
     ASSERT_TRUE(loaded.has_value()) << loaded.error().context;
@@ -126,10 +129,12 @@ TEST(ImuHoverX500, NoAliasingAtHoverWithTheRotorLag) {
     new_bias /= n;
     old_bias /= n;
     const glm::vec3 last = truth.back();
-    std::printf("[ImuHoverX500] divider %u, %zu samples over %.1f s, true specific force at the end (mount frame) = (%.4f, %.4f, %.4f) m/s^2\n"
-                "[ImuHoverX500] BEFORE (the closing substep's value): per-sample error mean %.3e max %.3e m/s^2; mean error over the run (%.3e, %.3e, %.3e), magnitude %.3e\n"
-                "[ImuHoverX500] AFTER  (the interval mean):           per-sample error mean %.3e max %.3e m/s^2; mean error over the run (%.3e, %.3e, %.3e), magnitude %.3e\n",
-                kDivider, emitted.size(), kSteps * 0.5e-3, last.x, last.y, last.z, old_sum / n, old_max, old_bias.x, old_bias.y, old_bias.z, glm::length(old_bias),
+    double sf_sum = 0.0;
+    for (const glm::vec3& t : truth) sf_sum += glm::length(t);
+    std::printf("[ImuIntervalX500] divider %u, %zu samples over %.1f s, true specific force at the end (mount frame) = (%.4f, %.4f, %.4f) m/s^2, mean magnitude over the run %.3f (a hover holds g = 9.807: this run does NOT hover)\n"
+                "[ImuIntervalX500] BEFORE (the closing substep's value): per-sample error mean %.3e max %.3e m/s^2; mean error over the run (%.3e, %.3e, %.3e), magnitude %.3e\n"
+                "[ImuIntervalX500] AFTER  (the interval mean):           per-sample error mean %.3e max %.3e m/s^2; mean error over the run (%.3e, %.3e, %.3e), magnitude %.3e\n",
+                kDivider, emitted.size(), kSteps * 0.5e-3, last.x, last.y, last.z, sf_sum / static_cast<double>(truth.size()), old_sum / n, old_max, old_bias.x, old_bias.y, old_bias.z, glm::length(old_bias),
                 new_sum / n, new_max, new_bias.x, new_bias.y, new_bias.z, glm::length(new_bias));
     EXPECT_LT(new_max, 1.0e-3) << "an emitted sample is not the mean of the substeps it stands for";
     EXPECT_LT(glm::length(new_bias), 1.0e-4) << "the interval mean leaves a bias at hover";
