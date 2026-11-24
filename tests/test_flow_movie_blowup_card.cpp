@@ -257,3 +257,35 @@ TEST(FlowMovieBlowupCard, APageStaysOnScreenForItsWordsAtThreeAndASecondPlusTwoR
         EXPECT_GT(flow_movie::blowup_card_hold_seconds(longer), flow_movie::blowup_card_hold_seconds(page)) << "a later rewording that adds words adds seconds";
     }
 }
+
+TEST(FlowMovieBlowupCard, TheRecordsCardIsSplitByParagraphAndEveryPageIsHeldForItsWordsUnderTheSixtySecondCap) {
+    EXPECT_EQ(flow_movie::kBlowupCardMaxHoldSeconds, 60.0);
+    // the old single card: the record's two sections together (173 words) just fit under the cap by the rule (60 s), and with the stretch label they do not: refused by name
+    const std::string whole = flow_movie::blowup_card(0.005);
+    EXPECT_EQ(flow_movie::blowup_card_hold_seconds(whole), 60.0) << "173 words: the rule alone says 60 s for one card, which is what the split replaces";
+    EXPECT_EQ(flow_movie::blowup_card_page_refusal(whole), "");
+    const std::string stretched = flow_movie::blowup_card(0.3);
+    const std::string why = flow_movie::blowup_card_page_refusal(stretched);
+    EXPECT_NE(why.find("split it into pages"), std::string::npos) << why;
+    EXPECT_NE(why.find(std::to_string(flow_movie::blowup_word_count(stretched)) + " words"), std::string::npos) << why;
+    // the pages: each held from its own words by the one rule, none over the cap
+    flow_movie::BlowupCardFacts facts;
+    facts.sheet_seeds = 150;
+    facts.core_seeds = 110;
+    double total = 0.0;
+    for (const double h : {0.005, 0.3}) {
+        const std::vector<std::string> pages = flow_movie::blowup_opening_pages(h, facts);
+        ASSERT_EQ(pages.size(), h > flow_movie::kBlowupConstructionBoundH ? 5u : 4u) << "the record's pages, then the two parameters pages";
+        for (const std::string& page : pages) {
+            const double words = static_cast<double>(flow_movie::blowup_word_count(page));
+            EXPECT_GE(flow_movie::blowup_card_hold_seconds(page), words / 3.0 + 2.0) << page;
+            EXPECT_LE(flow_movie::blowup_card_hold_seconds(page), flow_movie::kBlowupCardMaxHoldSeconds) << page;
+            EXPECT_EQ(flow_movie::blowup_card_page_refusal(page), "") << page;
+            if (h < 0.01) total += flow_movie::blowup_card_hold_seconds(page);
+        }
+        std::string record;
+        for (std::size_t i = 0; i < flow_movie::blowup_record_pages(h).size(); ++i) record += (record.empty() ? "" : "\n") + pages[i];
+        EXPECT_EQ(record, flow_movie::blowup_card(h)) << "the record's words are the film's first pages, unchanged";
+    }
+    EXPECT_EQ(total, 30.0 + 32.0 + 16.0 + 21.0) << "83 + 90 words and the two parameters pages: the card sequence's seconds at h = 0.005 (the join's frame check is these times the fps)";
+}

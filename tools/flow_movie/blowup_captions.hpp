@@ -52,38 +52,16 @@ inline constexpr std::size_t kBlowupCaptionWidth = 175;  // characters a line (S
     return lines;
 }
 
-// THE OPENING CARD (the lead, O186): the record's "What it is" and "How to cite it" TOGETHER (and the stretch label above the bound), shown as a title card at the film's start, not as a band on every
-// frame. Each paragraph wrapped to `width` characters (Segoe UI 48 at 1920 wide: about 16 px a character, 110 characters between the 40 px margins), one empty row between paragraphs.
+// THE OPENING PAGES (the lead, O186, O267): the record's sections and the parameters pages, each a title card at the film's start, not a band on every frame. Large type: 48 px at a 66 px pitch, wrapped
+// to this many characters (Segoe UI 48 at 1920 wide: about 16 px a character, 110 characters between the 40 px margins).
 inline constexpr std::size_t kBlowupOpeningCardWidth = 110;
-[[nodiscard]] inline std::vector<std::string> opening_card_lines(double h, std::size_t width = kBlowupOpeningCardWidth) {
-    std::vector<std::string> lines;
-    const std::string card = blowup_card(h);
-    for (std::size_t at = 0; at <= card.size();) {
-        const std::size_t nl = card.find('\n', at);
-        if (!lines.empty()) lines.emplace_back();
-        for (std::string& line : wrap_words(card.substr(at, nl == std::string::npos ? std::string::npos : nl - at), width)) lines.push_back(std::move(line));
-        if (nl == std::string::npos) break;
-        at = nl + 1;
-    }
-    return lines;
-}
 
-// A parameters page's lines and captions, laid out as the opening card's: wrapped to `width`, large rows (48 px at a 66 px pitch).
+// A page's lines and captions (the record's or the parameters'): wrapped to `width`, large rows (48 px at a 66 px pitch).
 [[nodiscard]] inline std::vector<std::string> card_page_lines(const std::string& page, std::size_t width = kBlowupOpeningCardWidth) { return wrap_words(page, width); }
 [[nodiscard]] inline std::vector<Caption> card_page_captions(const std::string& page) {
     std::vector<Caption> captions;
     const std::vector<std::string> lines = card_page_lines(page);
     for (std::size_t i = 0; i < lines.size(); ++i) captions.push_back(Caption{.row = static_cast<int>(i), .text = lines[i], .title = false, .large = true});
-    return captions;
-}
-
-// The opening card's captions: large rows (48 px at a 66 px pitch from the top left), an empty paragraph-gap row skipped.
-[[nodiscard]] inline std::vector<Caption> opening_card_captions(double h) {
-    std::vector<Caption> captions;
-    const std::vector<std::string> lines = opening_card_lines(h);
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        if (!lines[i].empty()) captions.push_back(Caption{.row = static_cast<int>(i), .text = lines[i], .title = false, .large = true});
-    }
     return captions;
 }
 

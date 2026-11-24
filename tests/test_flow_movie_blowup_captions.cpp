@@ -75,23 +75,25 @@ TEST(FlowMovieBlowupLayout, TheBandHoldsTheScalingLineAndTheStretchLabelAndTheyL
     }
 }
 
-TEST(FlowMovieBlowupLayout, TheOpeningCardIsTheRecordsTwoSectionsTogetherWrappedWithAGapAndRunsTheFramesWidthAt48Px) {
+TEST(FlowMovieBlowupLayout, TheRecordsPagesAreItsSectionsAndTheStretchLabelEachWrappedAtTheFramesWidthAt48Px) {
     for (const double h : {0.005, 0.3}) {
-        const std::vector<std::string> lines = flow_movie::opening_card_lines(h);
-        ASSERT_FALSE(lines.empty()) << "h " << h;
-        std::string text;
-        for (const std::string& l : lines) {
-            EXPECT_LE(l.size(), flow_movie::kBlowupOpeningCardWidth) << l;
-            if (!l.empty()) text += (text.empty() ? "" : " ") + l;
+        const std::vector<std::string> pages = flow_movie::blowup_record_pages(h);
+        ASSERT_EQ(pages.size(), h > flow_movie::kBlowupConstructionBoundH ? 3u : 2u) << "what it is, how to cite it, and above the bound the stretch label";
+        std::string all;
+        for (const std::string& page : pages) all += (all.empty() ? "" : "\n") + page;
+        EXPECT_EQ(all, flow_movie::blowup_card(h)) << "the record's words, unchanged and in order (h " << h << ")";
+        for (const std::string& page : pages) {
+            const std::vector<std::string> lines = flow_movie::card_page_lines(page);
+            std::string text;
+            for (const std::string& l : lines) {
+                EXPECT_LE(l.size(), flow_movie::kBlowupOpeningCardWidth) << l;
+                text += (text.empty() ? "" : " ") + l;
+            }
+            EXPECT_EQ(text, page) << "every word of the page, in order";
+            EXPECT_LE(lines.size(), 13u) << "h " << h << ": 40 px + 66 px a row, 48 px tall, stays inside 1080";
+            EXPECT_EQ(flow_movie::blowup_card_page_refusal(page), "") << "every page may be held for its words";
         }
-        std::string want = flow_movie::blowup_card(h);
-        for (char& c : want) {
-            if (c == '\n') c = ' ';
-        }
-        EXPECT_EQ(text, want) << "every word of the card, in order, the paragraphs and the stretch label together (h " << h << ")";
-        EXPECT_EQ(std::count(lines.begin(), lines.end(), std::string()), h > flow_movie::kBlowupConstructionBoundH ? 2 : 1) << "one empty row between the paragraphs (and one before the stretch label)";
         EXPECT_GE(flow_movie::kBlowupOpeningCardWidth, 105u) << "the card runs the frame's width at 48 px (about 16 px a character, 1840 px between the 40 px margins), not a third of it";
-        EXPECT_LE(lines.size(), 13u) << "h " << h << ": 40 px + 66 px a row, 48 px tall, stays inside 1080 with room (it was 14 rows at 88 characters)";
     }
 }
 

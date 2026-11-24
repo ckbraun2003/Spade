@@ -2,7 +2,7 @@
 // world box (a frame is ~113 MB at 192^3, so nothing is cached), drawn as the NASA-look Q-iso tubes on GL at full flow quality with the vorticity colour on a FIXED range (the last frame's
 // peak), and the recorder burns the captions in: the readout from the library's own numbers at the top, the card (Physics' record, verbatim) at the bottom.
 //
-//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--card [--card-seconds S]] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E] [--margin M] [--cpu-sample]
+//   spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--card] [--cells N] [--h H] [--tau-first T] [--tau-last T] [--zoom-exponent E] [--margin M] [--cpu-sample]
 //                     [--width W] [--height H] [--fps F] [--ffmpeg EXE]
 //
 // --stride S films every S-th frame of the N (the ten-frame test render is --frames 300 --stride 30). Exit 0 done, 1 failed, 77 no GL or no ffmpeg.
@@ -50,9 +50,7 @@ struct Options {
     std::vector<uint32_t> frame_list;  // --frame-list a,b,c: exactly these frames (stills), in this order
     uint32_t chunk_per = 0;    // --chunk-per N: the film is cut into chunks of at most N frames (blowup_chunks.hpp)
     int64_t chunk = -1;        // --chunk I: draw chunk I of the plan, to <out>/<its name>.mp4
-    bool params_card = false;  // --params-card: no drawing; write the parameters pages (the second and third opening cards) as <out>/card2.mp4 and card3.mp4, each held for its own words (blowup_card_hold_seconds)
-    bool card = false;         // --card: no drawing; write the opening title card (the record's two sections together) as <out>/card.mp4, --card-seconds long
-    double card_seconds = 9.0; // --card-seconds S: how long the opening card is held (about 9 s at 48 px reads on a phone); --join counts it in the frame check
+    bool card = false;         // --card: no drawing; write the opening pages (the record's sections, then the parameters pages) as <out>/card1.mp4, card2.mp4, ..., each held for its own words (blowup_card_hold_seconds)
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
     bool profile = false;      // --profile: no film; sqrt(Q) along a radial line at the last frame, by two difference steps (a diagnostic for the sheet's ripples)
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
@@ -97,7 +95,7 @@ struct Options {
 }
 
 [[nodiscard]] int usage(const char* why) {
-    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--card [--card-seconds S]] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
+    std::fprintf(stderr, "spade_blowup_film: %s\nusage: spade_blowup_film --out DIR [--frames N] [--stride S] [--count M] [--first-frame F] [--frame-list A,B,C] [--chunk-per N --chunk I | --join] [--card] [--cells N] [--h H] [--tau-first T] [--tau-last T]\n"
                          "                          [--zoom-exponent E] [--margin M] [--cpu-sample] [--width W] [--height H] [--fps F] [--ffmpeg EXE]\n", why);
     return 1;
 }
@@ -244,13 +242,8 @@ int main(int argc, char** argv) {
             }
         } else if (arg == "--join") {
             o.join = true;
-        } else if (arg == "--params-card") {
-            o.params_card = true;
         } else if (arg == "--card") {
             o.card = true;
-        } else if (arg == "--card-seconds" && value(v)) {
-            if (v < 1.0 || v > 30.0) return usage("--card-seconds wants 1 to 30");
-            o.card_seconds = v;
         } else if (arg == "--first-frame" && value(v)) {
             o.first_frame = static_cast<uint32_t>(v);
         } else if (arg == "--chunk-per" && value(v)) {
@@ -429,26 +422,20 @@ int main(int argc, char** argv) {
     std::error_code made;
     fs::create_directories(o.out, made);
 
-    if (o.params_card) {  // the second and third opening cards: the parameters, what the picture is not, the seeding, the inward rule
-        const std::vector<std::string> pages = flow_movie::blowup_parameters_pages(card_facts(o));
+    if (o.card) {  // the opening pages: large type on a dark slate, each held for its own words; no GL
+        const std::vector<std::string> pages = flow_movie::blowup_opening_pages(o.film.params.h, card_facts(o));
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            if (const std::string why = flow_movie::blowup_card_page_refusal(pages[i]); !why.empty()) return usage(why.c_str());
+        }
         for (std::size_t i = 0; i < pages.size(); ++i) {
             const double hold = flow_movie::blowup_card_hold_seconds(pages[i]);
-            const auto card = flow_movie::title_card(encoder, o.out, "card" + std::to_string(i + 2u), hold, flow_movie::card_page_captions(pages[i]));
+            const auto card = flow_movie::title_card(encoder, o.out, "card" + std::to_string(i + 1u), hold, flow_movie::card_page_captions(pages[i]));
             if (!card) {
                 std::fprintf(stderr, "spade_blowup_film: %s\n", card.error().context.c_str());
                 return 1;
             }
-            std::printf("parameters card %s: %zu words, %.0f s, %zu lines at 48 px\n", card->string().c_str(), flow_movie::blowup_word_count(pages[i]), hold, flow_movie::card_page_lines(pages[i]).size());
+            std::printf("opening page %zu %s: %zu words, %.0f s, %zu lines at 48 px\n", i + 1u, card->string().c_str(), flow_movie::blowup_word_count(pages[i]), hold, flow_movie::card_page_lines(pages[i]).size());
         }
-        return 0;
-    }
-    if (o.card) {  // the opening title card: the whole record text, large, on a dark slate; no GL
-        const auto card = flow_movie::title_card(encoder, o.out, "card", o.card_seconds, flow_movie::opening_card_captions(o.film.params.h));
-        if (!card) {
-            std::fprintf(stderr, "spade_blowup_film: %s\n", card.error().context.c_str());
-            return 1;
-        }
-        std::printf("opening card %s: %.1f s, %zu lines at 48 px\n", card->string().c_str(), o.card_seconds, flow_movie::opening_card_lines(o.film.params.h).size());
         return 0;
     }
 
@@ -464,21 +451,22 @@ int main(int argc, char** argv) {
                 return 1;
             }
         }
-        // the opening card first, when card.mp4 is in the folder
-        const bool with_card = fs::exists(o.out / "card.mp4");
-        uint32_t card_frames = with_card ? static_cast<uint32_t>(std::lround(o.card_seconds * o.fps)) : 0u;
-        if (with_card) {  // the parameters pages follow the record's card, card2.mp4 then card3.mp4 (--params-card), each held for its own words
-            const std::vector<std::string> pages = flow_movie::blowup_parameters_pages(card_facts(o));
-            std::vector<fs::path> after;
+        // the opening pages first, when card1.mp4 is in the folder: every page must be there, each counted at its own hold
+        uint32_t card_frames = 0;
+        if (fs::exists(o.out / "card1.mp4")) {
+            const std::vector<std::string> pages = flow_movie::blowup_opening_pages(o.film.params.h, card_facts(o));
+            std::vector<fs::path> opening;
             for (std::size_t i = 0; i < pages.size(); ++i) {
-                const fs::path page = o.out / ("card" + std::to_string(i + 2u) + ".mp4");
-                if (!fs::exists(page)) continue;
-                after.push_back(page);
+                opening.push_back(o.out / ("card" + std::to_string(i + 1u) + ".mp4"));
+                if (!fs::exists(opening.back())) {
+                    std::fprintf(stderr, "spade_blowup_film: the opening page %s is missing (--card writes all %zu)\n", opening.back().string().c_str(), pages.size());
+                    return 1;
+                }
                 card_frames += static_cast<uint32_t>(std::lround(flow_movie::blowup_card_hold_seconds(pages[i]) * o.fps));
             }
-            clips.insert(clips.begin(), after.begin(), after.end());
-            clips.insert(clips.begin(), o.out / "card.mp4");
+            clips.insert(clips.begin(), opening.begin(), opening.end());
         }
+        const bool with_card = card_frames > 0u;
         const fs::path joined = o.out / "blowup.mp4";
         if (auto ok = flow_movie::concatenate(encoder, clips, joined); !ok) {
             std::fprintf(stderr, "spade_blowup_film: %s\n", ok.error().context.c_str());
