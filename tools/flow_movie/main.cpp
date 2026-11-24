@@ -61,6 +61,7 @@
 #include <iterator>
 #include <deque>
 #include <fstream>
+#include <sstream>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -1621,6 +1622,7 @@ struct WebPlan {
     std::optional<float> cell_mm;       // --cell-mm 2.5: the X500's box and hold (L106c)
     bool hover_start = false;           // --hover-start (needs --lines)
     uint32_t cg_floor = 0;              // --cg-floor N (8 to 16; 0: the engine's 8)
+    std::string hover_trim;             // --hover-trim FILE: the measured hover trim (live_case.hpp's HoverTrim), in place of the old still-air throttle (O158)
     bool volume = false;                // --volume (with --particles or --particles-preview)
     std::optional<uint32_t> step_us;    // --step-us N: the solver step in microseconds, in place of kD1WebStepS (a --window run)
     Look look;                        // the look options (look.hpp): declared in the caption, never hidden
@@ -1696,6 +1698,7 @@ constexpr render::FlowLineStyle kWebSoftLineStyle{web::kSoftLineWidthPx, web::kS
     stem += web::cell_step_stem_suffix(plan.cell_mm, plan.step_us);  // and one at another cell or step
     stem += web::volume_stem_suffix(plan.volume);
     if (plan.hover_start) stem += "-hoverstart";                      // and one whose rotors start at speed
+    if (!plan.hover_trim.empty()) stem += "-hovertrim";               // and one at the measured trim's throttle
     stem += web::drone_stem_suffix(*plan.drone);  // and one at another drone
     stem += web::lines_stem_suffix(!plan.lines.empty());  // and one with the rotors as lines
     return stem;
@@ -1750,6 +1753,19 @@ constexpr render::FlowLineStyle kWebSoftLineStyle{web::kSoftLineWidthPx, web::kS
         if (plan.cg_floor != 0u && plan.cg_floor != 8u) {  // a raised floor is a different solve: the cache's mark names it (8 is the engine's own)
             lc->solids_cg_floor = plan.cg_floor;
             lc->identity += web::cg_floor_mark(plan.cg_floor);
+        }
+        if (!plan.hover_trim.empty()) {  // O158: the film flies the measured trim; the record's own checks refuse a wrong drone, a non-hover program and a setup that does not give its omega
+            std::ifstream trim_in(plan.hover_trim, std::ios::binary);
+            if (!trim_in.good()) return std::unexpected(spade::Error{spade::Code::not_found, "hover trim: cannot read '" + plan.hover_trim + "'"});
+            std::ostringstream trim_text;
+            trim_text << trim_in.rdbuf();
+            const auto trim = flow_movie::parse_hover_trim(trim_text.str());
+            if (!trim) return std::unexpected(trim.error());
+            if (const auto applied = flow_movie::apply_hover_trim(*lc, *trim, trim_text.str(), std::string(plan.drone->library)); !applied) {
+                return std::unexpected(applied.error());
+            }
+            std::printf("flow_movie: hover trim %s: throttle %.5f, duty %.5f, %.2f rad/s\n", plan.hover_trim.c_str(), trim->throttle, trim->duty, trim->omega_t);
+            std::fflush(stdout);
         }
         auto made = case_film(std::move(*lc), plan.frames, still ? "web-d1-still" : "web-d1", false, plan.look,
                                plan.particles || plan.particles_preview, plan.nasa, plan.volume, plan.drone->parts_cp_range, plan.tubes, plan.tube_field);
@@ -2094,6 +2110,7 @@ struct Options {
     Look look;                     // --l2-level, --l2-smooth, --min-cells, --mean-frames (look.hpp)
     bool stream = false;           // --stream: draw each frame as the solve writes it, delete what the clip no longer needs
     bool hover_start = false;      // --hover-start: the rotors start at their commanded (hover) speed, not at rest; needs --lines (L106c)
+    std::string hover_trim;        // --hover-trim FILE: the measured hover trim record (tools/flow_movie/data/<drone>/hover_trim.txt); needs --lines (O158)
     bool volume = false;           // --volume: the speed volume under the particle views (L106h; needs --particles or --particles-preview)
     std::vector<uint32_t> keep_frames;  // --keep-frames A,B: frames a streamed run keeps on disk (the still pairs')
     std::optional<std::pair<uint32_t, uint32_t>> still_size;  // --still-size WxH: a web still at another size (a diagnostic)
@@ -2620,6 +2637,7 @@ struct WebFilming {
         in.sim_seconds = times.per_frame * static_cast<double>(n);
         in.extra = grid_line(film);
         if (opt.hover_start) in.extra += (in.extra.empty() ? "" : " ") + std::string("The rotors start at their hover speed (no spool-up).");
+        if (!opt.hover_trim.empty()) in.extra += (in.extra.empty() ? "" : " ") + std::string("The rotors hold the measured hover trim (the frame's air force in the loop), not the still-air throttle.");
         if (film.run && !film.run->domain.empty()) {
             in.extra += (in.extra.empty() ? "" : " ") + std::string("Resolved ") + film.run->domain + ".";
         }
@@ -2701,6 +2719,10 @@ struct WebFilming {
         std::fprintf(stderr, "flow_movie: %s\n", why.c_str());
         return 2;
     }
+    if (!opt.hover_trim.empty() && (opt.lines_prop.empty() || clip->scene == web::Scene::quad)) {
+        std::fprintf(stderr, "flow_movie: --hover-trim is for a D1 web clip run with the rotors as lines (--lines): the trim was solved for the line model\n");
+        return 2;
+    }
     if (opt.hover_start && opt.lines_prop.empty()) {
         std::fprintf(stderr, "flow_movie: --hover-start is for a run with the rotors as lines (--lines): it starts them at the speed the lines' first controls command\n");
         return 2;
@@ -2727,6 +2749,7 @@ struct WebFilming {
     plan.cell_mm = opt.cell_mm;
     plan.hover_start = opt.hover_start;
     plan.cg_floor = opt.cg_floor;
+    plan.hover_trim = opt.hover_trim;
     plan.volume = opt.volume;
     plan.step_us = opt.step_us;
     plan.particles_preview = opt.particles_preview && (clip->id == "S2" || clip->id == "S8");
@@ -3504,6 +3527,8 @@ int main(int argc, char** argv) {
             opt.stream = true;
         } else if (arg == "--hover-start") {
             opt.hover_start = true;
+        } else if (arg == "--hover-trim") {
+            opt.hover_trim = value();
         } else if (arg == "--volume") {
             opt.volume = true;
         } else if (arg == "--keep-frames") {
