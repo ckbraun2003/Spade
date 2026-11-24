@@ -51,6 +51,25 @@ void expect_colour(const glm::vec3& got, const glm::vec3& want, const char* what
     EXPECT_NEAR(got.z, want.z, tol) << what;
 }
 
+TEST(RenderSurfacePattern, APlaneOnALatticePlaneIsNotFlippedByRoundingNoiseInItsCoordinate) {
+    // The ground at y = 0 under a 3D checker: the raster's recovered y is 0 plus noise of either sign; the parity must not depend on it (found by the CPU raster's oblique test: 9 pixels flipped).
+    SurfacePattern c;
+    c.kind = PatternKind::checker;
+    c.colour_a = glm::vec3(0.9f, 0.1f, 0.1f);
+    c.colour_b = glm::vec3(0.1f, 0.2f, 0.9f);
+    c.scale_m = 8.0f;
+    SurfacePattern s = c;
+    s.kind = PatternKind::stripes;
+    s.axis = 1;  // alternating along y: the plane y = 0 is ON the stripe edge
+    for (const float noise : {1.0e-7f, -1.0e-7f, 5.0e-6f, -5.0e-6f}) {
+        for (const SurfacePattern& p : {c, s}) {
+            const glm::vec3 a = pattern_albedo(p, glm::vec3(3.0f, 0.0f, 11.0f), 0.0f);
+            const glm::vec3 b = pattern_albedo(p, glm::vec3(3.0f, noise, 11.0f), 0.0f);
+            EXPECT_EQ(a, b) << "noise " << noise << (p.kind == PatternKind::checker ? " checker" : " stripes");
+        }
+    }
+}
+
 TEST(RenderSurfacePattern, TheHashAndTheCellHashAndTheOctaveSeedsAreBitForBitTheKnownOnes) {
     EXPECT_EQ(pattern_hash32(0u), 129708002u);
     EXPECT_EQ(pattern_hash32(1u), 2831084092u);

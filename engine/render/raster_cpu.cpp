@@ -689,12 +689,18 @@ struct AtmosphereContext {
     [[nodiscard]] bool active() const { return lighting != nullptr && strength > 0.0f && onset > 0.0f; }
 };
 
+// O168: what the fill needs to draw a material's pattern per pixel: the pattern, and the world size of one pixel at unit depth (the footprint at a pixel is that over its invDepth).
+struct PatternShade {
+    const SurfacePattern* pattern = nullptr;
+    float footprint_per_depth = 0.0f;
+};
+
 void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const ScreenPoint& v1, const ScreenPoint& v2,
                                const glm::vec3& combined0, const glm::vec3& combined1, const glm::vec3& combined2,
                                const glm::vec3& sun0, const glm::vec3& sun1, const glm::vec3& sun2,
                                const glm::vec3& wpos0, const glm::vec3& wpos1, const glm::vec3& wpos2,
                                const glm::vec3& receiver_normal, const ShadowSet* shadow,
-                               const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr) {
+                               const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr, const PatternShade* pattern = nullptr) {
     const bool equal_combined = (combined0 == combined1 && combined1 == combined2);
     // ⚠⚠ `!atmo.active()` IS LOAD-BEARING, NOT DEFENSIVE. The flat fast path
     // paints ONE colour over the whole triangle, and it is only equivalent to
@@ -704,7 +710,7 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
     // term across every constant-normal triangle (which is most of them: a
     // plane, a box face, a wall). It would look like the feature simply did not
     // work on flat surfaces, with nothing red.
-    if (equal_combined && shadow == nullptr && !atmo.active() && fb.blend_alpha < 0.0f && texture == nullptr) {
+    if (equal_combined && shadow == nullptr && !atmo.active() && fb.blend_alpha < 0.0f && texture == nullptr && pattern == nullptr) {
         rasterizeTriangleFlat(fb, v0, v1, v2, to_byte(combined0.r), to_byte(combined0.g), to_byte(combined0.b));
         return;
     }
@@ -765,7 +771,7 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
             // quantity is the shape SR-17 clause 4 exists to forbid, and it
             // would also double the per-pixel cost of the common case.
             glm::vec3 world(0.0f);
-            if (shadow != nullptr || atmo.active() || texture != nullptr) {
+            if (shadow != nullptr || atmo.active() || texture != nullptr || pattern != nullptr) {
                 // SR-24: perspective-correct world position -- interpolate
                 // world*invDepth AFFINELY (the SAME b0/b1/b2 screen-space
                 // weights invD itself uses) and divide by the ALREADY
@@ -796,6 +802,10 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
                 // SP-4: the surface's albedo at this pixel's own world point (perspective-correct by the same recovery as the shadow's), multiplying the lighting that
                 // was computed for a white material -- after the shadow, before the haze, as a base colour would have.
                 color *= sample_planar_texture(*texture, world.x, world.z);
+            }
+            if (pattern != nullptr) {
+                // O168: the material's pattern at this pixel's own world point, the same hook, with the pixel's world size here (depth is 1 / invD) as the footprint.
+                color *= pattern_albedo(*pattern->pattern, world, pattern->footprint_per_depth / static_cast<float>(invD));
             }
             if (atmo.active()) {
                 // SR-17a: LAST, after shadowing. The atmosphere sits between
@@ -856,7 +866,7 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
 void draw_mesh_triangle_shaded(FrameBuffers& fb, const ViewContext& vc, const Vec3& a, const Vec3& b, const Vec3& c,
                                 const glm::vec3& na, const glm::vec3& nb, const glm::vec3& nc,
                                 const Material& material, const Lighting& lighting, const ShadowSet* shadow,
-                                const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr) {
+                                const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr, const PatternShade* pattern = nullptr) {
     const ClipVertex ac{worldToCameraSpace(vc, a), na, vec3f(a)};
     const ClipVertex bc{worldToCameraSpace(vc, b), nb, vec3f(b)};
     const ClipVertex cc{worldToCameraSpace(vc, c), nc, vec3f(c)};
@@ -887,7 +897,7 @@ void draw_mesh_triangle_shaded(FrameBuffers& fb, const ViewContext& vc, const Ve
         const float across_len = glm::length(across);
         const glm::vec3 receiver_normal = across_len > 0.0f ? across / across_len : glm::vec3(0.0f);
         rasterizeTriangleGouraud(fb, sa, sb, sc, sca.combined, scb.combined, scc.combined, sca.sun, scb.sun, scc.sun,
-                                  poly[0].world, poly[i].world, poly[i + 1].world, receiver_normal, shadow, atmo, texture);
+                                  poly[0].world, poly[i].world, poly[i + 1].world, receiver_normal, shadow, atmo, texture, pattern);
     }
 }
 
@@ -1077,9 +1087,16 @@ void draw_mesh_item(FrameBuffers& fb, const ViewContext& vc, const RenderScene& 
         const Material& material = (mode == DrawMode::velocity) ? velocity_tinted : resolved;
         // SP-4: an item that asks for the scene's planar texture is lit as a WHITE material and takes its albedo from the texture per pixel (shaded mode only; the others draw the material).
         const PlanarTexture* texture = (mode == DrawMode::shaded && item.planar_textured && scene.planar_texture) ? &*scene.planar_texture : nullptr;
+        // O168: a lambert material that carries a pattern (and no planar texture: that wins) is lit as a white material too and takes its albedo from the pattern per pixel (shaded mode only).
+        const bool patterned = mode == DrawMode::shaded && texture == nullptr && material.shading == 0u && material.pattern.has_value() && material.pattern->kind != PatternKind::none;
+        PatternShade pattern_shade;
+        if (patterned) {
+            pattern_shade.pattern = &*material.pattern;
+            pattern_shade.footprint_per_depth = static_cast<float>(2.0 * tan32(vc.fovY * 0.5) / static_cast<double>(vc.height));
+        }
         Material white_lit = material;
-        if (texture != nullptr) white_lit.base_color = glm::vec4(1.0f, 1.0f, 1.0f, material.base_color.a);
-        const Material& lit_material = texture != nullptr ? white_lit : material;
+        if (texture != nullptr || patterned) white_lit.base_color = glm::vec4(1.0f, 1.0f, 1.0f, material.base_color.a);
+        const Material& lit_material = (texture != nullptr || patterned) ? white_lit : material;
 
         // The see-through pass: this submesh's alpha, a NaN or negative one 0 (nothing to blend), above 1 clamped.
         // An alpha of 0 draws nothing at all.
@@ -1126,7 +1143,7 @@ void draw_mesh_item(FrameBuffers& fb, const ViewContext& vc, const RenderScene& 
                     draw_mesh_triangle_sensor(fb, vc, vec3d(wa), vec3d(wb), vec3d(wc), na, nb, nc);
                 } else {
                     draw_mesh_triangle_shaded(fb, vc, vec3d(wa), vec3d(wb), vec3d(wc), na, nb, nc, lit_material,
-                                               scene.lighting, shadow, atmo, texture);
+                                               scene.lighting, shadow, atmo, texture, patterned ? &pattern_shade : nullptr);
                 }
             }
         }
@@ -2400,6 +2417,13 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
     if (scene.planar_texture) {
         if (Result<void> valid = validate_planar_texture(*scene.planar_texture); !valid) {
             return std::unexpected(Error{valid.error().code, "render: " + valid.error().context});
+        }
+    }
+    for (size_t i = 0; i < scene.materials.size(); ++i) {
+        if (scene.materials[i].pattern) {
+            if (Result<void> valid = validate_surface_pattern(*scene.materials[i].pattern); !valid) {
+                return std::unexpected(Error{valid.error().code, "render: materials[" + std::to_string(i) + "].pattern: " + valid.error().context});
+            }
         }
     }
     for (const std::vector<DrawItem>* items : {&scene.statics, &scene.dynamics}) {

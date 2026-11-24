@@ -145,14 +145,16 @@ TEST(RenderPatternCpu, AnObliqueViewTakesThePatternAtEachPixelsOwnWorldPointNotA
             const float t = -grid.origin.y / ray.dir_world.y;
             const glm::vec3 hit = grid.origin + ray.dir_world * t;
             if (std::fabs(hit.x) > half - 1.0f || std::fabs(hit.z) > half - 1.0f) continue;
-            // only the pixels whose squares are a few pixels wide: no filtering, no edge a pixel off
+            // not within a margin of a square's edge: the raster recovers a pixel's world point a little differently from this ray (about 1% of the distance, the shadow tests' own allowance),
+            // so a pixel near an edge may be in the next square on one side and not the other
             const float fx = hit.x / 8.0f - std::floor(hit.x / 8.0f), fz = hit.z / 8.0f - std::floor(hit.z / 8.0f);
-            if (fx < 0.08f || fx > 0.92f || fz < 0.08f || fz > 0.92f) continue;
+            const float margin = 0.04f + 0.02f * t / 8.0f;
+            if (fx < margin || fx > 1.0f - margin || fz < margin || fz > 1.0f - margin) continue;
             const glm::vec3 albedo = spade::render::pattern_albedo(checker, hit, 0.0f);
             const size_t i = static_cast<size_t>(y) * kW + x;
             ++checked;
             const auto want = [&](float a, int lit) { return std::min(255, static_cast<int>(std::lround(a * 2.0f * static_cast<float>(lit)))); };
-            if (std::abs(frame[i].r - want(albedo.x, light[i].r)) > 6 || std::abs(frame[i].g - want(albedo.y, light[i].g)) > 6 || std::abs(frame[i].b - want(albedo.z, light[i].b)) > 6) ++bad;
+            if (std::abs(frame[i].r - want(albedo.x, light[i].r)) > 6 || std::abs(frame[i].g - want(albedo.y, light[i].g)) > 6 || std::abs(frame[i].b - want(albedo.z, light[i].b)) > 6) { ++bad; ADD_FAILURE() << "px " << x << "," << y << " t=" << t << " hit=" << hit.x << "," << hit.z << " got " << frame[i].r << "," << frame[i].g << "," << frame[i].b << " want " << want(albedo.x, light[i].r) << "," << want(albedo.y, light[i].g) << "," << want(albedo.z, light[i].b); }
         }
     }
     EXPECT_GT(checked, 30);

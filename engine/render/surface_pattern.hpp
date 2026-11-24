@@ -51,7 +51,10 @@ struct SurfacePattern {
 }
 [[nodiscard]] inline uint32_t pattern_octave_seed(uint32_t seed, uint32_t k) { return pattern_hash32(seed ^ (0x9E3779B9u * (k + 1u))); }
 
-inline constexpr float kPatternLimit = 1.0e9f;  // a position this far out is no pattern: it is clamped so the float to int conversion stays defined
+inline constexpr float kPatternLimit = 1.0e9f;
+// The checker and the stripes take a cell as floor(u + kPatternEdge): a plane that lies ON a lattice plane (the ground at y = 0 under a 3D checker is the common case) gets its y from the
+// raster as 0 plus rounding noise of either sign, and without the offset floor(+-1e-7) flips the parity from pixel to pixel. 1e-3 of a cell moves no visible edge and is far above the noise.
+inline constexpr float kPatternEdge = 1.0e-3f;  // a position this far out is no pattern: it is clamped so the float to int conversion stays defined
 
 // Value noise on the integer lattice at lattice coordinates (ux, uy, uz) (the position times 1 / the cell size): 16 bits, 0..65535. A float enters only as floor(u) and the exact
 // fraction u - floor(u); that, times 4096 and truncated, is the 12-bit fraction the integer smoothstep and lerps take.
@@ -106,7 +109,7 @@ inline constexpr float kPatternLimit = 1.0e9f;  // a position this far out is no
     const float inv = 1.0f / p.scale_m;
     if (p.kind == PatternKind::checker || p.kind == PatternKind::stripes) {
         const float u[3] = {position.x * inv, position.y * inv, position.z * inv};
-        const auto cell = [](float v) { return static_cast<int32_t>(std::floor(std::min(1.0e9f, std::max(-1.0e9f, v)))); };
+        const auto cell = [](float v) { return static_cast<int32_t>(std::floor(std::min(kPatternLimit, std::max(-kPatternLimit, v)) + kPatternEdge)); };
         const int32_t parity = p.kind == PatternKind::checker ? ((cell(u[0]) + cell(u[1]) + cell(u[2])) & 1) : (cell(u[p.axis > 2u ? 0u : p.axis]) & 1);
         const float w = pattern_filter_weight(p.scale_m, footprint_m);
         const glm::vec3 mean = 0.5f * (p.colour_a + p.colour_b);
