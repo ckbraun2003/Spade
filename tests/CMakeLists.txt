@@ -281,6 +281,7 @@ add_executable(spade_tests
     test_render_hud_h1.cpp
     test_render_hud_text_h2.cpp
     test_vendor_stb_truetype.cpp
+    test_render_hud_text_stb.cpp
     test_render_see_through.cpp
     test_shadow_focus_fit.cpp
     test_render_terrain.cpp
