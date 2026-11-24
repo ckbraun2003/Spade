@@ -40,7 +40,7 @@ Run 2026-11-23, release, MSVC; the first green attempt failed 3 of 14.
 
 Whenever `h` is above 0.01 the picture also carries, on screen, exactly: "stretch exaggerated; the construction's bound is h < 0.01". Nothing in the picture is a measurement, a simulation of Navier-Stokes, or a check of the paper.
 
-The film's on-screen card always carries "What it is" and "How to cite it" TOGETHER, never one alone: "What it is" holds the one statement that the claim is not verified here, and "How to cite it" holds what is and is not drawn.
+The film's card always carries "What it is" and "How to cite it" TOGETHER, never one alone: "What it is" holds the one statement that the claim is not verified here, and "How to cite it" holds what is and is not drawn. The card is shown as an OPENING TITLE CARD (the full text of both sections, with the stretch label when h is above 0.01, held about 9 s); after it every frame carries only the readout and the scaling line below.
 
 ## On-screen readout and scaling line
 
