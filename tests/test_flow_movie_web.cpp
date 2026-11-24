@@ -1156,6 +1156,24 @@ TEST(FlowMovieWeb, ACaptionsCommandNamesNeitherTheVisualMeshNorThePropellerFile)
     EXPECT_EQ(web::command_in_words("flow_movie --lines", web::default_drone()), "flow_movie --lines") << "a flag with no value is left alone";
 }
 
+// O268 (2026-11-24): a caption's "How rendered" line went to a public page with --cloud-range-from C:/Users/<name>/...: every flag that takes a file or folder of this box is shown
+// from build-ninja/ on, else by the file's own name, never absolute (the old writer did that for --out and --cache-dir only).
+TEST(FlowMovieWeb, ACaptionsCommandShowsEveryFileFlagRelativeNeverUnderAUserFolder) {
+    const std::string command =
+        "flow_movie --web S8 --stream --peak-log C:/Users/Someone/Desktop/Projects/spade-wt/x/build-ninja/film-a/p1.peak.log "
+        "--cloud-range-from C:/Users/Someone/Desktop/Projects/spade-wt/x/build-ninja/film-a/p1.peak.log --from-save C:/Users/Someone/saves/hover.save "
+        "--export-deliver C:/Users/Someone/raw --out C:/Users/Someone/x/build-ninja/film-a/p2 --cache-dir C:/Users/Someone/cache --window 0.2:0.235";
+    const std::string shown = web::command_in_words(command, web::default_drone());
+    EXPECT_EQ(shown.find("Someone"), std::string::npos) << shown;
+    EXPECT_EQ(shown.find("C:/"), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--peak-log build-ninja/film-a/p1.peak.log "), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--cloud-range-from build-ninja/film-a/p1.peak.log "), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--from-save hover.save "), std::string::npos) << "outside build-ninja/: the file's own name: " << shown;
+    EXPECT_NE(shown.find("--export-deliver raw "), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--window 0.2:0.235"), std::string::npos) << "the rest is as given: " << shown;
+    EXPECT_EQ(web::command_in_words("flow_movie --peak-log", web::default_drone()), "flow_movie --peak-log") << "a flag with no value is left alone";
+}
+
 // --cache-dir DIR (a still redrawn from a frame someone else's run wrote, as Physics' 2 mm frame): the web run reads DIR instead of its
 // own cache folder and must never simulate or write there. So it is refused unless the run is a still-only redraw of a named still
 // (--web-still, --still-frame N) whose frame file is already in DIR; each missing piece is named.
