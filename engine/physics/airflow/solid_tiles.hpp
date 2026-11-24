@@ -46,6 +46,8 @@ struct SolidTileMap {
     uint32_t slots = 0;
 
     // The host mirror of the accessor the shaders will use: face (i, j, k) of component c (0 = u, 1 = v, 2 = w), in that component's own face index.
+    // UNDEFINED OUTSIDE THE GRID: a face past the component's last plane indexes the directory out of range. No bounds check, on purpose: the shaders will read the
+    // same way, and every caller already holds a face of the grid (Physics' review of the packer, 2026-11-23).
     [[nodiscard]] SolidFaceValue face(uint32_t c, uint32_t i, uint32_t j, uint32_t k) const noexcept;
 
     // The bytes a device would hold for this packing: 17 B a face of every allocated slot, plus 4 B a directory entry.
