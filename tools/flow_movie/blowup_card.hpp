@@ -100,6 +100,22 @@ inline constexpr double kBlowupCardMaxHoldSeconds = 60.0;
     return pages;
 }
 
+// WHICH PAGES OPEN THE FILM (Oversight via the lead, 2026-11-24: 99 s of text before 20 s of picture is too much): by default the parameters pages only; the record's pages (its full text goes in the
+// film's caption instead) stay writable by --card and open the film with --open-pages all. Indices into blowup_opening_pages(h, facts), in order.
+[[nodiscard]] inline std::vector<std::size_t> blowup_pages_to_open(double h, bool all) {
+    const std::size_t record = blowup_record_pages(h).size();
+    std::vector<std::size_t> open;
+    for (std::size_t i = all ? 0u : record; i < record + 2u; ++i) open.push_back(i);
+    return open;
+}
+// The frames the opening takes at `fps`: each selected page at its own hold.
+[[nodiscard]] inline uint32_t blowup_open_frames(double h, const BlowupCardFacts& facts, bool all, uint32_t fps) {
+    const std::vector<std::string> pages = blowup_opening_pages(h, facts);
+    uint32_t frames = 0;
+    for (const std::size_t i : blowup_pages_to_open(h, all)) frames += static_cast<uint32_t>(std::lround(blowup_card_hold_seconds(pages[i]) * static_cast<double>(fps)));
+    return frames;
+}
+
 // The scaling line under the card (the record's "On-screen readout and scaling line": its two sentences on one line, separated by a space); a test reads the record and pins it.
 inline constexpr const char* kBlowupScalingLine = "Streamlines of each frame's instant, coloured by angular velocity u_theta / r on one fixed log scale for the whole film. Numbers: the blowup_viz field library.";
 

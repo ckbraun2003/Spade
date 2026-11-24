@@ -289,3 +289,21 @@ TEST(FlowMovieBlowupCard, TheRecordsCardIsSplitByParagraphAndEveryPageIsHeldForI
     }
     EXPECT_EQ(total, 30.0 + 32.0 + 16.0 + 21.0) << "83 + 90 words and the two parameters pages: the card sequence's seconds at h = 0.005 (the join's frame check is these times the fps)";
 }
+
+TEST(FlowMovieBlowupCard, TheJoinedFilmOpensWithTheParametersPagesByDefaultAndWithTheRecordsPagesToo) {
+    flow_movie::BlowupCardFacts facts;
+    facts.sheet_seeds = 150;
+    facts.core_seeds = 110;
+    using Indices = std::vector<std::size_t>;
+    EXPECT_EQ(flow_movie::blowup_pages_to_open(0.005, false), (Indices{2, 3})) << "the two parameters pages follow the record's two";
+    EXPECT_EQ(flow_movie::blowup_pages_to_open(0.005, true), (Indices{0, 1, 2, 3}));
+    EXPECT_EQ(flow_movie::blowup_pages_to_open(0.3, false), (Indices{3, 4})) << "above the bound the stretch label is a third record page";
+    EXPECT_EQ(flow_movie::blowup_pages_to_open(0.3, true), (Indices{0, 1, 2, 3, 4}));
+    // the frames the opening takes: the parameters pages (16 s + 21 s) by default; all four (30 + 32 + 16 + 21 s) with the record's
+    EXPECT_EQ(flow_movie::blowup_open_frames(0.005, facts, false, 30), (16u + 21u) * 30u);
+    EXPECT_EQ(flow_movie::blowup_open_frames(0.005, facts, true, 30), (30u + 32u + 16u + 21u) * 30u);
+    EXPECT_EQ(flow_movie::blowup_open_frames(0.005, facts, false, 30) + 600u, 1710u) << "the full film's frame check: 600 frames + 37 s of pages at 30 fps";
+    // and the held seconds of every selected page are the rule's, not a constant
+    const std::vector<std::string> pages = flow_movie::blowup_opening_pages(0.005, facts);
+    for (const std::size_t i : flow_movie::blowup_pages_to_open(0.005, false)) EXPECT_GE(flow_movie::blowup_card_hold_seconds(pages[i]), static_cast<double>(flow_movie::blowup_word_count(pages[i])) / 3.0 + 2.0);
+}
