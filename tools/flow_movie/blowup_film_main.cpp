@@ -57,8 +57,10 @@ struct Options {
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
     uint32_t seeds = 90;       // --seeds N: the paths drawn
     double turns = 3.0;        // --turns T: the most turns about the axis each way a path makes
-    double ribbon_px = 20.0;   // --ribbon-px P: the widest ribbon at 1080 rows
-    uint32_t ssaa = 3;         // --ssaa N: the picture is drawn N x N times as large and averaged down (smooth thin strands); 1 for none
+    double ribbon_px = 30.0;   // --ribbon-px P: the widest ribbon at 1080 rows
+    double tube_lift = 0.02;   // --tube-lift F: each tube layer is lifted toward the eye by F of the paths' radius (a diagnostic)
+    uint32_t tube_layers = 3;  // --tube-layers N: 1 the body alone, 2 rim and body, 3 with the highlight (a diagnostic)
+    uint32_t ssaa = 2;         // --ssaa N: the picture is drawn N x N times as large and averaged down (smooth thin strands); 1 for none
     bool golden_seeds = false; // --seeds N: the golden-ratio seeds (N of them) instead of the rings
     double elevation = 18.0;   // --elevation E: the camera's degrees above the mid-plane
     bool volume_look = false;  // --volume-look: the earlier look (a sampled volume's Q-iso tubes) in place of the paths
@@ -106,7 +108,7 @@ struct Options {
         const std::vector<flow_movie::Path> paths = flow_movie::blowup_paths(field, tau, path_options);
         const flow_movie::OmegaScale scale = o.frame_colour ? flow_movie::frame_omega_scale(paths) : fixed;
         const flow_movie::PathExtent extent = flow_movie::paths_extent(paths, zoom);
-        const float distance = flow_movie::camera_distance_for_extent(extent, probe.fov_y_radians, aspect, flow_movie::kBlowupPathsMargin);
+        const float distance = flow_movie::camera_distance_for_extent(flow_movie::view_extent(extent, o.elevation), probe.fov_y_radians, aspect, flow_movie::kBlowupPathsMargin);
         const float radius = static_cast<float>(std::hypot(extent.horizontal, extent.vertical));
         spade::render::RenderScene scene;
         scene.lighting.sky_zenith = glm::vec3(1.0f);
@@ -118,7 +120,8 @@ struct Options {
         look.eye = camera.position;
         look.depth_near = std::max(distance - radius, 0.0f);
         look.depth_far = distance + radius;
-        look.lift = 0.002f * radius;
+        look.lift = static_cast<float>(o.tube_lift) * radius;
+        look.layers = o.tube_layers;
         scene.flow_polylines = flow_movie::tube_polylines(paths, scale, zoom, look);
         for (spade::render::FlowPolyline& line : flow_movie::axis_polylines(1.04f * static_cast<float>(extent.vertical), 1.04f * static_cast<float>(extent.vertical), 0.08f * static_cast<float>(extent.vertical))) scene.flow_polylines.push_back(std::move(line));
         const auto t1 = std::chrono::steady_clock::now();
@@ -199,6 +202,11 @@ int main(int argc, char** argv) {
         } else if (arg == "--seeds" && value(v)) {
             o.seeds = static_cast<uint32_t>(v);
             o.golden_seeds = true;
+        } else if (arg == "--tube-lift" && value(v)) {
+            o.tube_lift = v;
+        } else if (arg == "--tube-layers" && value(v)) {
+            if (v < 1.0 || v > 3.0) return usage("--tube-layers wants 1 to 3");
+            o.tube_layers = static_cast<uint32_t>(v);
         } else if (arg == "--ssaa" && value(v)) {
             if (v < 1.0 || v > 4.0) return usage("--ssaa wants 1 to 4");
             o.ssaa = static_cast<uint32_t>(v);

@@ -224,6 +224,18 @@ TEST(FlowMovieBlowupPaths, TheExtentAndTheCameraDistanceFitBothTheHeightAndTheWi
     }
 }
 
+TEST(FlowMovieBlowupPaths, AnElevatedCameraSeesTheTopCoilsRimAboveTheirHeightAndTheFitKeepsItInside) {
+    const flow_movie::PathExtent e{2.0, 3.0};
+    EXPECT_NEAR(flow_movie::view_extent(e, 0.0).vertical, 3.0, 1.0e-12);
+    EXPECT_NEAR(flow_movie::view_extent(e, 90.0).vertical, 2.0, 1.0e-9) << "from straight above, the height is the radius";
+    EXPECT_NEAR(flow_movie::view_extent(e, 18.0).vertical, 3.0 * std::cos(18.0 * 3.141592653589793 / 180.0) + 2.0 * std::sin(18.0 * 3.141592653589793 / 180.0), 1.0e-12);
+    EXPECT_GT(flow_movie::view_extent(e, 18.0).vertical, 3.0 * 0.95 + 0.6) << "the 2.0-wide body adds 0.62 to the height at 18 degrees";
+    EXPECT_EQ(flow_movie::view_extent(e, 18.0).horizontal, 2.0);
+    const float tight = flow_movie::camera_distance_for_extent(flow_movie::view_extent(e, 18.0), 1.0f, 1.9f, 0.1f);
+    const float loose = flow_movie::camera_distance_for_extent(e, 1.0f, 1.9f, 0.1f);
+    EXPECT_GT(tight, loose) << "an elevated view needs the camera farther back to keep the top coils in the picture";
+}
+
 TEST(FlowMovieBlowupPaths, ATubeIsDarkestAlongTheLightAndBrightestAcrossIt) {
     const glm::vec3 light = glm::normalize(glm::vec3(0.3f, 0.8f, 0.5f));
     EXPECT_NEAR(flow_movie::tube_shade(light, light), 0.55f, 1.0e-5f);
@@ -334,6 +346,33 @@ TEST(FlowMovieBlowupPaths, ATubeIsThreeStackedLayersRimBodyHighlightEachTaperedA
         EXPECT_FALSE(l.aa) << "hard edges, the picture is supersampled: overlapping soft capsule edges bead a strand at every joint";
     }
     EXPECT_LT(lines[0].width_px, 0.5f * lines[mid].width_px) << "the layers taper toward the ends, as the ribbons do";
+}
+
+TEST(FlowMovieBlowupPaths, ATubeWiderThanTheRenderersLimitIsClampedToIt) {
+    // 30 px ribbons drawn 3x as large for supersampling ask for 90 px; the polyline pass refuses more than 64 ("the width is not 0 or 0.5 to 64 pixels")
+    const flow_movie::OmegaScale scale{1.0, 100.0};
+    const std::vector<flow_movie::Path> paths = {straight_path({-1.0, 0.0, 0.0}, {0.07, 0.0, 0.0}, 1.2)};
+    flow_movie::TubeLook look;
+    look.max_px = 90.0f;
+    for (const auto& line : flow_movie::tube_polylines(paths, scale, 1.0, look)) {
+        EXPECT_LE(line.width_px, 64.0f);
+        EXPECT_GE(line.width_px, 0.5f);
+    }
+}
+
+TEST(FlowMovieBlowupPaths, ATubesLayerCountCanBeCutToTheBodyAloneOrRimAndBody) {
+    const flow_movie::OmegaScale scale{1.0, 100.0};
+    const std::vector<flow_movie::Path> paths = {straight_path({-1.0, 0.0, 0.0}, {0.07, 0.0, 0.0}, 10.0)};
+    flow_movie::TubeLook look;
+    for (const uint32_t layers : {1u, 2u, 3u}) {
+        look.layers = layers;
+        EXPECT_EQ(flow_movie::tube_polylines(paths, scale, 1.0, look).size(), layers * flow_movie::kBlowupTaperPieces) << layers;
+    }
+    look.layers = 1;
+    const auto body = flow_movie::tube_polylines(paths, scale, 1.0, look);
+    look.layers = 3;
+    const auto all = flow_movie::tube_polylines(paths, scale, 1.0, look);
+    EXPECT_EQ(body[flow_movie::kBlowupTaperPieces / 2].width_px, all[flow_movie::kBlowupTaperPieces + flow_movie::kBlowupTaperPieces / 2].width_px) << "the body alone is the body layer";
 }
 
 TEST(FlowMovieBlowupPaths, TheFastRotatingStrandsAreThinnerAndTheFarOnesFadeTowardWhite) {

@@ -237,6 +237,12 @@ struct PathExtent {
     return e;
 }
 
+// What a camera `elevation_degrees` above the mid-plane sees of that body: its horizontal reach is the same; its vertical reach grows to |y| cos(e) + r sin(e), the near rim of the top coils rising above their height.
+[[nodiscard]] inline PathExtent view_extent(const PathExtent& e, double elevation_degrees) {
+    const double rad = elevation_degrees * 3.141592653589793 / 180.0;
+    return PathExtent{e.horizontal, e.vertical * std::cos(rad) + e.horizontal * std::sin(rad)};
+}
+
 // The camera distance at which a body of these half-extents, centred on the target, fits a picture of this vertical field of view and aspect (width / height), with `margin` (a fraction) clear on every side.
 [[nodiscard]] inline float camera_distance_for_extent(const PathExtent& e, float fov_y_radians, float aspect, float margin) {
     const double keep = 1.0 - static_cast<double>(margin);
@@ -310,6 +316,7 @@ struct TubeLook {
     float depth_far = 15.0f;
     float lift = 0.0f;                 // world metres toward the eye per layer
     glm::vec3 light = glm::normalize(glm::vec3(-0.4f, 0.7f, 0.6f));
+    uint32_t layers = 3;  // 3: rim, body, highlight; 2: rim, body; 1: the body alone (a diagnostic: --tube-layers)
 };
 inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, body, highlight, as shares of the strand's width
 
@@ -324,6 +331,8 @@ inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, 
         const double unit = omega_unit(path.omega[n / 2u], scale);
         const float widest = look.max_px * static_cast<float>(1.0 - 0.5 * unit) * (0.85f + 0.15f * static_cast<float>(std::fmod(static_cast<double>(i) * 0.6180339887498949, 1.0)));
         for (uint32_t layer = 0; layer < 3u; ++layer) {
+            if (look.layers < 3u && layer == 2u) continue;
+            if (look.layers < 2u && layer == 0u) continue;
             for (uint32_t piece = 0; piece < kBlowupTaperPieces; ++piece) {
                 const std::size_t first = piece * (n - 1u) / kBlowupTaperPieces, last = (piece + 1u) * (n - 1u) / kBlowupTaperPieces;
                 if (last <= first) continue;
@@ -349,7 +358,7 @@ inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, 
                     line.points.push_back(p + view * (look.lift * static_cast<float>(layer)));
                     line.colours.push_back(colour);
                 }
-                line.width_px = ribbon_width((piece + 0.5) / kBlowupTaperPieces, widest * kBlowupTubeLayerWidth[layer]);
+                line.width_px = std::min(ribbon_width((piece + 0.5) / kBlowupTaperPieces, widest * kBlowupTubeLayerWidth[layer]), 64.0f);  // the renderer draws 0.5 to 64 px
                 line.shading = spade::render::LineShading::gradient;
                 line.aa = false;  // hard edges: the soft edges of overlapping capsules add up at every joint of a strand and bead it; the picture is supersampled instead
                 lines.push_back(std::move(line));
