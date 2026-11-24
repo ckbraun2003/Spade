@@ -2,7 +2,7 @@
 //
 // tests/test_imu_hover.cpp is the STEADY HOVER check (a quad held in trim: the emitted mean equals the true mean to 1e-6). This is NOT a hover. A free X500 cannot
 // hold one without an attitude controller: its centre of mass sits 4 mm off the thrust axis and the rotors' inflow factor falls as it sinks, so commanded at the
-// quarter-weight speed (the kit's k_T gives 567 rad/s; 5450 rpm is 571) it tumbles and sinks, and the run's mean specific force is a fraction of g (printed below).
+// quarter-weight speed (the kit's k_T gives 567 rad/s; 5450 rpm is 571) it tumbles and sinks: the run starts near g, its mean specific force over the 2 s is 7.1 m/s^2 and the last sample's is 0.55 (both printed).
 // What it IS: a moving flight on the real plant, with every part of the sensor path the kit has (tools/flow_movie/data/x500/x500.model.yaml: four rotors with their
 // time constants, the kit's mass and inertia, the IMU mount tilted 5.4 degrees, the mount's lever arm). The model's own IMU is at rate_divider 1, where a sample
 // is the substep's own value and the mean changes nothing, so the test sets the mount to rate_divider 8, the divider where an impact or a ripple can alias.
