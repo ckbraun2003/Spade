@@ -2038,6 +2038,8 @@ struct Options {
     bool drop_cache = false;  // --drop-cache: a LiveRun film's cache goes after its render
     bool simulate_only = false;
     float cloud_peak = 0.0f;  // the clip's largest vorticity, set by run_web for --fixed-cloud-range (0: each frame's own)
+    std::string peak_log;          // --peak-log FILE: pass 1 of a two-pass streamed cloud film writes each frame's header vorticity maximum here (O258)
+    std::string cloud_range_from;  // --cloud-range-from FILE: pass 2 takes the cloud's range from that log's largest and checks every frame's own maximum against it, bit for bit
     bool fixed_cloud_range = false;  // --fixed-cloud-range: the cloud's top is a share of the clip's largest vorticity (from the cache's headers), the same in every frame (O144)
     bool from_cache = false;  // --from-cache: draw the film from the frames already in the cache folder (a --simulate-only run's, kept); never solve (O144)
     bool cpu = false;  // stills on the CPU renderer instead of GL
@@ -2943,6 +2945,40 @@ struct WebFilming {
             return 2;
         }
     }
+    std::vector<float> peak_log;                // --cloud-range-from: the first pass's maximum of every frame
+    std::shared_ptr<std::ofstream> peak_out;     // --peak-log: the file pass 1 writes
+    if (const std::string why = web::peak_log_refusal(!opt.peak_log.empty(), !opt.cloud_range_from.empty(), opt.nasa_cloud, opt.stream, opt.fixed_cloud_range); !why.empty()) {
+        std::fprintf(stderr, "flow_movie: %s\n", why.c_str());
+        return 2;
+    }
+    if (!opt.peak_log.empty()) {
+        peak_out = std::make_shared<std::ofstream>(opt.peak_log, std::ios::binary | std::ios::trunc);
+        if (!*peak_out) {
+            std::fprintf(stderr, "flow_movie: --peak-log: cannot write %s\n", opt.peak_log.c_str());
+            return 2;
+        }
+    }
+    if (!opt.cloud_range_from.empty()) {
+        std::ifstream in(opt.cloud_range_from, std::ios::binary);
+        if (!in) {
+            std::fprintf(stderr, "flow_movie: --cloud-range-from: cannot read %s\n", opt.cloud_range_from.c_str());
+            return 2;
+        }
+        std::ostringstream text;
+        text << in.rdbuf();
+        if (const std::string why = web::parse_peak_log(text.str(), plan.frames, peak_log); !why.empty()) {
+            std::fprintf(stderr, "flow_movie: --cloud-range-from %s: %s\n", opt.cloud_range_from.c_str(), why.c_str());
+            return 2;
+        }
+        const float peak = web::peak_log_largest(peak_log);
+        opt.cloud_peak = peak;
+        plan.nasa->vorticity_peak = peak;
+        film = web_film(*clip, *group, plan);  // the views took the look before the log was read: build them again with the range
+        if (!film) return fail(film.error());
+        film->role_materials = drone != &web::default_drone();
+        std::printf("flow_movie: web %s: the cloud's range is fixed for the clip from %s: its largest vorticity over the %u frames is %.0f per second; every frame is checked against the log\n", opt.web_id.c_str(),
+                    opt.cloud_range_from.c_str(), plan.frames, static_cast<double>(peak));
+    }
     if (opt.fixed_cloud_range) {
         if (const std::string why = web::fixed_cloud_range_refusal(true, opt.nasa_cloud || opt.pressure_colour, opt.stream, opt.simulate_only, opt.web_still_only || opt.from_cache, cached_frames(cache), plan.frames);
             !why.empty()) {
@@ -3025,6 +3061,19 @@ struct WebFilming {
         hooks->last_frame = stream_plan.last_frame();
         hooks->wanted = [&stream_plan](uint32_t k) { return stream_plan.needed(k); };
         hooks->after = [&](uint32_t k, const FrameLog&) -> spade::Result<void> {
+            if (peak_out || !peak_log.empty()) {  // the two-pass cloud film: this frame's header maximum, written (pass 1) or checked against pass 1's (pass 2)
+                if (!stream_plan.needed(k)) {
+                    return std::unexpected(spade::Error{spade::Code::internal, "frame " + std::to_string(k) + " is solved but not kept: the peak log needs every frame's header"});
+                }
+                const auto got = frame_header_max(cache, k, spade::kFlowVorticity);
+                if (!got) return std::unexpected(got.error());
+                if (peak_out) {
+                    *peak_out << web::peak_log_line(k, *got) << '\n';
+                    peak_out->flush();
+                } else if (const std::string why = web::peak_mismatch(peak_log, k, *got); !why.empty()) {
+                    return std::unexpected(spade::Error{spade::Code::internal, why});
+                }
+            }
             if (stream_plan.needed(k)) {
                 std::error_code size_ec;
                 const uintmax_t bytes = fs::file_size(frame_file(cache, k), size_ec);
@@ -3376,6 +3425,10 @@ int main(int argc, char** argv) {
             opt.from_cache = true;
         } else if (arg == "--fixed-cloud-range") {
             opt.fixed_cloud_range = true;
+        } else if (arg == "--peak-log") {
+            opt.peak_log = value();
+        } else if (arg == "--cloud-range-from") {
+            opt.cloud_range_from = value();
         } else if (arg == "--budget-seconds") {
             opt.budget_seconds = std::atof(value().c_str());
         } else if (arg == "--frame-budget") {
