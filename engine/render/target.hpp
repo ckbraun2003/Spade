@@ -216,6 +216,9 @@ struct RenderOptions {
     //     (the one-pixel line) stays one pixel; a scaled width over 64 px is refused by name.
     uint32_t slot = 0;
     float ui_scale = 1.0f;
+    // H1: the layers this render draws, one bit a layer 0 to 31 (HudElement::layer; layer 0 is the ground grid). The host sets it in the options of the next call, one call being one camera
+    // slot, so there is no renderer state. All bits (the default) draw everything, as before.
+    uint32_t layer_mask = 0xFFFFFFFFu;
 };
 
 // invalid_argument, by name: a slot of 32 or more, a ui_scale that is not finite or not 0.25 to 8.
