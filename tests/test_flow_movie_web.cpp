@@ -684,6 +684,22 @@ TEST(FlowMovieWeb, TheVorticityCloudStreamsAWindow) {
     EXPECT_NE(preview.find("particle"), std::string::npos) << preview;
 }
 
+// O158: the FPV tubes film is a --window run (the window 0.200 to 0.235 s) that streams, and its main layer is the --q-surfaces tubes in the pressure colour (--pressure-colour), not the
+// cloud. nasa_refusal let a streamed --window run through for the cloud only, so the film as planned was refused ('--q-surfaces is not for a --window run'). The tubes stream a window too;
+// the Q surfaces on their own still do not.
+TEST(FlowMovieWeb, ThePressureColouredTubesStreamAWindowAsTheCloudDoes) {
+    // nasa_refusal(s2_or_s8, window, still_redraw, stream, particles, particles_preview, cloud, tubes)
+    EXPECT_EQ(web::nasa_refusal(true, true, false, true, false, false, false, /*tubes=*/true), "") << "the streamed tubes film: window, stream, tubes";
+    EXPECT_EQ(web::nasa_refusal(true, false, false, true, false, false, false, true), "") << "a streamed run of the group's own window";
+    const std::string no_stream = web::nasa_refusal(true, true, false, false, false, false, false, true);
+    EXPECT_NE(no_stream.find("--window"), std::string::npos) << "a window needs the stream for the tubes too: " << no_stream;
+    EXPECT_NE(no_stream.find("--stream"), std::string::npos) << no_stream;
+    const std::string plain = web::nasa_refusal(true, true, false, true, false, false, false, false);
+    EXPECT_NE(plain.find("--vorticity-cloud"), std::string::npos) << "the Q surfaces without --pressure-colour still do not stream a window: " << plain;
+    const std::string points = web::nasa_refusal(true, true, false, true, true, false, false, true);
+    EXPECT_NE(points.find("particle"), std::string::npos) << "the tubes and the points are different looks: " << points;
+}
+
 // The caption of a vorticity-cloud film says what the colour is: vorticity (the local spin of the air), blue low to magenta high, never "relative speed" or the
 // speed film's "Relative speed of the wake"; the stand-in sentence stays; and a film without --vorticity-cloud keeps its words.
 TEST(FlowMovieWeb, TheCloudFilmsCaptionSaysVorticityNotSpeed) {
