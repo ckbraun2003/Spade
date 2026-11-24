@@ -2951,12 +2951,16 @@ struct WebFilming {
         std::fprintf(stderr, "flow_movie: %s\n", why.c_str());
         return 2;
     }
+    const std::string_view peak_channel_name = web::peak_log_channel(opt.pressure_colour);  // the tubes' levels follow q_hat, the cloud's range vorticity
+    const uint32_t peak_channel = opt.pressure_colour ? spade::kFlowQHat : spade::kFlowVorticity;
     if (!opt.peak_log.empty()) {
         peak_out = std::make_shared<std::ofstream>(opt.peak_log, std::ios::binary | std::ios::trunc);
         if (!*peak_out) {
             std::fprintf(stderr, "flow_movie: --peak-log: cannot write %s\n", opt.peak_log.c_str());
             return 2;
         }
+        *peak_out << web::peak_log_header(peak_channel_name) << '\n';
+        peak_out->flush();
     }
     if (!opt.cloud_range_from.empty()) {
         std::ifstream in(opt.cloud_range_from, std::ios::binary);
@@ -2966,18 +2970,28 @@ struct WebFilming {
         }
         std::ostringstream text;
         text << in.rdbuf();
-        if (const std::string why = web::parse_peak_log(text.str(), plan.frames, web::peak_log_channel(opt.pressure_colour), peak_log); !why.empty()) {
+        if (const std::string why = web::parse_peak_log(text.str(), plan.frames, peak_channel_name, peak_log); !why.empty()) {
             std::fprintf(stderr, "flow_movie: --cloud-range-from %s: %s\n", opt.cloud_range_from.c_str(), why.c_str());
             return 2;
         }
         const float peak = web::peak_log_largest(peak_log);
-        opt.cloud_peak = peak;
-        plan.nasa->vorticity_peak = peak;
+        if (opt.pressure_colour) {
+            opt.tube_peak = peak;
+            plan.nasa->q_peak = peak;
+        } else {
+            opt.cloud_peak = peak;
+            plan.nasa->vorticity_peak = peak;
+        }
         film = web_film(*clip, *group, plan);  // the views took the look before the log was read: build them again with the range
         if (!film) return fail(film.error());
         film->role_materials = drone != &web::default_drone();
-        std::printf("flow_movie: web %s: the cloud's range is fixed for the clip from %s: its largest vorticity over the %u frames is %.0f per second; every frame is checked against the log\n", opt.web_id.c_str(),
-                    opt.cloud_range_from.c_str(), plan.frames, static_cast<double>(peak));
+        if (opt.pressure_colour) {
+            std::printf("flow_movie: web %s: the tubes' levels are fixed for the clip from %s: its largest q_hat over the %u frames is %g; every frame is checked against the log\n", opt.web_id.c_str(),
+                        opt.cloud_range_from.c_str(), plan.frames, static_cast<double>(peak));
+        } else {
+            std::printf("flow_movie: web %s: the cloud's range is fixed for the clip from %s: its largest vorticity over the %u frames is %.0f per second; every frame is checked against the log\n", opt.web_id.c_str(),
+                        opt.cloud_range_from.c_str(), plan.frames, static_cast<double>(peak));
+        }
     }
     if (opt.fixed_cloud_range) {
         if (const std::string why = web::fixed_cloud_range_refusal(true, opt.nasa_cloud || opt.pressure_colour, opt.stream, opt.simulate_only, opt.web_still_only || opt.from_cache, cached_frames(cache), plan.frames);
@@ -3065,12 +3079,12 @@ struct WebFilming {
                 if (!stream_plan.needed(k)) {
                     return std::unexpected(spade::Error{spade::Code::internal, "frame " + std::to_string(k) + " is solved but not kept: the peak log needs every frame's header"});
                 }
-                const auto got = frame_header_max(cache, k, spade::kFlowVorticity);
+                const auto got = frame_header_max(cache, k, peak_channel);
                 if (!got) return std::unexpected(got.error());
                 if (peak_out) {
                     *peak_out << web::peak_log_line(k, *got) << '\n';
                     peak_out->flush();
-                } else if (const std::string why = web::peak_mismatch(peak_log, k, web::peak_log_channel(opt.pressure_colour), *got); !why.empty()) {
+                } else if (const std::string why = web::peak_mismatch(peak_log, k, peak_channel_name, *got); !why.empty()) {
                     return std::unexpected(spade::Error{spade::Code::internal, why});
                 }
             }
