@@ -635,8 +635,10 @@ struct Drone {
             command.replace(start, end - start, word);
         }
     }
-    // --out and --cache-dir name this box's folders: shown from build-ninja/ on, else by the folder's own name, so a caption carries no user path.
-    for (const std::string_view flag : {std::string_view("--out"), std::string_view("--cache-dir")}) {
+    // Every flag that names a file or folder of this box (--out and --cache-dir, and since O268 --peak-log, --cloud-range-from, --from-save and --export-deliver) is shown from build-ninja/ on,
+    // else by the file's or folder's own name, so a caption carries no user path.
+    for (const std::string_view flag : {std::string_view("--out"), std::string_view("--cache-dir"), std::string_view("--peak-log"), std::string_view("--cloud-range-from"),
+                                        std::string_view("--from-save"), std::string_view("--export-deliver")}) {
         const std::string key = std::string(flag) + " ";
         for (std::size_t at = command.find(key); at != std::string::npos; at = command.find(key, at + key.size())) {
             if (at != 0 && command[at - 1] != ' ') continue;
