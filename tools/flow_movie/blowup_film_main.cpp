@@ -57,7 +57,9 @@ struct Options {
     bool stats = false;        // --stats: no film; the sampled frames' ranges, for choosing the colour range and the iso levels
     uint32_t seeds = 90;       // --seeds N: the paths drawn
     double turns = 3.0;        // --turns T: the most turns about the axis each way a path makes
-    double ribbon_px = 12.0;   // --ribbon-px P: the widest ribbon at 1080 rows
+    double ribbon_px = 20.0;   // --ribbon-px P: the widest ribbon at 1080 rows
+    uint32_t ssaa = 3;         // --ssaa N: the picture is drawn N x N times as large and averaged down (smooth thin strands); 1 for none
+    bool golden_seeds = false; // --seeds N: the golden-ratio seeds (N of them) instead of the rings
     double elevation = 18.0;   // --elevation E: the camera's degrees above the mid-plane
     bool volume_look = false;  // --volume-look: the earlier look (a sampled volume's Q-iso tubes) in place of the paths
     bool frame_colour = false; // --frame-colour: each frame's colour scale is its own Omega range, not the film's one fixed log scale
@@ -87,6 +89,7 @@ struct Options {
     const spade::blowup_viz::Field field{o.film.params};
     flow_movie::PathOptions path_options;
     path_options.seeds = o.seeds;
+    if (o.golden_seeds) path_options.rings.clear();
     path_options.max_turns = o.turns;
     const flow_movie::OmegaScale fixed = flow_movie::film_omega_scale(o.film, path_options);
     const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
@@ -109,15 +112,22 @@ struct Options {
         scene.lighting.sky_zenith = glm::vec3(1.0f);
         scene.lighting.sky_horizon = glm::vec3(1.0f);
         scene.bounds = spade::render::Aabb{.min = glm::vec3(-radius), .max = glm::vec3(radius)};
-        scene.flow_polylines = flow_movie::path_polylines(paths, scale, zoom, width_px);
+        const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, static_cast<float>(o.elevation));
+        flow_movie::TubeLook look;
+        look.max_px = width_px * static_cast<float>(o.ssaa);
+        look.eye = camera.position;
+        look.depth_near = std::max(distance - radius, 0.0f);
+        look.depth_far = distance + radius;
+        look.lift = 0.002f * radius;
+        scene.flow_polylines = flow_movie::tube_polylines(paths, scale, zoom, look);
         for (spade::render::FlowPolyline& line : flow_movie::axis_polylines(1.04f * static_cast<float>(extent.vertical), 1.04f * static_cast<float>(extent.vertical), 0.08f * static_cast<float>(extent.vertical))) scene.flow_polylines.push_back(std::move(line));
         const auto t1 = std::chrono::steady_clock::now();
-        const spade::render::Camera camera = flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, static_cast<float>(o.elevation));
         std::vector<uint8_t> picture;
         if (auto ok = stage.draw(scene, camera, picture); !ok) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
             return 1;
         }
+        if (o.ssaa > 1u) picture = flow_movie::box_downsample(picture, o.width * o.ssaa, picture_rows * o.ssaa, o.ssaa);
         const auto t2 = std::chrono::steady_clock::now();
         std::vector<uint8_t> frame = flow_movie::compose_frame(picture, o.width, picture_rows, o.height);
         if (frame.empty() || !flow_movie::dim_rect(frame, o.width, o.height, flow_movie::kBlowupReadoutPanel, 0.1f)) {
@@ -188,6 +198,10 @@ int main(int argc, char** argv) {
             o.stats = true;
         } else if (arg == "--seeds" && value(v)) {
             o.seeds = static_cast<uint32_t>(v);
+            o.golden_seeds = true;
+        } else if (arg == "--ssaa" && value(v)) {
+            if (v < 1.0 || v > 4.0) return usage("--ssaa wants 1 to 4");
+            o.ssaa = static_cast<uint32_t>(v);
         } else if (arg == "--turns" && value(v)) {
             o.turns = v;
         } else if (arg == "--ribbon-px" && value(v)) {
@@ -386,7 +400,8 @@ int main(int argc, char** argv) {
     // The picture is drawn above the card's band (blowup_captions.hpp), then padded with black to the frame.
     const uint32_t picture_rows = flow_movie::picture_height(o.height, o.film.params.h);
     if (picture_rows == 0u) return usage("the card does not fit in this frame height");
-    auto stage = flow_movie::GlStage::create(o.width, picture_rows);
+    const uint32_t ssaa = o.volume_look ? 1u : o.ssaa;
+    auto stage = flow_movie::GlStage::create(o.width * ssaa, picture_rows * ssaa);
     if (!stage) {
         std::fprintf(stderr, "spade_blowup_film: %s\n", stage.error().context.c_str());
         return stage.error().code == spade::Code::unavailable ? 77 : 1;

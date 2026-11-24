@@ -53,6 +53,7 @@ TEST(FlowMovieBlowupPaths, TheSeedsAreDeterministicInsideTheCoreAndEveryPathFoll
     const bv::Field field{bv::Params{}};
     flow_movie::PathOptions options;
     options.seeds = 24;
+    options.rings.clear();  // the golden-ratio seeds
     options.max_points = 1000000;  // no decimation: the tangent is the field's at every point
     for (const double tau : kTaus) {
         const auto a = flow_movie::blowup_paths(field, tau, options);
@@ -87,6 +88,7 @@ TEST(FlowMovieBlowupPaths, APathEndsAtTheAxialStopAfterAtMostTheTurnsAndKeepsAtM
     for (const double tau : kTaus) {
         flow_movie::PathOptions options;
         options.seeds = 120;
+        options.rings.clear();
         const auto paths = flow_movie::blowup_paths(field, tau, options);
         ASSERT_GE(paths.size(), 100u);
         const double stop = options.stop_z * field.extent(tau).core_half_height;
@@ -180,6 +182,7 @@ TEST(FlowMovieBlowupPaths, ASharedOfTheSeedsSitsNearTheAxisSoTheFastCoreHasHelic
     for (const double tau : kTaus) {
         flow_movie::PathOptions options;
         options.seeds = 100;
+        options.rings.clear();
         const auto paths = flow_movie::blowup_paths(field, tau, options);
         size_t near = 0;
         double fastest = 0.0, slowest = 1.0e300;
@@ -230,4 +233,137 @@ TEST(FlowMovieBlowupPaths, ATubeIsDarkestAlongTheLightAndBrightestAcrossIt) {
     const glm::vec3 slanted = glm::normalize(across + light);
     EXPECT_GT(flow_movie::tube_shade(slanted, light), 0.55f);
     EXPECT_LT(flow_movie::tube_shade(slanted, light), 1.0f);
+}
+
+// ---- iteration 3 (Oversight, Cameron O240): rings of seeds, a compact envelope, lit tubes ------------------------------------------------------------------------------------------------------
+
+TEST(FlowMovieBlowupPaths, TheDefaultSeedsAreRingsAtFixedRadiiAndHeightsWithEquallySpacedAzimuthsAndNoStrandLeavesTheEnvelope) {
+    const bv::Field field{bv::Params{}};
+    const std::vector<flow_movie::SeedRing> rings = flow_movie::default_rings();
+    ASSERT_GE(rings.size(), 10u);
+    size_t want = 0;
+    size_t inner = 0, outer = 0;
+    for (const auto& r : rings) {
+        EXPECT_GT(r.count, 1u);
+        EXPECT_LT(r.x, 3.0) << "inside X_v = 3, where the field has an inflow and an axial flow";
+        EXPECT_LT(std::fabs(r.eta), 0.5);
+        want += r.count;
+        (r.x < 0.5 ? inner : outer) += r.count;
+    }
+    EXPECT_GT(inner, outer / 2) << "the fast inner helices are the visual focus: they get a large share";
+    flow_movie::PathOptions options;
+    EXPECT_EQ(options.rings.size(), rings.size()) << "the rings are the default";
+    EXPECT_LE(options.stop_radius, 1.25) << "the envelope: a compact silhouette, no flyaway strands";
+    EXPECT_LE(options.stop_z, 1.35);
+    options.max_points = 1000000;  // no decimation: the seed is at path.seed
+    for (const double tau : kTaus) {
+        const auto paths = flow_movie::blowup_paths(field, tau, options);
+        ASSERT_EQ(paths.size(), want) << "tau " << tau << ": one strand to a seed";
+        std::vector<std::vector<double>> azimuths(rings.size());
+        for (const auto& path : paths) {
+            const glm::dvec3 p = path.points[path.seed];
+            const auto s = field.similarity(std::hypot(p.x, p.y), p.z, tau);
+            size_t which = rings.size();
+            for (size_t k = 0; k < rings.size(); ++k) {
+                if (std::fabs(s.x - rings[k].x) <= 1.0e-6 * (1.0 + rings[k].x) && std::fabs(s.eta - rings[k].eta) <= 1.0e-6) which = k;
+            }
+            ASSERT_LT(which, rings.size()) << "tau " << tau << ": every seed is on a ring (X " << s.x << ", eta " << s.eta << ")";
+            azimuths[which].push_back(std::atan2(p.y, p.x));
+            EXPECT_LE(std::hypot(p.x, p.y), 1.05 * options.stop_radius * field.extent(tau).core_radius) << "tau " << tau << ": inside the envelope";
+        }
+        for (size_t k = 0; k < rings.size(); ++k) {
+            ASSERT_EQ(azimuths[k].size(), rings[k].count) << "ring " << k;
+            std::sort(azimuths[k].begin(), azimuths[k].end());
+            for (size_t j = 0; j < azimuths[k].size(); ++j) {
+                const double next = j + 1 < azimuths[k].size() ? azimuths[k][j + 1] : azimuths[k][0] + 6.283185307179586;
+                EXPECT_NEAR(next - azimuths[k][j], 6.283185307179586 / rings[k].count, 1.0e-6) << "ring " << k << ": equal azimuths";
+            }
+        }
+        double widest = 0.0;
+        for (const auto& path : paths) {
+            for (const glm::dvec3& p : path.points) widest = std::max(widest, std::hypot(p.x, p.y));
+        }
+        EXPECT_LE(widest, 1.05 * 1.25 * field.extent(tau).core_radius) << "tau " << tau << ": no strand leaves the envelope";
+    }
+}
+
+namespace {
+
+[[nodiscard]] flow_movie::Path straight_path(const glm::dvec3& from, const glm::dvec3& step, double omega, size_t n = 30) {
+    flow_movie::Path path;
+    for (size_t k = 0; k < n; ++k) {
+        path.points.push_back(from + step * static_cast<double>(k));
+        path.omega.push_back(omega);
+    }
+    path.seed = n / 2;
+    return path;
+}
+
+[[nodiscard]] float brightness(const glm::vec3& c) { return c.x + c.y + c.z; }
+
+}  // namespace
+
+TEST(FlowMovieBlowupPaths, ATubeIsThreeStackedLayersRimBodyHighlightEachTaperedAndLiftedTowardTheEye) {
+    const flow_movie::OmegaScale scale{1.0, 100.0};
+    const std::vector<flow_movie::Path> paths = {straight_path({-1.0, 0.0, 0.0}, {0.07, 0.0, 0.0}, 10.0)};
+    flow_movie::TubeLook look;
+    look.lift = 0.01f;
+    const auto lines = flow_movie::tube_polylines(paths, scale, 1.0, look);
+    const size_t pieces = flow_movie::kBlowupTaperPieces;
+    ASSERT_EQ(lines.size(), 3u * pieces) << "rim, body and highlight, every layer in the same pieces";
+    const size_t mid = pieces / 2;
+    const auto& rim = lines[mid];
+    const auto& body = lines[pieces + mid];
+    const auto& high = lines[2u * pieces + mid];
+    EXPECT_GT(rim.width_px, body.width_px);
+    EXPECT_GT(body.width_px, high.width_px);
+    EXPECT_GT(high.width_px, 0.0f);
+    ASSERT_EQ(rim.points.size(), body.points.size());
+    const size_t m = body.points.size() / 2;
+    EXPECT_LT(brightness(rim.colours[m]), brightness(body.colours[m])) << "the rim is the dark edge";
+    EXPECT_GT(brightness(high.colours[m]), brightness(body.colours[m])) << "the highlight is the light on the tube's ridge";
+    const auto from_eye = [&](const spade::render::FlowPolyline& l) { return glm::length(look.eye - l.points[m]); };
+    EXPECT_LT(from_eye(body), from_eye(rim)) << "each layer is lifted toward the eye";
+    EXPECT_LT(from_eye(high), from_eye(body));
+    EXPECT_NEAR(from_eye(rim) - from_eye(body), look.lift, 1.0e-4f);
+    for (const auto& l : lines) {
+        EXPECT_EQ(l.points.size(), l.colours.size());
+        EXPECT_GE(l.width_px, 0.5f);
+        EXPECT_LE(l.width_px, 64.0f);
+        EXPECT_EQ(l.shading, spade::render::LineShading::gradient);
+        EXPECT_FALSE(l.aa) << "hard edges, the picture is supersampled: overlapping soft capsule edges bead a strand at every joint";
+    }
+    EXPECT_LT(lines[0].width_px, 0.5f * lines[mid].width_px) << "the layers taper toward the ends, as the ribbons do";
+}
+
+TEST(FlowMovieBlowupPaths, TheFastRotatingStrandsAreThinnerAndTheFarOnesFadeTowardWhite) {
+    const flow_movie::OmegaScale scale{1.0, 100.0};
+    flow_movie::TubeLook look;
+    const size_t pieces = flow_movie::kBlowupTaperPieces;
+    const auto body_mid = [&](const std::vector<flow_movie::Path>& paths) {
+        const auto lines = flow_movie::tube_polylines(paths, scale, 1.0, look);
+        return lines.at(pieces + pieces / 2);
+    };
+    const auto slow = body_mid({straight_path({-1.0, 0.0, 0.0}, {0.07, 0.0, 0.0}, 1.5)});
+    const auto fast = body_mid({straight_path({-1.0, 0.0, 0.0}, {0.07, 0.0, 0.0}, 80.0)});
+    EXPECT_LT(fast.width_px, 0.75f * slow.width_px) << "the fastest strands are the thinnest, the slowest the broadest";
+    // the paper's (x1, x2, z) is the engine's (x, -z, y): world z = -x2; the eye is at world z = 10
+    const auto near_body = body_mid({straight_path({-1.0, -5.0, 0.0}, {0.07, 0.0, 0.0}, 10.0)});  // world z = 5: 5 from the eye
+    const auto far_body = body_mid({straight_path({-1.0, 5.0, 0.0}, {0.07, 0.0, 0.0}, 10.0)});    // world z = -5: 15 from the eye
+    const size_t m = near_body.points.size() / 2;
+    const auto low = [](const glm::vec3& c) { return std::min(c.x, std::min(c.y, c.z)); };
+    EXPECT_GT(low(far_body.colours[m]), low(near_body.colours[m]) + 0.05f) << "a depth cue: farther is paler";
+}
+
+TEST(FlowMovieBlowupPaths, AFramesTubesStayInsideTheRenderersVertexBudget) {
+    const bv::Field field{bv::Params{}};
+    for (const double tau : kTaus) {
+        const auto paths = flow_movie::blowup_paths(field, tau);
+        const flow_movie::OmegaScale scale = flow_movie::frame_omega_scale(paths);
+        const auto lines = flow_movie::tube_polylines(paths, scale, field.extent(tau).core_radius, flow_movie::TubeLook{});
+        ASSERT_FALSE(lines.empty()) << "tau " << tau;
+        size_t vertices = 0;
+        for (const auto& l : lines) vertices += l.points.size();
+        EXPECT_LE(vertices, spade::render::kMaxFlowLineVertices) << "tau " << tau << ": three layers of every strand, joints included";
+    }
 }

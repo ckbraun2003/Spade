@@ -95,6 +95,27 @@ TEST(FlowMovieBlowupLayout, TheOpeningCardIsTheRecordsTwoSectionsTogetherWrapped
     }
 }
 
+TEST(FlowMovieBlowupLayout, ASupersampledPictureAveragesDownByTheBlockAndRefusesAWrongSize) {
+    // 4 x 2, n = 2: two blocks; the first holds 0, 100, 200, 255 in red, the second all 10
+    std::vector<uint8_t> big(4u * 2u * 4u, 0u);
+    const auto set = [&](uint32_t x, uint32_t y, uint8_t red) { big[(y * 4u + x) * 4u] = red; big[(y * 4u + x) * 4u + 3u] = 255u; };
+    set(0, 0, 0);
+    set(1, 0, 100);
+    set(0, 1, 200);
+    set(1, 1, 255);
+    for (uint32_t y = 0; y < 2u; ++y) {
+        for (uint32_t x = 2; x < 4u; ++x) set(x, y, 10);
+    }
+    const std::vector<uint8_t> small = flow_movie::box_downsample(big, 4u, 2u, 2u);
+    ASSERT_EQ(small.size(), 2u * 1u * 4u);
+    EXPECT_EQ(small[0], 139) << "(0 + 100 + 200 + 255) / 4 = 138.75, rounded";
+    EXPECT_EQ(small[3], 255);
+    EXPECT_EQ(small[4], 10);
+    EXPECT_EQ(flow_movie::box_downsample(big, 4u, 2u, 1u), big) << "n = 1 is the picture itself";
+    EXPECT_TRUE(flow_movie::box_downsample(big, 4u, 2u, 3u).empty()) << "3 does not divide 4 x 2";
+    EXPECT_TRUE(flow_movie::box_downsample(big, 4u, 3u, 2u).empty()) << "the size is not the picture's";
+}
+
 TEST(FlowMovieBlowupLayout, TheComposedFrameHasThePictureOnTopAndOpaqueBlackBelow) {
     const uint32_t w = 6, ph = 3, fh = 5;
     std::vector<uint8_t> picture(w * ph * 4u);

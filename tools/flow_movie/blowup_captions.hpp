@@ -107,6 +107,25 @@ inline constexpr uint32_t kBlowupBandGap = 10;  // black between the picture and
     return band < frame_height ? static_cast<uint32_t>(frame_height - band) : 0u;
 }
 
+// A picture drawn `n` times as wide and tall, averaged down n x n to its size (supersampling: smooth edges on the thin strands). RGBA8; empty when the picture is not a multiple of n.
+[[nodiscard]] inline std::vector<uint8_t> box_downsample(std::span<const uint8_t> picture, uint32_t width, uint32_t height, uint32_t n) {
+    if (n == 0u || width % n != 0u || height % n != 0u || picture.size() != std::size_t{width} * height * 4u) return {};
+    const uint32_t w = width / n, h = height / n;
+    std::vector<uint8_t> out(std::size_t{w} * h * 4u);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            for (uint32_t c = 0; c < 4u; ++c) {
+                uint32_t sum = 0;
+                for (uint32_t dy = 0; dy < n; ++dy) {
+                    for (uint32_t dx = 0; dx < n; ++dx) sum += picture[((std::size_t{y} * n + dy) * width + (std::size_t{x} * n + dx)) * 4u + c];
+                }
+                out[(std::size_t{y} * w + x) * 4u + c] = static_cast<uint8_t>((sum + n * n / 2u) / (n * n));
+            }
+        }
+    }
+    return out;
+}
+
 // The picture's rows on top of an opaque black band, `frame_height` rows in all; empty when the picture is not width x picture_height RGBA8 or the frame is shorter than the picture.
 [[nodiscard]] inline std::vector<uint8_t> compose_frame(std::span<const uint8_t> picture, uint32_t width, uint32_t picture_rows, uint32_t frame_height) {
     if (frame_height < picture_rows || picture.size() != std::size_t{width} * picture_rows * 4u) return {};

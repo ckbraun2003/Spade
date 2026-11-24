@@ -22,18 +22,39 @@
 
 namespace flow_movie {
 
+// ITERATION 3 (Oversight, Cameron O240): structured seeding. A RING of seeds sits at one X and one eta (similarity coordinates), `count` of them at equal azimuths, so the strands of a ring are one coherent bundle (the
+// figure's inner helices and outer sheets).
+struct SeedRing {
+    double x = 0.0;
+    double eta = 0.0;
+    uint32_t count = 0;
+};
+// The default layout: four inner radii (X < 0.5, the fast core: the figure's orange helices, the visual focus) at three heights, seven strands to a ring; four outer radii at four heights, four strands to a
+// ring (the figure's blue and teal sheets). 148 strands.
+[[nodiscard]] inline std::vector<SeedRing> default_rings() {
+    std::vector<SeedRing> rings;
+    for (const double x : {0.06, 0.14, 0.26, 0.42}) {
+        for (const double eta : {-0.25, 0.0, 0.25}) rings.push_back({x, eta, 7u});
+    }
+    for (const double x : {0.9, 1.5, 2.1, 2.7}) {
+        for (const double eta : {-0.35, -0.12, 0.12, 0.35}) rings.push_back({x, eta, 4u});
+    }
+    return rings;
+}
+
 struct PathOptions {
+    std::vector<SeedRing> rings = default_rings();  // empty: the golden-ratio seeds below (`seeds` of them); else exactly these rings
     uint32_t seeds = 90;          // the figure draws about 100 to 150 ribbons; fewer here so that each helix stays separate
     double x_max = 2.9;           // seeds lie at X in (0, x_max): inside the core (X_v = 3), where the field has an inflow and an axial flow
     double eta_max = 0.45;        // and at |eta| < eta_max: near the mid-plane, so the paths run out along the axis both ways
     double step = 0.02;           // the RK4 step in arc length, in units of the local sqrt(q)
     uint32_t max_steps = 60000;   // per direction
-    double stop_z = 1.5;          // a leg ends at |z| = stop_z core half-heights
-    double stop_radius = 1.5;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil)
+    double stop_z = 1.3;          // a leg ends at |z| = stop_z core half-heights (the envelope's height: a compact silhouette, no strand shoots away)
+    double stop_radius = 1.2;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil; the envelope's radius)
     double max_turns = 3.0;       // or after this many turns about the axis (each direction)
     double core_share = 0.35;     // this share of the seeds is placed at X in (0, core_x_max): the fast core gets helices of its own (orange in the figure)
     double core_x_max = 0.5;
-    uint32_t max_points = 1400;   // a path keeps at most this many points (render's line budget is 262144 vertices in all)
+    uint32_t max_points = 450;    // a path keeps at most this many points (render's line budget is 262144 vertices in all: 148 strands x 3 tube layers x 450 is 200,000)
 };
 
 struct Path {
@@ -78,15 +99,31 @@ namespace detail {
     const double r_stop = o.stop_radius * field.extent(tau).core_radius;
     const double golden = 0.6180339887498949;
     const double angle = 2.399963229728653;  // the golden angle, radians
+    // The seeds: (X, eta, azimuth) of each.
+    struct Seed {
+        double x, eta, phi;
+    };
+    std::vector<Seed> seeds;
+    if (o.rings.empty()) {
+        for (uint32_t i = 0; i < o.seeds; ++i) {
+            const double a = std::fmod((i + 0.5) * golden, 1.0), b = std::fmod((i + 0.5) * golden * golden + 0.37, 1.0);
+            const bool core = static_cast<double>(i % 20u) < o.core_share * 20.0;  // every 20 seeds, the first core_share of them are near the axis
+            seeds.push_back({(core ? o.core_x_max : o.x_max) * a, o.eta_max * (2.0 * b - 1.0), angle * i});
+        }
+    } else {
+        for (std::size_t ring = 0; ring < o.rings.size(); ++ring) {
+            for (uint32_t j = 0; j < o.rings[ring].count; ++j) {
+                seeds.push_back({o.rings[ring].x, o.rings[ring].eta, angle * static_cast<double>(ring) + 6.283185307179586 * j / o.rings[ring].count});
+            }
+        }
+    }
     std::vector<Path> paths;
-    for (uint32_t i = 0; i < o.seeds; ++i) {
-        const double a = std::fmod((i + 0.5) * golden, 1.0), b = std::fmod((i + 0.5) * golden * golden + 0.37, 1.0);
-        const bool core = static_cast<double>(i % 20u) < o.core_share * 20.0;  // every 20 seeds, the first core_share of them are near the axis
-        const double x = (core ? o.core_x_max : o.x_max) * a, eta = o.eta_max * (2.0 * b - 1.0);
+    for (const Seed& sd : seeds) {
+        const double x = sd.x, eta = sd.eta;
         const double q = tau / (1.0 - eta * eta);
         const double z = eta * std::pow(q, 0.5 - h);
         const double r = std::sqrt(2.0 * q * x);
-        const double phi = angle * i;
+        const double phi = sd.phi;
         const glm::dvec3 seed(r * std::cos(phi), r * std::sin(phi), z);
         Path path;
         std::vector<glm::dvec3> full;
@@ -134,10 +171,15 @@ inline constexpr glm::vec3 kBlowupTeal{0.15f, 0.78f, 0.80f};
 inline constexpr glm::vec3 kBlowupBlue{0.17f, 0.38f, 0.85f};
 inline constexpr glm::vec3 kBlowupOrange{0.96f, 0.63f, 0.25f};
 
-[[nodiscard]] inline glm::vec3 omega_colour(double omega, const OmegaScale& scale) {
+// Omega's place on the scale: 0 at lo, 1 at hi, on a log axis, clamped.
+[[nodiscard]] inline double omega_unit(double omega, const OmegaScale& scale) {
     const double span = std::log10(scale.hi) - std::log10(scale.lo);
-    double t = span > 0.0 && omega > 0.0 ? (std::log10(omega) - std::log10(scale.lo)) / span : 0.0;
-    t = std::min(std::max(t, 0.0), 1.0);
+    const double t = span > 0.0 && omega > 0.0 ? (std::log10(omega) - std::log10(scale.lo)) / span : 0.0;
+    return std::min(std::max(t, 0.0), 1.0);
+}
+
+[[nodiscard]] inline glm::vec3 omega_colour(double omega, const OmegaScale& scale) {
+    const double t = omega_unit(omega, scale);
     const float u = static_cast<float>(t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5);
     return t < 0.5 ? kBlowupTeal + (kBlowupBlue - kBlowupTeal) * u : kBlowupBlue + (kBlowupOrange - kBlowupBlue) * u;
 }
@@ -210,7 +252,7 @@ struct PathExtent {
 }
 
 // The clear fraction round the paths in the picture: the camera looks 18 degrees down, so the near coils are larger than the extent says, and a few long strands reach far.
-inline constexpr float kBlowupPathsMargin = 0.3f;
+inline constexpr float kBlowupPathsMargin = 0.12f;
 
 inline const glm::vec3 kBlowupLight = glm::normalize(glm::vec3(-0.4f, 0.7f, 0.6f));  // from the upper left, in front
 
@@ -252,6 +294,66 @@ inline constexpr uint32_t kBlowupTaperPieces = 9;
             line.width_px = ribbon_width((piece + 0.5) / kBlowupTaperPieces, widest);
             line.shading = spade::render::LineShading::gradient;
             lines.push_back(std::move(line));
+        }
+    }
+    return lines;
+}
+
+// ITERATION 3: lit tubes. Each path is drawn as three stacked layers (a dark rim, the body, a bright narrow highlight), each tapered like the ribbons, lifted a little toward the eye so the layers do not
+// fight in the depth test; fast-rotating strands are thinner; colours fade toward white with depth. The renderer's polylines are flat capsules with no lighting: a real lit tube (a cylinder normal from
+// the across-the-line coordinate, soft specular in the fragment shader) would be a shader change in the polyline pass; this builds the look from layers and per-vertex colour (diffuse and a Kajiya-Kay
+// highlight from the tangent) instead.
+struct TubeLook {
+    float max_px = 12.0f;
+    glm::vec3 eye{0.0f, 0.0f, 10.0f};  // world
+    float depth_near = 5.0f;           // distances from the eye of the nearest and farthest paths' points
+    float depth_far = 15.0f;
+    float lift = 0.0f;                 // world metres toward the eye per layer
+    glm::vec3 light = glm::normalize(glm::vec3(-0.4f, 0.7f, 0.6f));
+};
+inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, body, highlight, as shares of the strand's width
+
+[[nodiscard]] inline std::vector<spade::render::FlowPolyline> tube_polylines(const std::vector<Path>& paths, const OmegaScale& scale, double zoom, const TubeLook& look) {
+    const glm::vec3 white(1.0f);
+    const float depth_span = std::max(look.depth_far - look.depth_near, 1.0e-6f);
+    std::vector<spade::render::FlowPolyline> lines;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const Path& path = paths[i];
+        const std::size_t n = path.points.size();
+        if (n < 2u) continue;
+        const double unit = omega_unit(path.omega[n / 2u], scale);
+        const float widest = look.max_px * static_cast<float>(1.0 - 0.5 * unit) * (0.85f + 0.15f * static_cast<float>(std::fmod(static_cast<double>(i) * 0.6180339887498949, 1.0)));
+        for (uint32_t layer = 0; layer < 3u; ++layer) {
+            for (uint32_t piece = 0; piece < kBlowupTaperPieces; ++piece) {
+                const std::size_t first = piece * (n - 1u) / kBlowupTaperPieces, last = (piece + 1u) * (n - 1u) / kBlowupTaperPieces;
+                if (last <= first) continue;
+                spade::render::FlowPolyline line;
+                for (std::size_t k = first; k <= last; ++k) {
+                    const glm::vec3 p = blowup_world_point(path.points[k], zoom);
+                    const glm::vec3 tangent = blowup_world_point(path.points[std::min(k + 1u, n - 1u)], zoom) - blowup_world_point(path.points[k > 0u ? k - 1u : 0u], zoom);
+                    const glm::vec3 to_eye = look.eye - p;
+                    const float distance = glm::length(to_eye);
+                    const glm::vec3 view = distance > 0.0f ? to_eye / distance : glm::vec3(0.0f, 0.0f, 1.0f);
+                    glm::vec3 colour = omega_colour(path.omega[k], scale) * tube_shade(tangent, look.light);
+                    if (layer == 0u) {
+                        colour *= 0.62f;  // the dark rim
+                    } else if (layer == 2u) {
+                        const float length = glm::length(tangent);
+                        const glm::vec3 half = glm::normalize(look.light + view);
+                        const float th = length > 0.0f ? glm::dot(tangent / length, half) : 0.0f;
+                        const float spec = std::pow(std::sqrt(std::max(0.0f, 1.0f - th * th)), 24.0f);
+                        colour = colour + (white - colour) * (0.4f + 0.5f * spec);  // the light on the ridge
+                    }
+                    const float fade = 0.25f * std::min(std::max((distance - look.depth_near) / depth_span, 0.0f), 1.0f);
+                    colour = colour + (white - colour) * fade;
+                    line.points.push_back(p + view * (look.lift * static_cast<float>(layer)));
+                    line.colours.push_back(colour);
+                }
+                line.width_px = ribbon_width((piece + 0.5) / kBlowupTaperPieces, widest * kBlowupTubeLayerWidth[layer]);
+                line.shading = spade::render::LineShading::gradient;
+                line.aa = false;  // hard edges: the soft edges of overlapping capsules add up at every joint of a strand and bead it; the picture is supersampled instead
+                lines.push_back(std::move(line));
+            }
         }
     }
     return lines;
