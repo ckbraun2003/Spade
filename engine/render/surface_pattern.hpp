@@ -51,12 +51,13 @@ struct SurfacePattern {
 }
 [[nodiscard]] inline uint32_t pattern_octave_seed(uint32_t seed, uint32_t k) { return pattern_hash32(seed ^ (0x9E3779B9u * (k + 1u))); }
 
+inline constexpr float kPatternLimit = 1.0e9f;  // a position this far out is no pattern: it is clamped so the float to int conversion stays defined
+
 // Value noise on the integer lattice at lattice coordinates (ux, uy, uz) (the position times 1 / the cell size): 16 bits, 0..65535. A float enters only as floor(u) and the exact
 // fraction u - floor(u); that, times 4096 and truncated, is the 12-bit fraction the integer smoothstep and lerps take.
 [[nodiscard]] inline uint32_t pattern_noise16(uint32_t seed, float ux, float uy, float uz) {
-    constexpr float kLimit = 1.0e9f;  // a position this far out is no pattern: keep the float to int conversion defined
     const auto lattice = [](float u, int32_t& cell, uint32_t& frac) {
-        u = std::min(kLimit, std::max(-kLimit, u));
+        u = std::min(kPatternLimit, std::max(-kPatternLimit, u));
         const float f = std::floor(u);
         cell = static_cast<int32_t>(f);
         frac = static_cast<uint32_t>((u - f) * 4096.0f);
