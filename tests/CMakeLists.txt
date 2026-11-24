@@ -986,12 +986,14 @@ set_tests_properties(GeoFetchExe.PrintsItsUsage PROPERTIES
     TIMEOUT 60
     PASS_REGULAR_EXPRESSION "usage: spade_geo_fetch --lat <deg> --lon <deg>.*--check")
 if(EXISTS "${PROJECT_SOURCE_DIR}/.git")  # a source tree with no .git (an export, a container mount) has no work tree to refuse
+    # Run through tests/refusal_creates_nothing.cmake: a non-zero exit, the words, and NOTHING created at the cache path (the regex alone passed a tool
+    # that printed its refusal and made the cache anyway). The program and its arguments are joined with '|'.
     add_test(NAME GeoFetchExe.RefusesACacheInsideAGitWorkTree
-        COMMAND spade_geo_fetch --lat 40.76 --lon -113.90 --check --cache "${PROJECT_SOURCE_DIR}/geo_fetch_exe_cache")
-    set_tests_properties(GeoFetchExe.RefusesACacheInsideAGitWorkTree PROPERTIES
-        LABELS spade
-        TIMEOUT 60
-        PASS_REGULAR_EXPRESSION "refused: .*inside a git work tree")
+        COMMAND "${CMAKE_COMMAND}"
+                "-DCMDLINE=$<TARGET_FILE:spade_geo_fetch>|--lat|40.76|--lon|-113.90|--check|--cache|${PROJECT_SOURCE_DIR}/geo_fetch_exe_cache"
+                "-DPHRASE=refused: .*inside a git work tree" "-DMUST_NOT_EXIST=${PROJECT_SOURCE_DIR}/geo_fetch_exe_cache"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/refusal_creates_nothing.cmake")
+    set_tests_properties(GeoFetchExe.RefusesACacheInsideAGitWorkTree PROPERTIES LABELS spade TIMEOUT 60)
 endif()
 
 # The SDK install carries the map fetch tool, on Windows (the tool's HTTP layer is WinHTTP; elsewhere it is not installed): installs the SDK
@@ -1029,12 +1031,13 @@ set_tests_properties(PartImportExe.PrintsItsUsage PROPERTIES
     TIMEOUT 60
     PASS_REGULAR_EXPRESSION "usage: spade_part_import --probe.*--inspect <file>.*--import <file>")
 if(EXISTS "${PROJECT_SOURCE_DIR}/.git")  # a source tree with no .git (an export, a container mount) has no work tree to refuse
+    # As GeoFetchExe.RefusesACacheInsideAGitWorkTree above: exit non-zero, the refusal's code named, and no store created.
     add_test(NAME PartImportExe.RefusesAStoreInsideAGitWorkTree
-        COMMAND spade_part_import --import nothing.stl --unit mm --store "${PROJECT_SOURCE_DIR}/part_import_exe_store")
-    set_tests_properties(PartImportExe.RefusesAStoreInsideAGitWorkTree PROPERTIES
-        LABELS spade
-        TIMEOUT 60
-        PASS_REGULAR_EXPRESSION "store_in_git_tree")
+        COMMAND "${CMAKE_COMMAND}"
+                "-DCMDLINE=$<TARGET_FILE:spade_part_import>|--import|nothing.stl|--unit|mm|--store|${PROJECT_SOURCE_DIR}/part_import_exe_store"
+                "-DPHRASE=store_in_git_tree" "-DMUST_NOT_EXIST=${PROJECT_SOURCE_DIR}/part_import_exe_store"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/refusal_creates_nothing.cmake")
+    set_tests_properties(PartImportExe.RefusesAStoreInsideAGitWorkTree PROPERTIES LABELS spade TIMEOUT 60)
 endif()
 
 # The pre-push guard (scripts/pre-push-guard.sh), the tracked copy, against
