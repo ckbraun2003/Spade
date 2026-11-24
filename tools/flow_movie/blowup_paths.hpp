@@ -30,6 +30,7 @@ struct SeedRing {
     double eta = 0.0;
     uint32_t count = 0;
     double turns = 0.0;  // this ring's pieces run this many turns each way (0: the options' max_turns)
+    double min_inward = 0.0;  // a piece is drawn only if it moves inward by at least this fraction of its starting radius (0: always); the sheet's pieces carry it
 };
 // The default layout: four inner radii (X < 0.5, the fast core: the figure's orange helices, the visual focus) at three heights, seven strands to a ring; four outer radii at four heights, four strands to a
 // ring (the figure's blue and teal sheets). 148 strands.
@@ -95,6 +96,7 @@ struct PathOptions {
     double funnel = 0.0;          // the radial limit narrows with height: r <= stop_radius core radii x (1 - funnel x min(1, |z| / stop_z)); 0 is a cylinder, 0.75 a spindle (a crop of true streamlines, said on the card)
     double stop_radius = 1.2;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil; the envelope's radius)
     double max_turns = 3.0;       // or after this many turns about the axis (each direction)
+    bool forward_only = false;    // a piece is the streamline from its seed downstream only (the part that spirals in or climbs), not the upstream part as well
     bool stop_outward = false;    // or where the flow itself turns outward (u_r > 0): a piece shows the part of its streamline that climbs or spirals in, ending where the streamline leaves
     double core_share = 0.35;     // this share of the seeds is placed at X in (0, core_x_max): the fast core gets helices of its own (orange in the figure)
     double core_x_max = 0.5;
@@ -105,6 +107,7 @@ struct Path {
     std::vector<glm::dvec3> points;  // the paper's (x1, x2, z), the backward end first
     std::vector<double> omega;       // u_theta / r at each point
     std::size_t seed = 0;            // the seed's index in points
+    double inward = -1.0;            // how far the piece moves inward: 1 - r_min / r_seed (set only for a seed that carries min_inward; -1 otherwise)
 };
 
 // Omega = u_theta / r = q^-(1 + h) F(X, eta): finite at the axis (F is finite at X = 0). The library's own accessor (Physics, pinned against u_theta / r to 1e-13, NaN on bad input).
@@ -156,6 +159,40 @@ namespace detail {
     return o;
 }
 
+// ITERATION 4d (Cameron O261: "an almost unnatural looking perfect horizontal circular bundle of threads"): the rings stacked at equal radii and heights, and seeds in the pure-swirl exterior traced
+// closed circles. The jittered layout seeds from a low-discrepancy sequence (R2, fixed constants: the same picture every run), so no two seeds share a radius, a height or a phase; seeds lie only
+// where the flow has an inflow (X below x_v, away from the axis); a sheet piece is the streamline from its seed downstream, half a turn, and is DRAWN ONLY IF it moves inward by at least `min_inward`
+// of its starting radius (the flow here must carry it); the fast core's climbing helices are jittered the same way at both signs of height.
+[[nodiscard]] inline std::vector<SeedRing> jitter_rings(double x_v, double min_inward) {
+    const double a1 = 0.7548776662466927, a2 = 0.5698402909980532;  // the R2 sequence's constants (Roberts): 1 / the plastic number's powers
+    const auto frac = [](double v) { return v - std::floor(v); };
+    std::vector<SeedRing> rings;
+    const double x_hi = x_v - 0.1;
+    for (uint32_t i = 0; i < 150u; ++i) {
+        const double u = frac(0.5 + a1 * (i + 1.0)), v = frac(0.5 + a2 * (i + 1.0));
+        rings.push_back({0.8 + (x_hi - 0.8) * u, 0.1 * (2.0 * v - 1.0), 1u, 0.5, min_inward});
+    }
+    for (uint32_t i = 0; i < 110u; ++i) {
+        const double u = frac(0.25 + a1 * (i + 1.0)), v = frac(0.25 + a2 * (i + 1.0));
+        rings.push_back({0.05 + 0.4 * u, (i % 2u == 0u ? 1.0 : -1.0) * (0.12 + 0.33 * v), 1u, 0.0, 0.0});
+    }
+    return rings;
+}
+
+// The jittered layout's trace: downstream pieces, no crop unless `funnel` asks, `turns` turns for the helices (the sheet's are half a turn).
+[[nodiscard]] inline PathOptions jitter_options(double x_v, double turns, double min_inward, double funnel) {
+    PathOptions o;
+    o.rings = jitter_rings(x_v, min_inward);
+    o.stop_z = 3.0;
+    o.max_turns = turns;
+    o.funnel = funnel;
+    o.stop_radius = 1.8;
+    o.stop_outward = false;
+    o.forward_only = true;
+    o.max_points = 300;
+    return o;
+}
+
 // The frame's paths at tau, one per seed.
 [[nodiscard]] inline std::vector<Path> blowup_paths(const spade::blowup_viz::Field& field, double tau, const PathOptions& o = {}) {
     const double h = field.params().h;
@@ -165,19 +202,19 @@ namespace detail {
     const double angle = 2.399963229728653;  // the golden angle, radians
     // The seeds: (X, eta, azimuth) of each.
     struct Seed {
-        double x, eta, phi, turns;
+        double x, eta, phi, turns, min_inward;
     };
     std::vector<Seed> seeds;
     if (o.rings.empty()) {
         for (uint32_t i = 0; i < o.seeds; ++i) {
             const double a = std::fmod((i + 0.5) * golden, 1.0), b = std::fmod((i + 0.5) * golden * golden + 0.37, 1.0);
             const bool core = static_cast<double>(i % 20u) < o.core_share * 20.0;  // every 20 seeds, the first core_share of them are near the axis
-            seeds.push_back({(core ? o.core_x_max : o.x_max) * a, o.eta_max * (2.0 * b - 1.0), angle * i, o.max_turns});
+            seeds.push_back({(core ? o.core_x_max : o.x_max) * a, o.eta_max * (2.0 * b - 1.0), angle * i, o.max_turns, 0.0});
         }
     } else {
         for (std::size_t ring = 0; ring < o.rings.size(); ++ring) {
             for (uint32_t j = 0; j < o.rings[ring].count; ++j) {
-                seeds.push_back({o.rings[ring].x, o.rings[ring].eta, angle * static_cast<double>(ring) + 6.283185307179586 * j / o.rings[ring].count, o.rings[ring].turns > 0.0 ? o.rings[ring].turns : o.max_turns});
+                seeds.push_back({o.rings[ring].x, o.rings[ring].eta, angle * static_cast<double>(ring) + 6.283185307179586 * j / o.rings[ring].count, o.rings[ring].turns > 0.0 ? o.rings[ring].turns : o.max_turns, o.rings[ring].min_inward});
             }
         }
     }
@@ -191,7 +228,12 @@ namespace detail {
         const glm::dvec3 seed(r * std::cos(phi), r * std::sin(phi), z);
         Path path;
         std::vector<glm::dvec3> full;
+        if (o.forward_only) {
+            full.push_back(seed);
+            path.seed = 0;
+        }
         for (const double direction : {-1.0, 1.0}) {
+            if (o.forward_only && direction < 0.0) continue;
             std::vector<glm::dvec3> leg;
             glm::dvec3 p = seed;
             double turned = 0.0;
@@ -214,6 +256,13 @@ namespace detail {
             }
         }
         if (full.size() < 2) continue;
+        if (sd.min_inward > 0.0) {
+            const double r_seed = std::hypot(seed.x, seed.y);
+            double r_min = r_seed;
+            for (const glm::dvec3& p : full) r_min = std::min(r_min, std::hypot(p.x, p.y));
+            path.inward = r_seed > 0.0 ? (r_seed - r_min) / r_seed : 0.0;
+            if (path.inward < sd.min_inward) continue;  // the flow here does not carry a piece inward: nothing is drawn
+        }
         const std::size_t stride = (full.size() + o.max_points - 1) / o.max_points;
         for (std::size_t k = 0; k < full.size(); k += stride) path.points.push_back(full[k]);
         if ((full.size() - 1) % stride != 0) path.points.push_back(full.back());

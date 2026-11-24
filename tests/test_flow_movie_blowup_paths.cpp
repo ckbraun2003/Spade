@@ -549,6 +549,82 @@ TEST(FlowMovieBlowupPaths, ThePerspectiveFitKeepsAWideFlatBodysNearRimInsideTheP
     EXPECT_GT(worst, 1.0f - margin - 0.1f) << "and it is not backed off further than it needs";
 }
 
+// ---- iteration 4d (Cameron O261): no machined rings -------------------------------------------------------------------------------------------------------------------------------------------------
+
+TEST(FlowMovieBlowupPaths, TheJitteredSeedsNeverShareARadiusAHeightOrAPhaseAndLieOnlyWhereTheFlowHasAnInflow) {
+    const double x_v = 3.9;
+    const auto rings = flow_movie::jitter_rings(x_v, 0.25);
+    const auto again = flow_movie::jitter_rings(x_v, 0.25);
+    ASSERT_EQ(rings.size(), again.size());
+    for (size_t i = 0; i < rings.size(); ++i) {
+        EXPECT_EQ(rings[i].x, again[i].x) << "the same run draws the same picture";
+        EXPECT_EQ(rings[i].eta, again[i].eta);
+        EXPECT_EQ(rings[i].count, 1u) << "one seed a ring: the phase is the golden angle of the ring's index, never a shared set of equal azimuths";
+        EXPECT_LT(rings[i].x, x_v) << "no seed where the flow is pure swirl (X >= x_v)";
+        EXPECT_GT(rings[i].x, 0.0);
+    }
+    std::vector<double> xs, etas, sheet_x;
+    size_t sheet = 0, helices = 0;
+    for (const auto& r : rings) {
+        xs.push_back(r.x);
+        etas.push_back(r.eta);
+        if (r.min_inward > 0.0) {
+            ++sheet;
+            sheet_x.push_back(r.x);
+            EXPECT_GE(r.x, 0.8) << "the sheet is seeded away from the axis, where the inflow is";
+            EXPECT_LE(std::fabs(r.eta), 0.1) << "and in the mid-plane band";
+        } else {
+            ++helices;
+            EXPECT_LT(r.x, 0.5);
+        }
+    }
+    EXPECT_GE(sheet, 100u);
+    EXPECT_GE(helices, 80u);
+    std::sort(xs.begin(), xs.end());
+    std::sort(etas.begin(), etas.end());
+    EXPECT_TRUE(std::adjacent_find(xs.begin(), xs.end()) == xs.end()) << "no two seeds share a radius";
+    EXPECT_TRUE(std::adjacent_find(etas.begin(), etas.end()) == etas.end()) << "or a height";
+    std::sort(sheet_x.begin(), sheet_x.end());
+    double gap = 0.0;
+    for (size_t i = 1; i < sheet_x.size(); ++i) gap = std::max(gap, sheet_x[i] - sheet_x[i - 1]);
+    EXPECT_LT(gap, 0.15) << "a low-discrepancy set has no big gap in X over the sheet (150 seeds over 2.9)";
+}
+
+TEST(FlowMovieBlowupPaths, ASheetPieceIsDrawnOnlyIfItMovesInwardByTheStatedFractionAndStartsAtItsSeed) {
+    constexpr double kMinInward = 0.25;
+    for (const double u_amp : {1.0, 2.0}) {
+        bv::Params params;
+        params.u_amp = u_amp;
+        params.x_v = 3.9;
+        const bv::Field field{params};
+        const double tau = 1.0e-2;
+        const flow_movie::PathOptions options = flow_movie::jitter_options(params.x_v, 1.5, kMinInward, 0.0);
+        EXPECT_TRUE(options.forward_only);
+        const auto paths = flow_movie::blowup_paths(field, tau, options);
+        size_t sheet_seeds = 0;
+        for (const auto& r : options.rings) sheet_seeds += r.min_inward > 0.0 ? r.count : 0u;
+        std::vector<double> inward;
+        for (const auto& path : paths) {
+            EXPECT_EQ(path.seed, 0u) << "a piece starts at its seed (downstream only)";
+            if (path.inward >= 0.0) {
+                EXPECT_GE(path.inward, kMinInward) << "u_amp " << u_amp;
+                inward.push_back(path.inward);
+                const double r_seed = std::hypot(path.points.front().x, path.points.front().y);
+                double r_min = r_seed;
+                for (const glm::dvec3& p : path.points) r_min = std::min(r_min, std::hypot(p.x, p.y));
+                EXPECT_NEAR((r_seed - r_min) / r_seed, path.inward, 0.02) << "the stored fraction is the drawn piece's own (the thinning keeps the end points)";
+            }
+        }
+        std::sort(inward.begin(), inward.end());
+        ASSERT_GE(inward.size(), 40u) << "u_amp " << u_amp << ": drawn sheet pieces";
+        EXPECT_LE(inward.size(), sheet_seeds);
+        EXPECT_GE(inward[inward.size() / 2], kMinInward) << "the median drawn piece moves inward by at least the fraction";
+        if (u_amp == 1.0) {
+            EXPECT_LT(inward.size(), sheet_seeds) << "where the inflow is too weak (near X_v) a piece is not drawn at all";
+        }
+    }
+}
+
 TEST(FlowMovieBlowupPaths, ATubeWiderThanTheRenderersLimitIsClampedToIt) {
     // 30 px ribbons drawn 3x as large for supersampling ask for 90 px; the polyline pass refuses more than 64 ("the width is not 0 or 0.5 to 64 pixels")
     const flow_movie::OmegaScale scale{1.0, 100.0};

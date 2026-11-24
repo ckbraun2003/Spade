@@ -59,6 +59,8 @@ struct Options {
     double turns = 3.0;        // --turns T: the most turns about the axis each way a path makes
     double ribbon_px = 30.0;   // --ribbon-px P: the widest ribbon at 1080 rows
     int stop_outward = -1;     // --stop-outward 0|1: end each leg where the flow turns outward (-1: the layout's own)
+    bool jitter = false;       // --layout jitter: low-discrepancy seeds, sheet pieces drawn only if they move inward by --min-inward, no rings (blowup_paths.hpp)
+    double min_inward = 0.25;  // --min-inward F: the fraction of its starting radius a sheet piece must move inward to be drawn
     bool pieces = false;       // --layout pieces: finite pieces of --turns turns each way, no crop (blowup_paths.hpp)
     bool turns_given = false;  // --turns was on the command line
     bool spindle = false;      // --layout spindle: the spindle's seeds and long axial stop (blowup_paths.hpp)
@@ -95,10 +97,10 @@ struct Options {
 // The camera is fixed for the film: it fits the largest world radius of the first and the last frame's paths.
 [[nodiscard]] int run_paths(const Options& o, flow_movie::GlStage& stage, flow_movie::Clip& clip, const std::vector<uint32_t>& frames, uint32_t picture_rows) {
     const spade::blowup_viz::Field field{o.film.params};
-    flow_movie::PathOptions path_options = o.spindle ? flow_movie::spindle_options() : o.pieces ? flow_movie::pieces_options(1.0) : flow_movie::PathOptions{};
+    flow_movie::PathOptions path_options = o.spindle ? flow_movie::spindle_options() : o.pieces ? flow_movie::pieces_options(1.0) : o.jitter ? flow_movie::jitter_options(o.film.params.x_v, 1.5, o.min_inward, 0.0) : flow_movie::PathOptions{};
     path_options.seeds = o.seeds;
     if (o.golden_seeds) path_options.rings.clear();
-    if (o.turns_given || !(o.spindle || o.pieces)) path_options.max_turns = o.turns;
+    if (o.turns_given || !(o.spindle || o.pieces || o.jitter)) path_options.max_turns = o.turns;
     if (o.funnel >= 0.0) path_options.funnel = o.funnel;
     if (o.stop_outward >= 0) path_options.stop_outward = o.stop_outward == 1;
     const flow_movie::OmegaScale fixed = flow_movie::film_omega_scale(o.film, path_options);
@@ -145,6 +147,19 @@ struct Options {
                 for (const glm::dvec3& p : path.points) {
                     const std::size_t b = std::min<std::size_t>(5u, static_cast<std::size_t>(std::fabs(p.z) / core_half_height * 2.0));
                     reach[b] = std::max(reach[b], std::hypot(p.x, p.y));
+                }
+            }
+            {  // the sheet pieces' inward fraction: seeds that carry the rule, drawn, and the distribution of the drawn ones
+                std::size_t seeds = 0;
+                for (const flow_movie::SeedRing& ring : path_options.rings) seeds += ring.min_inward > 0.0 ? ring.count : 0u;
+                std::vector<double> inward;
+                for (const flow_movie::Path& path : paths) {
+                    if (path.inward >= 0.0) inward.push_back(path.inward);
+                }
+                std::sort(inward.begin(), inward.end());
+                if (seeds > 0u && !inward.empty()) {
+                    std::printf("inward frame %u: sheet pieces drawn %zu of %zu seeds (rule: inward >= %.2f of the starting radius); inward fraction min %.2f, quartiles %.2f %.2f %.2f, max %.2f\n", k, inward.size(), seeds, path_options.rings.front().min_inward,
+                                inward.front(), inward[inward.size() / 4], inward[inward.size() / 2], inward[3 * inward.size() / 4], inward.back());
                 }
             }
             std::printf("reach frame %u: |z|/H 0-.5 %.3g, .5-1 %.3g, 1-1.5 %.3g, 1.5-2 %.3g, 2-2.5 %.3g, 2.5+ %.3g (in the paper's units; ratio to the first band: %.2f %.2f %.2f %.2f %.2f)\n", k, reach[0], reach[1], reach[2], reach[3], reach[4], reach[5], reach[1] / reach[0], reach[2] / reach[0], reach[3] / reach[0], reach[4] / reach[0], reach[5] / reach[0]);
@@ -242,13 +257,16 @@ int main(int argc, char** argv) {
             o.film.params.x_v = v;
         } else if (arg == "--layout" && i + 1 < argc) {
             const std::string layout = argv[++i];
-            if (layout != "rings" && layout != "spindle" && layout != "pieces") return usage("--layout wants rings, spindle or pieces");
+            if (layout != "rings" && layout != "spindle" && layout != "pieces" && layout != "jitter") return usage("--layout wants rings, spindle, pieces or jitter");
+            o.jitter = layout == "jitter";
             o.spindle = layout == "spindle";
             o.pieces = layout == "pieces";
         } else if (arg == "--funnel" && value(v)) {
             o.funnel = v;
         } else if (arg == "--stop-outward" && value(v)) {
             o.stop_outward = v > 0.5 ? 1 : 0;
+        } else if (arg == "--min-inward" && value(v)) {
+            o.min_inward = v;
         } else if (arg == "--shift" && value(v)) {
             o.shift = v;
         } else if (arg == "--tube-lift" && value(v)) {
