@@ -1108,6 +1108,15 @@ if(WIN32)
         set_tests_properties(Px4Sitl.StopReportsItsFailures PROPERTIES
             LABELS spade
             TIMEOUT 180)
+        # The function that names the program in a v1 baseline capture.json (engine/tools/viewer/recorded-path.ps1, dot-sourced by
+        # capture-v1-baselines.ps1): inside the repository root the root-relative forward-slash path, anywhere else (the user's home folder
+        # included) the file name only, the root's case and a trailing separator not mattering. No capture runs. LABELS spade.
+        add_test(NAME RecordedPath.NamesTheProgramRelativeToTheRepositoryRootNeverAbsolute
+            COMMAND "${SPADE_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+                    -File "${CMAKE_CURRENT_SOURCE_DIR}/recorded_path_test.ps1" "${SPADE_FC_RUN_REPO}")
+        set_tests_properties(RecordedPath.NamesTheProgramRelativeToTheRepositoryRootNeverAbsolute PROPERTIES
+            LABELS spade
+            TIMEOUT 60)
     endif()
 endif()
 
