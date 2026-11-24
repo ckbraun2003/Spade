@@ -165,7 +165,25 @@ struct HoverTrim {
     std::string ticket;
     std::string sha;
     std::string date;
+    // The solve the trim ran at: the film must run the same one, or the trim is not its equilibrium (O158).
+    uint32_t cg_floor = 0;     // the CG's floor in the pressure solve (8 is the engine's own)
+    double cell_mm = 0.0;      // the box's cell
+    uint32_t step_us = 0;      // the solver step, microseconds
+    std::string start;         // "rest" (the rotors spin up from rest) or "hover_start" (they start at the commanded speed)
+    std::string lines_hash;    // lines_hash() of the prop part file the rotors' lines were made from
 };
+
+// The solve a film is about to run, in the record's terms.
+struct FilmSolve {
+    uint32_t cg_floor = 8;  // the effective floor (0 given on the command line is the engine's 8)
+    double cell_mm = 0.0;
+    uint32_t step_us = 0;
+    bool hover_start = false;
+    std::string lines_hash;
+};
+
+// A short stable name for a prop part file's text (FNV-1a 64 over the text with carriage returns removed, 16 hex digits).
+[[nodiscard]] std::string lines_hash(const std::string& prop_file_text);
 
 // The file's text as a HoverTrim. Refused by name: a missing key, a key twice, an unknown key, a value that is not a number or a
 // whole number, a non-finite or out-of-range number (throttle and duty in [0, 1], omega_t and share above 0), a verdict that is
@@ -173,11 +191,11 @@ struct HoverTrim {
 [[nodiscard]] spade::Result<HoverTrim> parse_hover_trim(const std::string& text);
 
 // Puts the trim into the film: every control point's throttle becomes the file's. Refused by name: another drone than the file's,
-// a program whose points do not all hold one throttle (not a hover), a duty that is not armed_duty(throttle) at the case's idle
+// a film whose solve differs from the record's (named: cg_floor, cell_mm, step_us, start, lines_hash), a program whose points do not all hold one throttle (not a hover), a duty that is not armed_duty(throttle) at the case's idle
 // (within 1e-4), and a setup whose rotor_omega_for_duty(duty) is not the file's omega_t within 0.25%. On success the cache's mark
 // names the file (a hash of `file_text`) and the card's notes carry the trim's line (throttle, duty, omega_t, share, steps, windows,
 // ticket, sha, date).
 [[nodiscard]] spade::Result<void> apply_hover_trim(LiveCase& lc, const HoverTrim& trim, const std::string& file_text,
-                                                   const std::string& drone_id);
+                                                   const std::string& drone_id, const FilmSolve& film);
 
 }  // namespace flow_movie

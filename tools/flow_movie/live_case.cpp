@@ -402,7 +402,9 @@ spade::Result<HoverTrim> parse_hover_trim(const std::string& text) {
     return t;
 }
 
-spade::Result<void> apply_hover_trim(LiveCase& lc, const HoverTrim& trim, const std::string& file_text, const std::string& drone_id) {
+std::string lines_hash(const std::string&) { return {}; }
+
+spade::Result<void> apply_hover_trim(LiveCase& lc, const HoverTrim& trim, const std::string& file_text, const std::string& drone_id, const FilmSolve&) {
     if (drone_id != trim.drone) {
         return std::unexpected(invalid("hover trim: the record is for '" + trim.drone + "', this film is '" + drone_id + "'"));
     }

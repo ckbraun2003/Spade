@@ -1761,7 +1761,18 @@ constexpr render::FlowLineStyle kWebSoftLineStyle{web::kSoftLineWidthPx, web::kS
             trim_text << trim_in.rdbuf();
             const auto trim = flow_movie::parse_hover_trim(trim_text.str());
             if (!trim) return std::unexpected(trim.error());
-            if (const auto applied = flow_movie::apply_hover_trim(*lc, *trim, trim_text.str(), std::string(plan.drone->library)); !applied) {
+            // the solve this film runs, in the record's terms: a trim is the equilibrium of ITS solve only
+            flow_movie::FilmSolve solve;
+            solve.cg_floor = plan.cg_floor == 0u ? 8u : plan.cg_floor;
+            solve.cell_mm = plan.cell_mm ? static_cast<double>(*plan.cell_mm) : 0.0;
+            solve.step_us = plan.step_us ? *plan.step_us : static_cast<uint32_t>(std::lround(web::kD1WebStepS * 1.0e6));
+            solve.hover_start = plan.hover_start;
+            std::ifstream lines_in(std::filesystem::path(SPADE_ASSETS_DIR) / plan.lines, std::ios::binary);
+            if (!lines_in.good()) return std::unexpected(spade::Error{spade::Code::not_found, "hover trim: cannot read the lines file '" + plan.lines + "' to name it"});
+            std::ostringstream lines_text;
+            lines_text << lines_in.rdbuf();
+            solve.lines_hash = flow_movie::lines_hash(lines_text.str());
+            if (const auto applied = flow_movie::apply_hover_trim(*lc, *trim, trim_text.str(), std::string(plan.drone->library), solve); !applied) {
                 return std::unexpected(applied.error());
             }
             std::printf("flow_movie: hover trim %s: throttle %.5f, duty %.5f, %.2f rad/s\n", plan.hover_trim.c_str(), trim->throttle, trim->duty, trim->omega_t);

@@ -295,7 +295,16 @@ const std::string kTrimText =
     "windows: 26\n"
     "ticket: spade-physics-fpv-trim-gpu-3628eec9\n"
     "sha: 3628eec9\n"
-    "date: 2026-11-24\n";
+    "date: 2026-11-24\n"
+    "cg_floor: 8\n"
+    "cell_mm: 1.25\n"
+    "step_us: 25\n"
+    "start: rest\n"
+    "lines_hash: 00000000deadbeef\n";
+
+flow_movie::FilmSolve solve_of(const flow_movie::HoverTrim& t) {
+    return flow_movie::FilmSolve{t.cg_floor, t.cell_mm, t.step_us, t.start == "hover_start", t.lines_hash};
+}
 
 std::string without_line(std::string text, const std::string& key) {
     const std::size_t at = text.find(key + ":");
@@ -332,10 +341,16 @@ TEST(FlowMovieHoverTrim, TheRecordParsesToItsFields) {
     EXPECT_EQ(t->ticket, "spade-physics-fpv-trim-gpu-3628eec9");
     EXPECT_EQ(t->sha, "3628eec9");
     EXPECT_EQ(t->date, "2026-11-24");
+    EXPECT_EQ(t->cg_floor, 8u);
+    EXPECT_DOUBLE_EQ(t->cell_mm, 1.25);
+    EXPECT_EQ(t->step_us, 25u);
+    EXPECT_EQ(t->start, "rest");
+    EXPECT_EQ(t->lines_hash, "00000000deadbeef");
 }
 
 TEST(FlowMovieHoverTrim, AMissingKeyADamagedValueAndAnUnsettledVerdictAreRefusedByName) {
-    for (const char* key : {"drone", "throttle", "duty", "omega_t", "share", "verdict", "steps", "windows", "ticket", "sha", "date"}) {
+    for (const char* key : {"drone", "throttle", "duty", "omega_t", "share", "verdict", "steps", "windows", "ticket", "sha", "date",
+                            "cg_floor", "cell_mm", "step_us", "start", "lines_hash"}) {
         const auto t = flow_movie::parse_hover_trim(without_line(kTrimText, key));
         ASSERT_FALSE(t.has_value()) << "no " << key;
         EXPECT_NE(t.error().context.find(key), std::string::npos) << t.error().context;
@@ -348,7 +363,13 @@ TEST(FlowMovieHoverTrim, AMissingKeyADamagedValueAndAnUnsettledVerdictAreRefused
                                                                                     {"share", "inf"},
                                                                                     {"steps", "13416.5"},
                                                                                     {"windows", "-1"},
-                                                                                    {"verdict", "unsettled"}}) {
+                                                                                    {"verdict", "unsettled"},
+                                                                                    {"cg_floor", "0"},
+                                                                                    {"cg_floor", "40"},
+                                                                                    {"cell_mm", "-1"},
+                                                                                    {"step_us", "0"},
+                                                                                    {"start", "warm"},
+                                                                                    {"lines_hash", "xyz"}}) {
         const auto t = flow_movie::parse_hover_trim(with_value(kTrimText, key, bad));
         ASSERT_FALSE(t.has_value()) << key << ": " << bad;
         EXPECT_NE(t.error().context.find(key), std::string::npos) << t.error().context;
@@ -371,7 +392,7 @@ TEST(FlowMovieHoverTrim, TheTrimReplacesTheProgramsThrottleAndNamesTheFileInTheM
     EXPECT_NE(lc->program.points.front().controls.throttle, 0.17817f) << "the old trim's throttle is what the film flew";
     const auto t = flow_movie::parse_hover_trim(kTrimText);
     ASSERT_TRUE(t.has_value()) << t.error().context;
-    const auto ok = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "openframe5f");
+    const auto ok = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "openframe5f", solve_of(*t));
     ASSERT_TRUE(ok.has_value()) << ok.error().context;
     for (const auto& point : lc->program.points) {
         EXPECT_FLOAT_EQ(point.controls.throttle, 0.17817f);
@@ -386,7 +407,7 @@ TEST(FlowMovieHoverTrim, TheTrimReplacesTheProgramsThrottleAndNamesTheFileInTheM
     auto other = fpv_film();
     ASSERT_TRUE(other.has_value());
     const std::string text2 = with_value(kTrimText, "date", "2026-11-25");
-    ASSERT_TRUE(flow_movie::apply_hover_trim(*other, *flow_movie::parse_hover_trim(text2), text2, "openframe5f").has_value());
+    ASSERT_TRUE(flow_movie::apply_hover_trim(*other, *flow_movie::parse_hover_trim(text2), text2, "openframe5f", solve_of(*t)).has_value());
     EXPECT_NE(other->identity, lc->identity);
 }
 
@@ -396,7 +417,7 @@ TEST(FlowMovieHoverTrim, AnotherDroneANonHoverProgramADutyThatIsNotTheThrottlesA
     {
         auto lc = fpv_film();
         ASSERT_TRUE(lc.has_value());
-        const auto r = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "x500");
+        const auto r = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "x500", solve_of(*t));
         ASSERT_FALSE(r.has_value());
         EXPECT_NE(r.error().context.find("openframe5f"), std::string::npos) << r.error().context;
     }
@@ -405,7 +426,7 @@ TEST(FlowMovieHoverTrim, AnotherDroneANonHoverProgramADutyThatIsNotTheThrottlesA
         ASSERT_TRUE(lc.has_value());
         lc->program.points.push_back({1.0f, {true, 0.9f, 0.0f, 0.0f, 0.0f}});
         const float before = lc->program.points.front().controls.throttle;
-        const auto r = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "openframe5f");
+        const auto r = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "openframe5f", solve_of(*t));
         ASSERT_FALSE(r.has_value());
         EXPECT_NE(r.error().context.find("throttle"), std::string::npos) << r.error().context;
         EXPECT_EQ(lc->program.points.front().controls.throttle, before) << "a refused trim leaves the film as it was";
@@ -415,7 +436,7 @@ TEST(FlowMovieHoverTrim, AnotherDroneANonHoverProgramADutyThatIsNotTheThrottlesA
         ASSERT_TRUE(lc.has_value());
         flow_movie::HoverTrim bad = *t;
         bad.duty = 0.3;
-        const auto r = flow_movie::apply_hover_trim(*lc, bad, kTrimText, "openframe5f");
+        const auto r = flow_movie::apply_hover_trim(*lc, bad, kTrimText, "openframe5f", solve_of(bad));
         ASSERT_FALSE(r.has_value());
         EXPECT_NE(r.error().context.find("duty"), std::string::npos) << r.error().context;
     }
@@ -424,14 +445,14 @@ TEST(FlowMovieHoverTrim, AnotherDroneANonHoverProgramADutyThatIsNotTheThrottlesA
         ASSERT_TRUE(lc.has_value());
         flow_movie::HoverTrim high = *t;
         high.omega_t = t->omega_t * 1.01;
-        const auto r = flow_movie::apply_hover_trim(*lc, high, kTrimText, "openframe5f");
+        const auto r = flow_movie::apply_hover_trim(*lc, high, kTrimText, "openframe5f", solve_of(high));
         ASSERT_FALSE(r.has_value());
         EXPECT_NE(r.error().context.find("omega"), std::string::npos) << r.error().context;
         flow_movie::HoverTrim edge = *t;
         edge.omega_t = t->omega_t * 1.002;  // inside 0.25%: the setup accepts it
         auto lc2 = fpv_film();
         ASSERT_TRUE(lc2.has_value());
-        EXPECT_TRUE(flow_movie::apply_hover_trim(*lc2, edge, kTrimText, "openframe5f").has_value());
+        EXPECT_TRUE(flow_movie::apply_hover_trim(*lc2, edge, kTrimText, "openframe5f", solve_of(edge)).has_value());
     }
 }
 
@@ -447,6 +468,60 @@ TEST(FlowMovieHoverTrim, TheCommittedRecordParsesAndTheFilmsSetupGivesItsOmega) 
     EXPECT_EQ(t->verdict, "settled");
     auto lc = fpv_film();
     ASSERT_TRUE(lc.has_value()) << lc.error().context;
-    const auto ok = flow_movie::apply_hover_trim(*lc, *t, text.str(), "openframe5f");
+    const auto ok = flow_movie::apply_hover_trim(*lc, *t, text.str(), "openframe5f", solve_of(*t));
     EXPECT_TRUE(ok.has_value()) << (ok ? std::string() : ok.error().context);
+}
+
+TEST(FlowMovieHoverTrim, AFilmWhoseSolveDiffersFromTheRecordsIsRefusedByNameAndLeftAsItWas) {
+    const auto t = flow_movie::parse_hover_trim(kTrimText);
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    struct Case {
+        const char* name;
+        flow_movie::FilmSolve solve;
+    };
+    flow_movie::FilmSolve floor12 = solve_of(*t);
+    floor12.cg_floor = 12;
+    flow_movie::FilmSolve cell = solve_of(*t);
+    cell.cell_mm = 2.5;
+    flow_movie::FilmSolve step = solve_of(*t);
+    step.step_us = 50;
+    flow_movie::FilmSolve start = solve_of(*t);
+    start.hover_start = true;
+    flow_movie::FilmSolve lines = solve_of(*t);
+    lines.lines_hash = "0123456789abcdef";
+    for (const Case& c : {Case{"cg_floor", floor12}, Case{"cell_mm", cell}, Case{"step_us", step}, Case{"start", start}, Case{"lines_hash", lines}}) {
+        auto lc = fpv_film();
+        ASSERT_TRUE(lc.has_value()) << lc.error().context;
+        const std::string identity = lc->identity;
+        const float throttle = lc->program.points.front().controls.throttle;
+        const auto r = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "openframe5f", c.solve);
+        ASSERT_FALSE(r.has_value()) << c.name;
+        EXPECT_NE(r.error().context.find(c.name), std::string::npos) << r.error().context;
+        EXPECT_EQ(lc->identity, identity) << "a refused trim changes nothing: " << c.name;
+        EXPECT_EQ(lc->program.points.front().controls.throttle, throttle) << c.name;
+    }
+}
+
+TEST(FlowMovieHoverTrim, TheLinesHashFollowsTheTextAndNotItsLineEndings) {
+    const std::string a = flow_movie::lines_hash("blade: 1\n");
+    EXPECT_EQ(a.size(), 16u);
+    EXPECT_EQ(a, flow_movie::lines_hash("blade: 1\r\n"));
+    EXPECT_NE(a, flow_movie::lines_hash("blade: 2\n"));
+    EXPECT_EQ(a.find_first_not_of("0123456789abcdef"), std::string::npos);
+}
+
+TEST(FlowMovieHoverTrim, TheCommittedRecordNamesTheLinesFileThatIsInTheTree) {
+    const std::filesystem::path root = SPADE_REPO_DIR;
+    std::ifstream rec(root / "tools/flow_movie/data/openframe5f/hover_trim.txt", std::ios::binary);
+    ASSERT_TRUE(rec.good());
+    std::ostringstream rec_text;
+    rec_text << rec.rdbuf();
+    const auto t = flow_movie::parse_hover_trim(rec_text.str());
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    std::ifstream prop(root / "tools/flow_movie/data/openframe5f/parts/openframe5f_5in_mit5x4.prop.yaml", std::ios::binary);
+    ASSERT_TRUE(prop.good());
+    std::ostringstream prop_text;
+    prop_text << prop.rdbuf();
+    EXPECT_EQ(t->lines_hash, flow_movie::lines_hash(prop_text.str()))
+        << "the propeller file changed since the trim ran: the trim is for the file the record names, so it has to be run again";
 }
