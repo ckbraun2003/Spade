@@ -67,7 +67,30 @@ Result<void> validate_sprite(const WorldSprite& sprite) {
                     if (!finite(p.x) || !finite(p.y)) return refuse(at + "a polygon point is not finite");
                 }
                 break;
-            case SpriteShapeKind::glyphs:  // STUB
+            case SpriteShapeKind::glyphs: {
+                if (!s.fill) return refuse(at + "a glyph run needs a fill: its colour");
+                if (!s.run) return refuse(at + "a glyphs shape needs a run");
+                const GlyphRun& run = *s.run;
+                if (!run.font) return refuse(at + "the glyph run has no font");
+                const HudFont& font = *run.font;
+                if (font.atlas_w == 0u || font.atlas_h == 0u || font.atlas.size() != static_cast<size_t>(font.atlas_w) * font.atlas_h) {
+                    return refuse(at + "the font's atlas is not atlas_w x atlas_h coverage bytes");
+                }
+                if (run.quads.size() > kMaxGlyphsPerRun) {
+                    return refuse(at + "glyph run has " + std::to_string(run.quads.size()) + " glyphs; a run has up to " + std::to_string(kMaxGlyphsPerRun));
+                }
+                for (size_t k = 0; k < run.quads.size(); ++k) {
+                    const GlyphQuad& q = run.quads[k];
+                    const std::string qat = at + "glyph " + std::to_string(k) + ": ";
+                    if (!finite(q.x) || !finite(q.y) || !finite(q.w) || !finite(q.h) || q.w < 0.0f || q.h < 0.0f) {
+                        return refuse(qat + "a value is not finite, or a size is negative");
+                    }
+                    if (static_cast<uint64_t>(q.ax) + q.aw > font.atlas_w || static_cast<uint64_t>(q.ay) + q.ah > font.atlas_h) {
+                        return refuse(qat + "its rectangle lies outside the font's atlas");
+                    }
+                }
+                break;
+            }
             case SpriteShapeKind::line:
                 break;
         }
@@ -193,7 +216,7 @@ struct ScaledShape {
                 }
                 return false;
             }
-            case SpriteShapeKind::glyphs:  // STUB
+            case SpriteShapeKind::glyphs:  // drawn by draw_glyph_run, not per pixel
                 return false;
             case SpriteShapeKind::line: {
                 const P2 a{x0, y0}, b{x1, y1};
@@ -268,7 +291,7 @@ struct ScaledShape {
                 for (size_t i = 0, j = npoly - 1u; i < npoly; j = i++) d = std::min(d, dist_to_segment(p, poly[j], poly[i]));
                 return d - hw;
             }
-            case SpriteShapeKind::glyphs:  // STUB
+            case SpriteShapeKind::glyphs:  // drawn by draw_glyph_run, not per pixel
                 return kFar;
             case SpriteShapeKind::line: {
                 const P2 a{x0, y0}, b{x1, y1};
@@ -322,8 +345,19 @@ void scale_shape(const SpriteShape& sh, float s, ScaledShape& o) {
         case SpriteShapeKind::rect:
             o.bx0 = o.x0 - pad, o.bx1 = o.x0 + o.x1 + pad, o.by0 = o.y0 - pad, o.by1 = o.y0 + o.y1 + pad;
             break;
-        case SpriteShapeKind::glyphs:  // STUB: nothing is drawn until the run lands
+        case SpriteShapeKind::glyphs: {
+            // The quads' bounds; an empty run has an empty box (an inverted one: nothing to touch).
+            o.bx0 = o.by0 = 1.0e30f;
+            o.bx1 = o.by1 = -1.0e30f;
+            if (sh.run) {
+                for (const GlyphQuad& q : sh.run->quads) {
+                    o.bx0 = std::min(o.bx0, o.x0 + q.x * s - pad), o.bx1 = std::max(o.bx1, o.x0 + (q.x + q.w) * s + pad);
+                    o.by0 = std::min(o.by0, o.y0 + q.y * s - pad), o.by1 = std::max(o.by1, o.y0 + (q.y + q.h) * s + pad);
+                }
+            }
+            if (!(o.bx0 <= o.bx1) || !(o.by0 <= o.by1)) o.bx0 = o.by0 = 1.0f, o.bx1 = o.by1 = -1.0f;
             break;
+        }
         case SpriteShapeKind::line:
             o.bx0 = std::min(o.x0, o.x1) - pad, o.bx1 = std::max(o.x0, o.x1) + pad;
             o.by0 = std::min(o.y0, o.y1) - pad, o.by1 = std::max(o.y0, o.y1) + pad;
@@ -400,6 +434,43 @@ void put(std::span<uint8_t> pixels, uint32_t width, int x, int y, SpriteColour c
     }
 }
 
+// H2: a glyph run. Each quad's destination rectangle is snapped to whole device pixels (left = round(anchor + origin + quad.x x ui_scale), likewise the right, top and bottom) and filled from the
+// atlas: an exact copy of the coverage when the device rectangle is the atlas rectangle's size (a font baked at the size it is drawn at), bilinear otherwise (texels outside the glyph's own rectangle
+// count as no coverage, so an edge fades and a neighbour's glyph never bleeds in). Coverage x the run's colour, source-over, as every other shape.
+void draw_glyph_run(std::span<uint8_t> pixels, uint32_t width, uint32_t height, double anchor_x, double anchor_y, float ui_scale, const SpriteShape& sh, SpriteTarget target) {
+    if (!sh.run || !sh.run->font || !sh.fill) return;
+    const HudFont& font = *sh.run->font;
+    const auto snap = [](double v) { return static_cast<int>(std::floor(v + 0.5)); };
+    for (const GlyphQuad& q : sh.run->quads) {
+        const int left = snap(anchor_x + static_cast<double>((sh.x0 + q.x) * ui_scale));
+        const int top = snap(anchor_y + static_cast<double>((sh.y0 + q.y) * ui_scale));
+        const int right = snap(anchor_x + static_cast<double>((sh.x0 + q.x + q.w) * ui_scale));
+        const int bottom = snap(anchor_y + static_cast<double>((sh.y0 + q.y + q.h) * ui_scale));
+        const int dw = right - left, dh = bottom - top;
+        if (dw <= 0 || dh <= 0 || q.aw == 0u || q.ah == 0u) continue;
+        const bool exact = static_cast<uint32_t>(dw) == q.aw && static_cast<uint32_t>(dh) == q.ah;
+        const auto texel = [&](int tx, int ty) -> float {
+            if (tx < 0 || ty < 0 || tx >= static_cast<int>(q.aw) || ty >= static_cast<int>(q.ah)) return 0.0f;
+            return static_cast<float>(font.atlas[static_cast<size_t>(q.ay + static_cast<uint32_t>(ty)) * font.atlas_w + q.ax + static_cast<uint32_t>(tx)]) / 255.0f;
+        };
+        for (int y = std::max(top, 0); y < std::min(bottom, static_cast<int>(height)); ++y) {
+            for (int x = std::max(left, 0); x < std::min(right, static_cast<int>(width)); ++x) {
+                float cov;
+                if (exact) {
+                    cov = texel(x - left, y - top);
+                } else {
+                    const float fu = (static_cast<float>(x - left) + 0.5f) * static_cast<float>(q.aw) / static_cast<float>(dw) - 0.5f;
+                    const float fv = (static_cast<float>(y - top) + 0.5f) * static_cast<float>(q.ah) / static_cast<float>(dh) - 0.5f;
+                    const int ix = static_cast<int>(std::floor(fu)), iy = static_cast<int>(std::floor(fv));
+                    const float tx = fu - static_cast<float>(ix), ty = fv - static_cast<float>(iy);
+                    cov = (texel(ix, iy) * (1.0f - tx) + texel(ix + 1, iy) * tx) * (1.0f - ty) + (texel(ix, iy + 1) * (1.0f - tx) + texel(ix + 1, iy + 1) * tx) * ty;
+                }
+                if (cov > 0.0f) put(pixels, width, x, y, *sh.fill, cov, target);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 bool sprite_pixel_box(std::span<const SpriteShape> shapes, double anchor_x, double anchor_y, float ui_scale, uint32_t width, uint32_t height,
@@ -421,6 +492,10 @@ void draw_sprite_shapes(std::span<uint8_t> pixels, uint32_t width, uint32_t heig
                         std::span<const SpriteShape> shapes, SpriteTarget target) {
     ScaledShape sc;
     for (const SpriteShape& sh : shapes) {
+        if (sh.kind == SpriteShapeKind::glyphs) {
+            draw_glyph_run(pixels, width, height, anchor_x, anchor_y, ui_scale, sh, target);
+            continue;
+        }
         scale_shape(sh, ui_scale, sc);
         const PixelBox b = shape_box(sc, anchor_x, anchor_y, width, height);
         for (int pass = 0; pass < 2; ++pass) {  // the fill, then the stroke over it
@@ -450,6 +525,10 @@ void draw_sprite_shapes_sampled(std::span<uint8_t> pixels, uint32_t width, uint3
                                 std::span<const SpriteShape> shapes, SpriteTarget target) {
     ScaledShape sc;
     for (const SpriteShape& sh : shapes) {
+        if (sh.kind == SpriteShapeKind::glyphs) {
+            draw_glyph_run(pixels, width, height, anchor_x, anchor_y, ui_scale, sh, target);
+            continue;
+        }
         scale_shape(sh, ui_scale, sc);
         const PixelBox b = shape_box(sc, anchor_x, anchor_y, width, height);
         const int n = sh.aa ? 4 : 1;

@@ -5,10 +5,10 @@
 // A glyph run is one SpriteShape (kind glyphs) holding a HudFont (an 8-bit coverage atlas and a glyph table, built by the host or baked from host-supplied TrueType bytes) and one quad
 // a glyph. It is rasterised on the CPU into the sprite tile like any other shape, so the GL renderer, which composites those tiles, draws it with no shader of its own. Spade ships no font.
 //
-// These are STUBS: the tests are written first and fail.
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -62,14 +62,56 @@ struct HudTextOptions {
 
 // Lays `text` (ASCII; a newline character starts a line; a code point the font lacks is skipped) out from its top-left corner. No kerning, no wrapping. WEIGHT is the host's: pass the bold font's bytes as a second HudFont.
 [[nodiscard]] inline GlyphRun layout_hud_text(const std::shared_ptr<const HudFont>& font, std::string_view text, const HudTextOptions& options = {}) {
-    (void)font;
-    (void)text;
-    (void)options;
-    return {};
+    GlyphRun run;
+    run.font = font;
+    if (!font || text.empty()) return run;
+    const float s = options.scale;
+    float cell = 0.0f;  // the widest digit's advance
+    if (options.tabular_figures) {
+        for (uint32_t d = '0'; d <= '9'; ++d) {
+            if (const HudGlyph* g = font->find(d)) cell = std::max(cell, g->advance);
+        }
+    }
+    float pen = 0.0f, widest = 0.0f;
+    uint32_t line = 0;
+    for (const char c : text) {
+        const auto code = static_cast<uint32_t>(static_cast<unsigned char>(c));
+        if (code == '\n') {
+            widest = std::max(widest, pen);
+            pen = 0.0f;
+            ++line;
+            continue;
+        }
+        const HudGlyph* g = font->find(code);
+        if (g == nullptr) continue;
+        float advance = g->advance, shift = 0.0f;
+        if (cell > 0.0f && code >= '0' && code <= '9') {
+            shift = 0.5f * (cell - g->advance);
+            advance = cell;
+        }
+        if (g->w > 0u && g->h > 0u && run.quads.size() < kMaxGlyphsPerRun) {
+            GlyphQuad q;
+            q.x = (pen + shift + g->bearing_x) * s;
+            q.y = (static_cast<float>(line) * font->line_height + font->ascent + g->bearing_y) * s;
+            q.w = static_cast<float>(g->w) * s;
+            q.h = static_cast<float>(g->h) * s;
+            q.ax = g->ax;
+            q.ay = g->ay;
+            q.aw = g->w;
+            q.ah = g->h;
+            run.quads.push_back(q);
+        }
+        pen += advance;
+    }
+    run.width = std::max(widest, pen) * s;
+    run.height = static_cast<float>(line + 1u) * font->line_height * s;
+    return run;
 }
 
 [[nodiscard]] inline const HudGlyph* HudFont::find(uint32_t code) const noexcept {
-    (void)code;
+    for (const HudGlyph& g : glyphs) {
+        if (g.code == code) return &g;
+    }
     return nullptr;
 }
 
