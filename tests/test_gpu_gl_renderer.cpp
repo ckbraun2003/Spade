@@ -4987,6 +4987,124 @@ TEST_F(GpuGlRenderer, ASpriteThatCannotBeDrawnIsRefusedByName) {
     EXPECT_NE(refused.error().context.find("shapes"), std::string::npos) << refused.error().context;
 }
 
+// H1: the screen-space HUD list, GL against the CPU reference. GL rasterises each element into a tile with the CPU's own code and composites the tiles last, over its
+// overlays, so the two agree up to the ground underneath and one level of rounding where a translucent shape covers a pixel. A translucent rounded plate with a
+// hairline, a circle, ticks along a segment and around an arc, a polyline, at four anchors and a ui_scale of 1.5; then the layer mask: an element on a layer the
+// mask clears draws nothing, byte for byte the frame without the list; and an element that cannot be drawn is refused by name.
+TEST_F(GpuGlRenderer, HudMatchesTheCpuReferenceWithinOneLevelOfRoundingAndTheLayerMaskHidesIt) {
+    using namespace spade::render;
+    RenderScene scene = make_ground_scene();
+    const SpriteColour white{255, 255, 255, 255}, red{230, 60, 60, 255}, hair{200, 210, 220, 255};
+    {
+        SpriteShape plate;
+        plate.kind = SpriteShapeKind::rrect;
+        plate.x1 = 60.0f;
+        plate.y1 = 28.0f;
+        plate.r = 6.0f;
+        plate.fill = SpriteColour{20, 30, 50, 200};
+        plate.stroke = hair;
+        plate.stroke_px = 1.0f;
+        HudElement e;
+        e.anchor = HudAnchor::top_left;
+        e.offset = glm::vec2(8.0f, 8.0f);
+        e.shapes = {plate};
+        scene.hud.push_back(e);
+    }
+    {
+        SpriteShape dot;
+        dot.kind = SpriteShapeKind::circle;
+        dot.r = 8.0f;
+        dot.fill = red;
+        dot.stroke = white;
+        dot.stroke_px = 2.0f;
+        HudElement e;
+        e.anchor = HudAnchor::bottom_right;
+        e.offset = glm::vec2(-14.0f, -14.0f);
+        e.shapes = {dot};
+        scene.hud.push_back(e);
+    }
+    {
+        HudElement e;
+        e.anchor = HudAnchor::bottom_centre;
+        e.offset = glm::vec2(0.0f, -10.0f);
+        e.shapes = make_hud_ticks(glm::vec2(-40.0f, 0.0f), glm::vec2(40.0f, 0.0f), 9u, 8.0f, white, 1.0f);
+        scene.hud.push_back(e);
+    }
+    {
+        HudElement e;
+        e.anchor = HudAnchor::top_right;
+        e.offset = glm::vec2(-24.0f, 24.0f);
+        e.shapes = make_hud_arc_ticks(glm::vec2(0.0f), 12.0f, 0.0f, 270.0f, 10u, 5.0f, hair, 1.0f);
+        const std::vector<glm::vec2> pts = {glm::vec2(-8, 20), glm::vec2(0, 28), glm::vec2(10, 22), glm::vec2(18, 34)};
+        for (const SpriteShape& s : make_hud_polyline(pts, red, 2.0f)) e.shapes.push_back(s);
+        scene.hud.push_back(e);
+    }
+    {
+        SpriteShape bar;  // on layer 2: the mask hides it
+        bar.kind = SpriteShapeKind::rrect;
+        bar.x1 = 50.0f;
+        bar.y1 = 10.0f;
+        bar.r = 3.0f;
+        bar.fill = SpriteColour{90, 200, 120, 255};
+        HudElement e;
+        e.anchor = HudAnchor::bottom_left;
+        e.offset = glm::vec2(10.0f, -24.0f);
+        e.layer = 2u;
+        e.shapes = {bar};
+        scene.hud.push_back(e);
+    }
+    RenderScene bare = scene;
+    bare.hud.clear();
+    RenderOptions options = comparable_options();
+    options.ui_scale = 1.5f;
+    const Camera camera = camera_over_ground();
+    const std::vector<uint8_t> cpu_on = cpu_rgba(scene, camera, options);
+    const std::vector<uint8_t> cpu_off = cpu_rgba(bare, camera, options);
+    const std::vector<uint8_t> gl_on = draw_and_read(scene, options, camera);
+    const std::vector<uint8_t> gl_off = draw_and_read(bare, options, camera);
+    ASSERT_EQ(gl_on.size(), kPixels * 4u);
+    const size_t drawn = count_differing(cpu_on, cpu_off);
+    ASSERT_GT(drawn, 400u) << "the HUD reaches the CPU frame";
+    ASSERT_GT(count_differing(gl_on, gl_off), 400u) << "and GL's";
+    const ChannelDiff base = channel_diff(cpu_off, gl_off);
+    const ChannelDiff d = channel_diff(cpu_on, gl_on);
+    RecordProperty("hud_pixels", static_cast<int>(drawn));
+    RecordProperty("worst_levels", d.worst);
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    std::printf("[ H1 hud ] %zu px drawn; worst %d levels (the ground alone %d), %zu over two; %zu pixels differ (the ground alone %zu); on %s\n", drawn, d.worst, base.worst, d.over_two, d.differing,
+                base.differing, device.c_str());
+    EXPECT_LE(d.worst, base.worst + 1) << device;
+    EXPECT_EQ(d.over_two, base.over_two) << device;
+    // the layer mask: layer 2 cleared draws every element but the bar, on both renderers, and clearing all the elements' layers draws the frame without the list, byte for byte
+    RenderOptions no_bar = options;
+    no_bar.layer_mask = 0xFFFFFFFFu & ~(1u << 2u);
+    const std::vector<uint8_t> gl_no_bar = draw_and_read(scene, no_bar, camera);
+    EXPECT_GT(count_differing(gl_on, gl_no_bar), 100u) << "the bar's layer is hidden: its pixels are gone";
+    EXPECT_EQ(count_differing(cpu_rgba(scene, camera, no_bar), gl_no_bar) <= count_differing(cpu_off, gl_off) + d.differing, true);
+    RenderOptions none = options;
+    none.layer_mask = 0xFFFFFFFFu & ~(1u << 1u) & ~(1u << 2u);
+    EXPECT_EQ(draw_and_read(scene, none, camera), gl_off) << "no element's layer is in the mask: the frame without the list, byte for byte";
+    EXPECT_EQ(draw_and_read(scene, options, camera), gl_on) << "and showing them again restores the same frame";
+}
+
+TEST_F(GpuGlRenderer, AHudElementThatCannotBeDrawnIsRefusedByName) {
+    using namespace spade::render;
+    RenderScene scene = make_ground_scene();
+    HudElement e;
+    e.layer = 32u;
+    SpriteShape s;
+    s.kind = SpriteShapeKind::circle;
+    s.r = 2.0f;
+    s.fill = SpriteColour{255, 255, 255, 255};
+    e.shapes = {s};
+    scene.hud.push_back(e);
+    const Camera camera = camera_over_ground();
+    const spade::Result<void> refused = renderer_->draw(scene, camera, comparable_options(), kWidth, kHeight);
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_NE(refused.error().context.find("hud[0]"), std::string::npos) << refused.error().context;
+    EXPECT_NE(refused.error().context.find("layer"), std::string::npos) << refused.error().context;
+}
+
 // Option A: the sprites are drawn from per-sprite tiles with one upload and one instanced draw; nothing of a frame is kept for the next. Three frames on ONE
 // renderer: sprites at A, the same sprites moved to B, then none. Each matches the CPU reference within the S3 band, and the sprite-free frame is exactly the
 // frame without sprites (no tile left behind).

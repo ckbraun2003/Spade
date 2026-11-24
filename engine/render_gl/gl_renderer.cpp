@@ -2129,6 +2129,7 @@ struct GlRenderer::Impl {
     GLint sprite_uniform_viewport = -1;
     size_t sprite_tiles_capacity = 0, sprite_pixels_capacity = 0;  // in elements
     render::SpriteTiles sprite_tiles;                              // reused every frame
+    render::SpriteTiles hud_tiles;                                 // H1: the HUD list's, likewise
     GLuint ssbo_flow_lines = 0;
     size_t flow_lines_capacity = 0;  // in vec4s
     std::vector<glm::vec4> flow_line_segments;
@@ -3218,6 +3219,9 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
             return std::unexpected(Error{valid.error().code, "GlRenderer::draw: flow polyline " + std::to_string(i) +
                                                                  ": " + valid.error().context});
         }
+    }
+    if (Result<void> valid = render::validate_hud(scene.hud); !valid) {
+        return std::unexpected(Error{valid.error().code, "GlRenderer::draw: " + valid.error().context});
     }
     if (Result<void> valid = render::validate_sprite_budget(scene.sprites); !valid) {
         return std::unexpected(Error{valid.error().code, "GlRenderer::draw: " + valid.error().context});
@@ -4326,9 +4330,10 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     // and written, strictly nearer wins (setPixelIfCloser's rule), and nothing
     // is culled, as on the CPU. In every raster mode, filled.
     // D182 S3: the sprites, after the flow lines and before the overlays, as raster_cpu draws them.
-    if (!sensor && render::rasterize_sprite_tiles(scene, camera, options, width, height, s.sprite_tiles) > 0u) {
-        upload_in_place(gl, s.ssbo_sprite_tiles, s.sprite_tiles_capacity, s.sprite_tiles.tiles);
-        upload_in_place(gl, s.ssbo_sprite_pixels, s.sprite_pixels_capacity, s.sprite_tiles.pixels);
+    // The tiles' composite, for the world sprites here and the HUD list after the overlays (H1): uploaded and drawn as one instanced quad a tile, premultiplied over the frame, depth off.
+    const auto composite_tiles = [&](const render::SpriteTiles& tiles) {
+        upload_in_place(gl, s.ssbo_sprite_tiles, s.sprite_tiles_capacity, tiles.tiles);
+        upload_in_place(gl, s.ssbo_sprite_pixels, s.sprite_pixels_capacity, tiles.pixels);
         gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
         gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, s.ssbo_sprite_tiles);
         gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, s.ssbo_sprite_pixels);
@@ -4340,13 +4345,14 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
         gl.UseProgram(s.sprite_program);
         gl.Uniform2f(s.sprite_uniform_viewport, static_cast<float>(width), static_cast<float>(height));
         gl.BindVertexArray(s.empty_vao);
-        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(s.sprite_tiles.tiles.size()));
+        gl.DrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(tiles.tiles.size()));
         gl.BindVertexArray(0);
         gl.DepthMask(GL_TRUE);
         gl.Enable(GL_DEPTH_TEST);
         gl.Disable(GL_BLEND);
         gl.BlendFunc(GL_ONE, GL_ZERO);
-    }
+    };
+    if (!sensor && render::rasterize_sprite_tiles(scene, camera, options, width, height, s.sprite_tiles) > 0u) composite_tiles(s.sprite_tiles);
     if (options.overlays && !sensor) {  // a sensor frame is the geometry alone
         const render::OverlayGeometry overlays = render::overlay_geometry(scene, options);
         std::vector<float>& v = s.overlay_vertices;
@@ -4392,6 +4398,8 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
             if (triangle_vertices > 0) gl.DrawArrays(GL_TRIANGLES, line_vertices, triangle_vertices);
         }
     }
+    // H1: the screen-space draw list, last, over the overlays, as raster_cpu draws it.
+    if (!sensor && render::rasterize_hud_tiles(scene, options, width, height, s.hud_tiles) > 0u) composite_tiles(s.hud_tiles);
     gl.BindVertexArray(0);
     gl.UseProgram(0);
 

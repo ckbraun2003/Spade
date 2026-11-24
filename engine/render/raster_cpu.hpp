@@ -162,4 +162,8 @@ struct OverlayGeometry {
 size_t rasterize_sprite_tiles(const RenderScene& scene, const Camera& camera, const RenderOptions& options, uint32_t width, uint32_t height,
                               SpriteTiles& out);
 
+// H1: the HUD list's elements this render draws (the slot and layer masks), each rasterised into a tile of its own as the sprites are, in list order; the GL renderer composites them last, over its
+// overlays, as render() draws them. `out` is cleared first. Returns the tile count. The caller validates the list (validate_hud).
+size_t rasterize_hud_tiles(const RenderScene& scene, const RenderOptions& options, uint32_t width, uint32_t height, SpriteTiles& out);
+
 }  // namespace spade::render
