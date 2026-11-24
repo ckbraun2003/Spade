@@ -292,11 +292,13 @@ inline constexpr glm::vec3 kBlowupOrange{0.96f, 0.63f, 0.25f};
     return std::min(std::max(t, 0.0), 1.0);
 }
 
-[[nodiscard]] inline glm::vec3 omega_colour(double omega, const OmegaScale& scale) {
-    const double t = omega_unit(omega, scale);
+// The colour at a place t in [0, 1] on the scale (0 the low end). STUB (RED): the old map.
+[[nodiscard]] inline glm::vec3 omega_colour_unit(double t) {
     const float u = static_cast<float>(t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5);
     return t < 0.5 ? kBlowupTeal + (kBlowupBlue - kBlowupTeal) * u : kBlowupBlue + (kBlowupOrange - kBlowupBlue) * u;
 }
+
+[[nodiscard]] inline glm::vec3 omega_colour(double omega, const OmegaScale& scale) { return omega_colour_unit(omega_unit(omega, scale)); }
 
 // The film's FIXED scale: from the first frame's smallest Omega on any path to the last frame's largest (the axis value at the last tau).
 [[nodiscard]] inline OmegaScale film_omega_scale(const BlowupFilm& film, const PathOptions& o = {}) {
