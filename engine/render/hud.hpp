@@ -18,6 +18,7 @@
 #include <glm/glm.hpp>
 
 #include "core/error.hpp"
+#include "core/fp32_math.hpp"
 #include "render/sprites.hpp"
 
 namespace spade::render {
@@ -104,7 +105,7 @@ namespace detail {
     constexpr float kRad = 0.017453292f;
     for (uint32_t i = 0; i < count; ++i) {
         const float deg = count == 1u ? start_deg : start_deg + span_deg * (static_cast<float>(i) / static_cast<float>(count - 1u));
-        const glm::vec2 dir(std::cos(deg * kRad), -std::sin(deg * kRad));  // the frame's y is down
+        const glm::vec2 dir(spade::math::cos32(deg * kRad), -spade::math::sin32(deg * kRad));  // the frame's y is down
         out.push_back(detail::hud_line(centre + dir * radius, centre + dir * (radius + length_px), colour, stroke_px, SpriteCap::flat));
     }
     return out;
