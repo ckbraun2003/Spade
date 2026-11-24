@@ -43,6 +43,7 @@
 #include "flow_still.hpp"
 #include "fpv_trim.hpp"
 #include "gpu_skip.hpp"
+#include "../tools/flow_movie/live_case.hpp"  // flow_movie::HoverTrim, parse_hover_trim, lines_hash: the record the film reads
 #include "openframe5f_model.hpp"
 #include "phantom_case.hpp"
 #include "physics/airflow/fluid_step.hpp"
@@ -99,6 +100,24 @@ class ObservedFluid final : public an::LiveFluid {
         return wrapper;
     };
 }
+
+// What the run settled at and what it ran with: the record flow_movie's --hover-trim reads (tools/flow_movie/data/<drone>/hover_trim.txt).
+struct TrimRecord {
+    double throttle = 0.0;
+    double duty = 0.0;
+    double omega_t = 0.0;
+    double share = 0.0;
+    uint32_t steps = 0;
+    uint32_t windows = 0;
+    uint32_t cg_floor = 0;
+    bool hover_start = false;
+    std::string lines_hash;
+    std::string ticket;
+    std::string sha;
+    std::string date;
+};
+
+[[nodiscard]] std::string trim_record_text(const TrimRecord&) { return {}; }
 
 struct Case {
     spade::testing::PhantomCase made;
@@ -302,3 +321,32 @@ TEST(GpuFpvTrim, HoverTrimOnTheFilmBox) {
 }
 
 }  // namespace
+
+// The record the driver writes is the record the film reads: it parses back to what ran, settings included (CPU, always on).
+TEST(FpvTrimRecord, TheRecordTheDriverWritesParsesBackToWhatRanSettingsIncluded) {
+    const TrimRecord in{.throttle = 0.17817, .duty = 0.21926, .omega_t = 1053.766, .share = 0.99502, .steps = 13416, .windows = 26, .cg_floor = 16,
+                        .hover_start = true, .lines_hash = "94fe2587f49143c6", .ticket = "spade-physics-fpv-trim-gpu-abc12345", .sha = "abc12345", .date = "2026-11-24"};
+    const auto t = flow_movie::parse_hover_trim(trim_record_text(in));
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    EXPECT_EQ(t->drone, "openframe5f");
+    EXPECT_NEAR(t->throttle, in.throttle, 1.0e-9);
+    EXPECT_NEAR(t->duty, in.duty, 1.0e-9);
+    EXPECT_NEAR(t->omega_t, in.omega_t, 1.0e-9);
+    EXPECT_NEAR(t->share, in.share, 1.0e-9);
+    EXPECT_EQ(t->verdict, "settled");
+    EXPECT_EQ(t->steps, in.steps);
+    EXPECT_EQ(t->windows, in.windows);
+    EXPECT_EQ(t->cg_floor, 16u);
+    EXPECT_DOUBLE_EQ(t->cell_mm, 1.25);
+    EXPECT_EQ(t->step_us, 25u);
+    EXPECT_EQ(t->start, "hover_start");
+    EXPECT_EQ(t->lines_hash, in.lines_hash);
+    EXPECT_EQ(t->ticket, in.ticket);
+    EXPECT_EQ(t->sha, in.sha);
+    EXPECT_EQ(t->date, in.date);
+    TrimRecord rest = in;
+    rest.hover_start = false;
+    const auto r = flow_movie::parse_hover_trim(trim_record_text(rest));
+    ASSERT_TRUE(r.has_value()) << r.error().context;
+    EXPECT_EQ(r->start, "rest");
+}
