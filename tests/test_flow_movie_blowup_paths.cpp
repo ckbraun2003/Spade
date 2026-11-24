@@ -518,6 +518,37 @@ TEST(FlowMovieBlowupPaths, ThePiecesLayoutSeedsTheCoreAtSixHeightsAndTheSheetOnl
     }
 }
 
+TEST(FlowMovieBlowupPaths, ThePerspectiveFitKeepsAWideFlatBodysNearRimInsideThePictureWhereTheOrthographicFitCutsItOff) {
+    std::vector<glm::vec3> disc;
+    for (int k = 0; k < 72; ++k) {
+        const float a = 6.2831853f * static_cast<float>(k) / 72.0f;
+        disc.push_back(glm::vec3(2.0f * std::cos(a), 0.0f, 2.0f * std::sin(a)));
+    }
+    const float elevation = 18.0f * 3.14159265f / 180.0f, fov = 0.8f, aspect = 1920.0f / 1004.0f, margin = 0.12f;
+    const auto make = [&](float d) {
+        spade::render::Camera c;
+        const glm::vec3 direction(0.0f, std::sin(elevation), std::cos(elevation));
+        c.position = d * direction;
+        c.orientation = glm::quatLookAt(-direction, glm::vec3(0.0f, 1.0f, 0.0f));
+        return c;
+    };
+    const flow_movie::PathExtent flat{2.0, 0.0};
+    const float ortho = flow_movie::camera_distance_for_extent(flow_movie::view_extent(flat, 18.0), fov, aspect, margin);
+    const float fitted = flow_movie::projected_fit_distance(disc, make, fov, aspect, margin, ortho);
+    EXPECT_GT(fitted, 1.03f * ortho) << "the near rim is magnified: the fit has to back off (ortho " << ortho << ", fitted " << fitted << ")";
+    const spade::render::Camera c = make(fitted);
+    const glm::vec3 right = c.orientation * glm::vec3(1.0f, 0.0f, 0.0f), up = c.orientation * glm::vec3(0.0f, 1.0f, 0.0f), forward = c.orientation * glm::vec3(0.0f, 0.0f, -1.0f);
+    EXPECT_GT(glm::dot(-c.position, forward), 0.0f) << "the camera looks at the origin";
+    float worst = 0.0f;
+    for (const glm::vec3& p : disc) {
+        const glm::vec3 v = p - c.position;
+        const float depth = glm::dot(v, forward);
+        worst = std::max({worst, std::fabs(glm::dot(v, right)) / (depth * std::tan(0.5f * fov) * aspect), std::fabs(glm::dot(v, up)) / (depth * std::tan(0.5f * fov))});
+    }
+    EXPECT_LE(worst, 1.0f - margin + 1.0e-3f);
+    EXPECT_GT(worst, 1.0f - margin - 0.1f) << "and it is not backed off further than it needs";
+}
+
 TEST(FlowMovieBlowupPaths, ATubeWiderThanTheRenderersLimitIsClampedToIt) {
     // 30 px ribbons drawn 3x as large for supersampling ask for 90 px; the polyline pass refuses more than 64 ("the width is not 0 or 0.5 to 64 pixels")
     const flow_movie::OmegaScale scale{1.0, 100.0};

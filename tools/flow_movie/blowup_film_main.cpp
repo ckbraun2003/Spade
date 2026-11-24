@@ -58,6 +58,7 @@ struct Options {
     uint32_t seeds = 90;       // --seeds N: the paths drawn
     double turns = 3.0;        // --turns T: the most turns about the axis each way a path makes
     double ribbon_px = 30.0;   // --ribbon-px P: the widest ribbon at 1080 rows
+    int stop_outward = -1;     // --stop-outward 0|1: end each leg where the flow turns outward (-1: the layout's own)
     bool pieces = false;       // --layout pieces: finite pieces of --turns turns each way, no crop (blowup_paths.hpp)
     bool turns_given = false;  // --turns was on the command line
     bool spindle = false;      // --layout spindle: the spindle's seeds and long axial stop (blowup_paths.hpp)
@@ -99,6 +100,7 @@ struct Options {
     if (o.golden_seeds) path_options.rings.clear();
     if (o.turns_given || !(o.spindle || o.pieces)) path_options.max_turns = o.turns;
     if (o.funnel >= 0.0) path_options.funnel = o.funnel;
+    if (o.stop_outward >= 0) path_options.stop_outward = o.stop_outward == 1;
     const flow_movie::OmegaScale fixed = flow_movie::film_omega_scale(o.film, path_options);
     const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
     spade::render::Camera probe;
@@ -114,7 +116,16 @@ struct Options {
         const std::vector<flow_movie::Path> paths = flow_movie::blowup_paths(field, tau, path_options);
         const flow_movie::OmegaScale scale = o.frame_colour ? flow_movie::frame_omega_scale(paths) : fixed;
         const flow_movie::PathExtent extent = flow_movie::paths_extent(paths, zoom);
-        const float distance = flow_movie::camera_distance_for_extent(flow_movie::view_extent(extent, o.elevation), probe.fov_y_radians, aspect, flow_movie::kBlowupPathsMargin);
+        const float start_distance = flow_movie::camera_distance_for_extent(flow_movie::view_extent(extent, o.elevation), probe.fov_y_radians, aspect, flow_movie::kBlowupPathsMargin);
+        std::vector<glm::vec3> world_points;
+        for (const flow_movie::Path& path : paths) {
+            for (const glm::dvec3& p : path.points) world_points.push_back(flow_movie::blowup_world_point(p, zoom));
+        }
+        const auto camera_at = [&](float d) {
+            const float half = d * std::tan(0.5f * probe.fov_y_radians) * aspect;
+            return flow_movie::shifted_right_of_panel(flow_movie::orbit(glm::vec3(0.0f), d, 28.0f, static_cast<float>(o.elevation)), static_cast<float>(o.shift) * half);
+        };
+        const float distance = flow_movie::projected_fit_distance(world_points, camera_at, probe.fov_y_radians, aspect, flow_movie::kBlowupPathsMargin, start_distance);
         const float radius = static_cast<float>(std::hypot(extent.horizontal, extent.vertical));
         spade::render::RenderScene scene;
         scene.lighting.sky_zenith = glm::vec3(1.0f);
@@ -125,7 +136,18 @@ struct Options {
         const double half_height_world = field.extent(tau).core_half_height / zoom;
         const double half_height_px = half_height_world * std::cos(o.elevation * 3.14159265358979323846 / 180.0) * 0.5 * picture_rows / (static_cast<double>(distance) * std::tan(0.5 * static_cast<double>(probe.fov_y_radians)));
         std::printf("silhouette frame %u mid_row %.1f half_height_px %.2f\n", k, 0.5 * picture_rows, half_height_px);
-        const spade::render::Camera camera = flow_movie::shifted_right_of_panel(flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, static_cast<float>(o.elevation)), static_cast<float>(o.shift) * half_width);
+        const spade::render::Camera camera = camera_at(distance);
+        (void)half_width;
+        {  // the world's reach at each band of |z| / half-height, over the mid-plane band's reach: the silhouette from the data
+            double reach[6] = {0, 0, 0, 0, 0, 0};
+            for (const flow_movie::Path& path : paths) {
+                for (const glm::dvec3& p : path.points) {
+                    const std::size_t b = std::min<std::size_t>(5u, static_cast<std::size_t>(std::fabs(p.z) / field.extent(tau).core_half_height * 2.0));
+                    reach[b] = std::max(reach[b], std::hypot(p.x, p.y));
+                }
+            }
+            std::printf("reach frame %u: |z|/H 0-.5 %.3g, .5-1 %.3g, 1-1.5 %.3g, 1.5-2 %.3g, 2-2.5 %.3g, 2.5+ %.3g (in the paper's units; ratio to the first band: %.2f %.2f %.2f %.2f %.2f)\n", k, reach[0], reach[1], reach[2], reach[3], reach[4], reach[5], reach[1] / reach[0], reach[2] / reach[0], reach[3] / reach[0], reach[4] / reach[0], reach[5] / reach[0]);
+        }
         flow_movie::TubeLook look;
         look.max_px = width_px * static_cast<float>(o.ssaa);
         look.eye = camera.position;
@@ -224,6 +246,8 @@ int main(int argc, char** argv) {
             o.pieces = layout == "pieces";
         } else if (arg == "--funnel" && value(v)) {
             o.funnel = v;
+        } else if (arg == "--stop-outward" && value(v)) {
+            o.stop_outward = v > 0.5 ? 1 : 0;
         } else if (arg == "--shift" && value(v)) {
             o.shift = v;
         } else if (arg == "--tube-lift" && value(v)) {

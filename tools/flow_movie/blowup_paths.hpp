@@ -434,6 +434,32 @@ inline constexpr float kBlowupTubeLayerWidth[3] = {1.0f, 0.7f, 0.28f};  // rim, 
     return lines;
 }
 
+// The camera distance at which every point lies inside the picture under the REAL perspective (the pinhole's: the body's near rim is magnified, which the orthographic fit above ignores: a wide, flat
+// body of long strands came out cut off at both sides), with `margin` clear on every side. `make_camera(distance)` gives the camera for a distance (the shift for the readout panel included); the
+// search starts at `start` and grows 4% a step. A camera looks along its orientation's -Z, with +X right and +Y up.
+template <class MakeCamera>
+[[nodiscard]] inline float projected_fit_distance(const std::vector<glm::vec3>& points, MakeCamera make_camera, float fov_y_radians, float aspect, float margin, float start) {
+    const float keep = 1.0f - margin;
+    const float tan_half = std::tan(0.5f * fov_y_radians);
+    float distance = start;
+    for (int i = 0; i < 200; ++i) {
+        const spade::render::Camera camera = make_camera(distance);
+        const glm::vec3 right = camera.orientation * glm::vec3(1.0f, 0.0f, 0.0f), up = camera.orientation * glm::vec3(0.0f, 1.0f, 0.0f), forward = camera.orientation * glm::vec3(0.0f, 0.0f, -1.0f);
+        bool inside = true;
+        for (const glm::vec3& p : points) {
+            const glm::vec3 v = p - camera.position;
+            const float depth = glm::dot(v, forward);
+            if (!(depth > 1.0e-3f) || std::fabs(glm::dot(v, right)) > keep * depth * tan_half * aspect || std::fabs(glm::dot(v, up)) > keep * depth * tan_half) {
+                inside = false;
+                break;
+            }
+        }
+        if (inside) return distance;
+        distance *= 1.04f;
+    }
+    return distance;
+}
+
 // The camera moved `amount` of its own right vector to the LEFT, so the scene sits that far to the right in the picture (the readout panel's room).
 [[nodiscard]] inline spade::render::Camera shifted_right_of_panel(spade::render::Camera camera, float amount) {
     camera.position -= camera.orientation * glm::vec3(1.0f, 0.0f, 0.0f) * amount;
