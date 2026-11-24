@@ -13,13 +13,22 @@
 #include <bit>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <limits>
 #include <string>
 #include <vector>
 
 #include "airflow_solid_shapes.hpp"
+#include <glm/gtc/quaternion.hpp>
+
+#include "physics/airflow/fluid_step.hpp"
 #include "physics/airflow/solid_tiles.hpp"
 #include "physics/airflow/solids.hpp"
+#include "scene/model_file.hpp"
+#include "state/layout.hpp"
+#include "vehicles/airflow_solids.hpp"
+#include "vehicles/part_pose.hpp"
 
 namespace {
 
@@ -178,6 +187,49 @@ TEST(SolidTileMap, EveryFaceReadsWhatTheDenseFieldHolds) {
     }
 }
 
+// The library's reference quad, its ten real parts as solids at 4 mm in a 96 x 32 x 96 box (tests/solid_drone_rig.hpp's recipe, without the stepping): real thin
+// parts, wall crossings and free-slip layers that no analytic scene above has. The lead asked for the FPV solids; the 5-inch FPV at 1.25 mm is a 17 M-cell,
+// 4 GB opt-in run (test_airflow_fpv_solids.cpp) and LiveRun hands out no SolidField, so this is the repo's cheap real-airframe rig.
+[[nodiscard]] std::string library_quad_solids(SolidField& out, GridShape& shape) {
+    namespace vh = spade::vehicles;
+    const std::filesystem::path file = std::filesystem::path(SPADE_ASSETS_DIR) / "library" / "drones" / "reference_quad.model.yaml";
+    auto loaded = spade::scene::load_model_file(file);
+    if (!loaded) return "the library quad: " + loaded.error().context;
+    shape = GridShape{96, 32, 96, 0.004f};
+    constexpr float kWind = 3.0f;
+    const glm::vec3 origin = -0.5f * shape.dx * glm::vec3(96.0f, 32.0f, 96.0f);
+    DomainBc bc;
+    bc.ambient = glm::vec3(kWind, 0.0f, 0.0f);
+    const FluidConfig cfg{.rho = 1.225f, .nu = 0.0f, .h = 0.5f * shape.dx / kWind, .n_v = kSolidsCgIterations, .interior = SolidInterior::extrapolate};
+    spade::BodyState body{};
+    body.pos = glm::vec3(0.0f);
+    body.orient = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    const std::array<float, 4> still{};
+    auto posed = vh::posed_parts(loaded->model, body, still, still, vh::PartFilter::rigid_only);
+    if (!posed) return "posed_parts: " + posed.error().context;
+    auto grid = make_grid(shape, bc);
+    if (!grid) return "make_grid: " + grid.error().context;
+    MacGrid& g = *grid;
+    std::fill(g.u.begin(), g.u.end(), kWind);
+    auto scratch = make_fluid_scratch(g, bc, cfg);
+    if (!scratch) return "make_fluid_scratch: " + scratch.error().context;
+    FluidScratch& fs = *scratch;
+    const vh::AirflowSolids solids(loaded->model, *posed, origin);  // outlives set_solids()
+    auto parts = solids.parts();
+    if (!parts) return "the airframe's solid parts: " + parts.error().context;
+    if (auto set = set_solids(fs, g, bc, *parts, solids.sampler()); !set) return "set_solids: " + set.error().context;
+    out = fs.solids;
+    return {};
+}
+
+TEST(SolidTileMap, EveryFaceOfTheLibraryQuadsSolidsReadsWhatTheDenseFieldHolds) {
+    SolidField dense;
+    GridShape shape;
+    const std::string why = library_quad_solids(dense, shape);
+    ASSERT_TRUE(why.empty()) << why;
+    expect_packs_exactly(dense, shape, "the library quad's parts at 4 mm");
+}
+
 TEST(SolidTileMap, AFullyOpenGridAllocatesNoTile) {
     const GridShape s{20, 18, 13, 1.0f};
     const SolidField open = *make_solid_field(s);
@@ -222,7 +274,25 @@ TEST(SolidTileMap, ATileAllocatedForOneNonDefaultFaceHoldsTheRestAsDefaults) {
 // only. A slot is 512 x 17 = 8,704 B, so 2.5 B a cell at 17.0 M cells allows about 4,880 slots, and 101,728 solid cells in 4,880 slots needs only about 21 solid
 // cells a slot on average: the real frame packs at an estimated 0.5 to 1.5 B a cell, inside the bound. What the box stand-ins do NOT cover is thin sheets
 // spread over many tiles one cell thick; the kit has none (the classifier drew no sheet).
+// OPT-IN, SPADE_SOLID_TILE_BIG=1 (the lead, 2026-11-24): the film's box builds a dense field of 1.55 GB, a hazard to every other test in a parallel ctest chunk on a
+// box with 4 to 5 GB free, whatever its own time. The default suite keeps the face-by-face equality on the analytic scenes and the library quad above and the
+// one-face tile test, so every gate still proves equality; this full-size bytes number runs as its own ticket with the variable set.
+[[nodiscard]] bool big_enabled() {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)  // getenv
+#endif
+    const char* e = std::getenv("SPADE_SOLID_TILE_BIG");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    return e != nullptr && e[0] == '1';
+}
+
 TEST(SolidTileMap, TheBytesFallToUnderFivePercent) {
+    if (!big_enabled()) {
+        GTEST_SKIP() << "opt-in: set SPADE_SOLID_TILE_BIG=1. It builds a 1.55 GB dense field (the design's 268 x 424 x 268 box), too heavy for a parallel ctest chunk.";
+    }
     const GridShape s{268, 424, 268, 0.0025f};
     const glm::vec3 centre(0.335f, 0.53f, 0.335f);
     Scene scene;
