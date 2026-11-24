@@ -63,11 +63,8 @@ struct Path {
     std::size_t seed = 0;            // the seed's index in points
 };
 
-// Omega = u_theta / r = q^-(1 + h) F(X, eta): finite at the axis (F is finite at X = 0). The library's own pieces.
-[[nodiscard]] inline double angular_rotation(const spade::blowup_viz::Field& field, double r, double z, double tau) noexcept {
-    const spade::blowup_viz::Similarity s = field.similarity(r, z, tau);
-    return std::pow(s.q, -(1.0 + field.params().h)) * field.F(s.x, s.eta);
-}
+// Omega = u_theta / r = q^-(1 + h) F(X, eta): finite at the axis (F is finite at X = 0). The library's own accessor (Physics, pinned against u_theta / r to 1e-13, NaN on bad input).
+[[nodiscard]] inline double angular_rotation(const spade::blowup_viz::Field& field, double r, double z, double tau) noexcept { return field.angular_velocity(r, z, tau); }
 
 namespace detail {
 
