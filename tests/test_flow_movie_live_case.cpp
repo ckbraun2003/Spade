@@ -8,7 +8,12 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -269,3 +274,179 @@ TEST(FlowMovieLiveCase, TheSolidsCgFloorReachesTheResolvedCaseAndZeroLeavesTheDe
     EXPECT_EQ(raised->solids_cg_floor, 12u);
 }
 
+// ---------------------------------------------------------------------------
+// O158: the hover trim record. tools/flow_movie/data/openframe5f/hover_trim.txt is the measured result of the frame-in-the-loop trim (Physics' GpuFpvTrim
+// run); --hover-trim puts its throttle into the film, checks the setup gives its omega_t, and names the file in the cache's mark.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr const char* kFpvModel = "../tools/flow_movie/data/openframe5f/openframe5f.model.yaml";
+
+const std::string kTrimText =
+    "# a trim record\n"
+    "drone: openframe5f\n"
+    "throttle: 0.17817\n"
+    "duty: 0.21926\n"
+    "omega_t: 1053.766\n"
+    "share: 0.99502\n"
+    "verdict: settled\n"
+    "steps: 13416\n"
+    "windows: 26\n"
+    "ticket: spade-physics-fpv-trim-gpu-3628eec9\n"
+    "sha: 3628eec9\n"
+    "date: 2026-11-24\n";
+
+std::string without_line(std::string text, const std::string& key) {
+    const std::size_t at = text.find(key + ":");
+    const std::size_t end = text.find('\n', at);
+    text.erase(at, end - at + 1);
+    return text;
+}
+
+std::string with_value(std::string text, const std::string& key, const std::string& value) {
+    const std::size_t at = text.find(key + ":");
+    const std::size_t end = text.find('\n', at);
+    text.replace(at, end - at, key + ": " + value);
+    return text;
+}
+
+spade::Result<flow_movie::LiveCase> fpv_film() {
+    return flow_movie::d1_web_live_case(0.01, spade::testing::kD1FpvGrid, 0.0f, 25.0e-6f, 0.17f, kFpvModel,
+                                        spade::testing::d1_fpv_hold(0.0f));
+}
+
+}  // namespace
+
+TEST(FlowMovieHoverTrim, TheRecordParsesToItsFields) {
+    const auto t = flow_movie::parse_hover_trim(kTrimText);
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    EXPECT_EQ(t->drone, "openframe5f");
+    EXPECT_DOUBLE_EQ(t->throttle, 0.17817);
+    EXPECT_DOUBLE_EQ(t->duty, 0.21926);
+    EXPECT_DOUBLE_EQ(t->omega_t, 1053.766);
+    EXPECT_DOUBLE_EQ(t->share, 0.99502);
+    EXPECT_EQ(t->verdict, "settled");
+    EXPECT_EQ(t->steps, 13416u);
+    EXPECT_EQ(t->windows, 26u);
+    EXPECT_EQ(t->ticket, "spade-physics-fpv-trim-gpu-3628eec9");
+    EXPECT_EQ(t->sha, "3628eec9");
+    EXPECT_EQ(t->date, "2026-11-24");
+}
+
+TEST(FlowMovieHoverTrim, AMissingKeyADamagedValueAndAnUnsettledVerdictAreRefusedByName) {
+    for (const char* key : {"drone", "throttle", "duty", "omega_t", "share", "verdict", "steps", "windows", "ticket", "sha", "date"}) {
+        const auto t = flow_movie::parse_hover_trim(without_line(kTrimText, key));
+        ASSERT_FALSE(t.has_value()) << "no " << key;
+        EXPECT_NE(t.error().context.find(key), std::string::npos) << t.error().context;
+    }
+    for (const auto& [key, bad] : std::vector<std::pair<std::string, std::string>>{{"throttle", "fast"},
+                                                                                    {"throttle", "1.5"},
+                                                                                    {"duty", "-0.1"},
+                                                                                    {"omega_t", "nan"},
+                                                                                    {"omega_t", "0"},
+                                                                                    {"share", "inf"},
+                                                                                    {"steps", "13416.5"},
+                                                                                    {"windows", "-1"},
+                                                                                    {"verdict", "unsettled"}}) {
+        const auto t = flow_movie::parse_hover_trim(with_value(kTrimText, key, bad));
+        ASSERT_FALSE(t.has_value()) << key << ": " << bad;
+        EXPECT_NE(t.error().context.find(key), std::string::npos) << t.error().context;
+    }
+    const auto twice = flow_movie::parse_hover_trim(kTrimText + "throttle: 0.2\n");
+    ASSERT_FALSE(twice.has_value());
+    EXPECT_NE(twice.error().context.find("throttle"), std::string::npos);
+    const auto unknown = flow_movie::parse_hover_trim(kTrimText + "gain: 0.25\n");
+    ASSERT_FALSE(unknown.has_value());
+    EXPECT_NE(unknown.error().context.find("gain"), std::string::npos);
+    EXPECT_FALSE(flow_movie::parse_hover_trim("").has_value());
+}
+
+TEST(FlowMovieHoverTrim, TheTrimReplacesTheProgramsThrottleAndNamesTheFileInTheMarkAndTheCard) {
+    auto lc = fpv_film();
+    ASSERT_TRUE(lc.has_value()) << lc.error().context;
+    const std::string identity_before = lc->identity;
+    const std::string notes_before = lc->notes;
+    ASSERT_FALSE(lc->program.points.empty());
+    EXPECT_NE(lc->program.points.front().controls.throttle, 0.17817f) << "the old trim's throttle is what the film flew";
+    const auto t = flow_movie::parse_hover_trim(kTrimText);
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    const auto ok = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "openframe5f");
+    ASSERT_TRUE(ok.has_value()) << ok.error().context;
+    for (const auto& point : lc->program.points) {
+        EXPECT_FLOAT_EQ(point.controls.throttle, 0.17817f);
+        EXPECT_TRUE(point.controls.armed);
+    }
+    EXPECT_NE(lc->identity, identity_before) << "a different throttle is a different solve: the cache's mark changes";
+    EXPECT_NE(lc->notes.find("0.17817"), std::string::npos) << lc->notes;
+    EXPECT_NE(lc->notes.find("1053.77"), std::string::npos) << lc->notes;
+    EXPECT_NE(lc->notes.find("spade-physics-fpv-trim-gpu-3628eec9"), std::string::npos) << lc->notes;
+    EXPECT_NE(lc->notes.size(), notes_before.size());
+    // the mark follows the file's bytes, not only the throttle: a record with another date is another mark
+    auto other = fpv_film();
+    ASSERT_TRUE(other.has_value());
+    const std::string text2 = with_value(kTrimText, "date", "2026-11-25");
+    ASSERT_TRUE(flow_movie::apply_hover_trim(*other, *flow_movie::parse_hover_trim(text2), text2, "openframe5f").has_value());
+    EXPECT_NE(other->identity, lc->identity);
+}
+
+TEST(FlowMovieHoverTrim, AnotherDroneANonHoverProgramADutyThatIsNotTheThrottlesAndAWrongOmegaAreRefused) {
+    const auto t = flow_movie::parse_hover_trim(kTrimText);
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    {
+        auto lc = fpv_film();
+        ASSERT_TRUE(lc.has_value());
+        const auto r = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "x500");
+        ASSERT_FALSE(r.has_value());
+        EXPECT_NE(r.error().context.find("openframe5f"), std::string::npos) << r.error().context;
+    }
+    {
+        auto lc = fpv_film();
+        ASSERT_TRUE(lc.has_value());
+        lc->program.points.push_back({1.0f, {true, 0.9f, 0.0f, 0.0f, 0.0f}});
+        const float before = lc->program.points.front().controls.throttle;
+        const auto r = flow_movie::apply_hover_trim(*lc, *t, kTrimText, "openframe5f");
+        ASSERT_FALSE(r.has_value());
+        EXPECT_NE(r.error().context.find("throttle"), std::string::npos) << r.error().context;
+        EXPECT_EQ(lc->program.points.front().controls.throttle, before) << "a refused trim leaves the film as it was";
+    }
+    {
+        auto lc = fpv_film();
+        ASSERT_TRUE(lc.has_value());
+        flow_movie::HoverTrim bad = *t;
+        bad.duty = 0.3;
+        const auto r = flow_movie::apply_hover_trim(*lc, bad, kTrimText, "openframe5f");
+        ASSERT_FALSE(r.has_value());
+        EXPECT_NE(r.error().context.find("duty"), std::string::npos) << r.error().context;
+    }
+    {
+        auto lc = fpv_film();
+        ASSERT_TRUE(lc.has_value());
+        flow_movie::HoverTrim high = *t;
+        high.omega_t = t->omega_t * 1.01;
+        const auto r = flow_movie::apply_hover_trim(*lc, high, kTrimText, "openframe5f");
+        ASSERT_FALSE(r.has_value());
+        EXPECT_NE(r.error().context.find("omega"), std::string::npos) << r.error().context;
+        flow_movie::HoverTrim edge = *t;
+        edge.omega_t = t->omega_t * 1.002;  // inside 0.25%: the setup accepts it
+        auto lc2 = fpv_film();
+        ASSERT_TRUE(lc2.has_value());
+        EXPECT_TRUE(flow_movie::apply_hover_trim(*lc2, edge, kTrimText, "openframe5f").has_value());
+    }
+}
+
+TEST(FlowMovieHoverTrim, TheCommittedRecordParsesAndTheFilmsSetupGivesItsOmega) {
+    const auto path = std::filesystem::path(SPADE_REPO_DIR) / "tools/flow_movie/data/openframe5f/hover_trim.txt";
+    std::ifstream in(path, std::ios::binary);
+    ASSERT_TRUE(in.good()) << "the trim record is committed at " << path.string();
+    std::ostringstream text;
+    text << in.rdbuf();
+    const auto t = flow_movie::parse_hover_trim(text.str());
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    EXPECT_EQ(t->drone, "openframe5f");
+    EXPECT_EQ(t->verdict, "settled");
+    auto lc = fpv_film();
+    ASSERT_TRUE(lc.has_value()) << lc.error().context;
+    const auto ok = flow_movie::apply_hover_trim(*lc, *t, text.str(), "openframe5f");
+    EXPECT_TRUE(ok.has_value()) << (ok ? std::string() : ok.error().context);
+}

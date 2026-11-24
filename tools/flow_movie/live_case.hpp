@@ -151,4 +151,33 @@ using spade::testing::kD1Grid;
                                                              const spade::physics::airflow::GridShape& grid = kD1Grid,
                                                              const char* model_file = spade::testing::kLibraryQuad);
 
+// O158: the measured hover trim of a drone in its own box (the frame's air force in the loop), as a small record the film reads
+// (tools/flow_movie/data/<drone>/hover_trim.txt). `key: value` lines, '#' comments; every key is required.
+struct HoverTrim {
+    std::string drone;     // the web drone entry's id ("openframe5f"): the file is for that drone only
+    double throttle = 0.0;  // the settled throttle
+    double duty = 0.0;      // armed_duty(throttle) at the run's idle
+    double omega_t = 0.0;   // rad/s, rotor_omega_for_duty(duty): the speed the trim settled at
+    double share = 0.0;     // (lines' thrust + the frame's air force) / weight at the last window
+    std::string verdict;    // "settled" (the settling rule's own word); any other is refused
+    uint32_t steps = 0;
+    uint32_t windows = 0;
+    std::string ticket;
+    std::string sha;
+    std::string date;
+};
+
+// The file's text as a HoverTrim. Refused by name: a missing key, a key twice, an unknown key, a value that is not a number or a
+// whole number, a non-finite or out-of-range number (throttle and duty in [0, 1], omega_t and share above 0), a verdict that is
+// not "settled".
+[[nodiscard]] spade::Result<HoverTrim> parse_hover_trim(const std::string& text);
+
+// Puts the trim into the film: every control point's throttle becomes the file's. Refused by name: another drone than the file's,
+// a program whose points do not all hold one throttle (not a hover), a duty that is not armed_duty(throttle) at the case's idle
+// (within 1e-4), and a setup whose rotor_omega_for_duty(duty) is not the file's omega_t within 0.25%. On success the cache's mark
+// names the file (a hash of `file_text`) and the card's notes carry the trim's line (throttle, duty, omega_t, share, steps, windows,
+// ticket, sha, date).
+[[nodiscard]] spade::Result<void> apply_hover_trim(LiveCase& lc, const HoverTrim& trim, const std::string& file_text,
+                                                   const std::string& drone_id);
+
 }  // namespace flow_movie

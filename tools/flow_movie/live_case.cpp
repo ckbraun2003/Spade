@@ -318,4 +318,8 @@ spade::Result<LiveCase> d1_web_live_case(double seconds, const spade::physics::a
     return made;
 }
 
+spade::Result<HoverTrim> parse_hover_trim(const std::string&) { return HoverTrim{}; }
+
+spade::Result<void> apply_hover_trim(LiveCase&, const HoverTrim&, const std::string&, const std::string&) { return {}; }
+
 }  // namespace flow_movie
