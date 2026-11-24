@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -25,10 +26,11 @@
 #include <glm/vec3.hpp>
 
 #include "core/error.hpp"
+#include "render/hud_text.hpp"
 
 namespace spade::render {
 
-enum class SpriteShapeKind : uint8_t { circle, rect, line, polygon, arc, rrect };
+enum class SpriteShapeKind : uint8_t { circle, rect, line, polygon, arc, rrect, glyphs };
 // The ends of a line or an arc. square = Qt's default pen: the stroke runs half its width past the end (the crash X relies on it).
 enum class SpriteCap : uint8_t { square, flat, round };
 
@@ -48,6 +50,8 @@ struct SpriteShape {
     float stroke_px = 1.0f;                    // logical px, centred on the path; > 0 when there is a stroke
     bool aa = true;
     SpriteCap cap = SpriteCap::square;
+    // glyphs (H2, render/hud_text.hpp): a run of glyph quads laid out from the origin (x0, y0), drawn in `fill` (a coverage atlas, so no stroke). Null for every other kind.
+    std::shared_ptr<const GlyphRun> run;
 };
 
 struct WorldSprite {

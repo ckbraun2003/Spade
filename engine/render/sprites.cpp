@@ -67,6 +67,7 @@ Result<void> validate_sprite(const WorldSprite& sprite) {
                     if (!finite(p.x) || !finite(p.y)) return refuse(at + "a polygon point is not finite");
                 }
                 break;
+            case SpriteShapeKind::glyphs:  // STUB
             case SpriteShapeKind::line:
                 break;
         }
@@ -192,6 +193,8 @@ struct ScaledShape {
                 }
                 return false;
             }
+            case SpriteShapeKind::glyphs:  // STUB
+                return false;
             case SpriteShapeKind::line: {
                 const P2 a{x0, y0}, b{x1, y1};
                 const P2 ab{b.x - a.x, b.y - a.y};
@@ -265,6 +268,8 @@ struct ScaledShape {
                 for (size_t i = 0, j = npoly - 1u; i < npoly; j = i++) d = std::min(d, dist_to_segment(p, poly[j], poly[i]));
                 return d - hw;
             }
+            case SpriteShapeKind::glyphs:  // STUB
+                return kFar;
             case SpriteShapeKind::line: {
                 const P2 a{x0, y0}, b{x1, y1};
                 const P2 ab{b.x - a.x, b.y - a.y};
@@ -316,6 +321,8 @@ void scale_shape(const SpriteShape& sh, float s, ScaledShape& o) {
         case SpriteShapeKind::rrect:  // a rounded rect lies inside its rect
         case SpriteShapeKind::rect:
             o.bx0 = o.x0 - pad, o.bx1 = o.x0 + o.x1 + pad, o.by0 = o.y0 - pad, o.by1 = o.y0 + o.y1 + pad;
+            break;
+        case SpriteShapeKind::glyphs:  // STUB: nothing is drawn until the run lands
             break;
         case SpriteShapeKind::line:
             o.bx0 = std::min(o.x0, o.x1) - pad, o.bx1 = std::max(o.x0, o.x1) + pad;
