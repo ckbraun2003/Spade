@@ -16,3 +16,6 @@ cmake/archive_commit.txt export-subst
 # always LF (O140, tools/fc_link/px4, tools/fc_link/golden).
 tools/fc_link/px4/* text eol=lf
 tools/fc_link/golden/* text eol=lf
+
+# The vendored stb_truetype.h is hashed by a test: its bytes must be the upstream's on every checkout (no CRLF conversion).
+vendor/stb_truetype/stb_truetype.h -text
