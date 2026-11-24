@@ -172,10 +172,27 @@ inline constexpr uint32_t kMaterialShadingCount = 3;
 // than restoring headroom -- see task-VQ-A-brief.md and LightingDesc::
 // sun_direction's own comment below for the matching light-angle half of
 // this fix.
+// A procedural surface pattern on a material (world file schema v5, O168): the world file's `pattern:` mapping, by world position, RENDER-ONLY like the rest
+// of MaterialDesc. The kinds' order is the file's and Rendering's (checker, stripes, asphalt, grass). `contrast` and `seed` apply to asphalt and grass,
+// `axis` (0 x, 1 y, 2 z) to stripes and grass; a kind a field does not apply to holds that field's default, which the file reader enforces by refusing the
+// key and validate_material() by refusing the value. Colours are linear 0..1, no alpha. Rendering copies this into its own render::SurfacePattern.
+enum class SurfacePatternKind : uint8_t { checker = 0, stripes = 1, asphalt = 2, grass = 3 };
+
+struct SurfacePatternDesc {
+    SurfacePatternKind kind = SurfacePatternKind::checker;
+    glm::vec3 colour_a{0.0f};
+    glm::vec3 colour_b{0.0f};
+    float scale_m = 1.0f;    // metres, finite, > 0
+    float contrast = 1.0f;   // 0..1; asphalt and grass only
+    uint32_t seed = 0;       // asphalt and grass only
+    uint32_t axis = 0;       // 0 x, 1 y, 2 z; stripes and grass only
+};
+
 struct MaterialDesc {
     std::string name = "default";
     glm::vec4 base_color{0.800000012f, 0.800000012f, 0.800000012f, 1.0f};
     MaterialShading shading = MaterialShading::lambert;
+    std::optional<SurfacePatternDesc> pattern{};  // schema v5; absent is every world before it, to the byte
 };
 
 // Per-world lighting: one directional sun plus a flat ambient term and a two-
@@ -218,6 +235,10 @@ struct PropDesc {
     std::string mesh_ref;
     SdfPose pose;
     uint32_t material = 0;
+    // The render layer (world file schema v5, H1b): 0 is UNSET, a prop on no layer, drawn whatever the render call's layer mask says (every world before v5,
+    // written as nothing). 1..31 is explicit: the prop draws iff that bit of the mask is set. Layer 0 is the ground grid's (Spade-reserved), so a prop cannot
+    // be put on it: validate_world_desc() refuses a value above 31 and the file reader refuses `layer: 0`, both by path.
+    uint8_t layer = 0;
 };
 
 // The builder's product: everything needed to instantiate one world, and
