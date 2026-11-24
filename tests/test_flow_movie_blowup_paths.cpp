@@ -453,6 +453,44 @@ TEST(FlowMovieBlowupPaths, AFunnelNarrowsTheRadialLimitWithHeightSoTheSilhouette
     EXPECT_GT(highest, 1.5) << "the helices still climb";
 }
 
+TEST(FlowMovieBlowupPaths, ThePiecesLayoutSeedsTheCoreAtSixHeightsAndTheSheetOnlyAtTheMidPlaneAndEndsEachPieceAfterItsTurns) {
+    const auto rings = flow_movie::pieces_rings();
+    std::vector<double> heights;
+    size_t inner = 0, outer = 0, total = 0;
+    for (const auto& r : rings) {
+        total += r.count;
+        if (r.x < 0.5) {
+            inner += r.count;
+            if (std::find(heights.begin(), heights.end(), r.eta) == heights.end()) heights.push_back(r.eta);
+        } else {
+            outer += r.count;
+            EXPECT_LE(std::fabs(r.eta), 0.1) << "the sheet is seeded only in the mid-plane band (X " << r.x << ")";
+        }
+    }
+    EXPECT_EQ(heights.size(), 6u);
+    EXPECT_GE(*std::max_element(heights.begin(), heights.end()), 0.55);
+    EXPECT_LE(*std::min_element(heights.begin(), heights.end()), -0.55);
+    EXPECT_GT(inner, outer) << "the fast core is the focus";
+    for (const double turns : {0.5, 1.0, 1.5}) {
+        const flow_movie::PathOptions o = flow_movie::pieces_options(turns);
+        EXPECT_EQ(o.funnel, 0.0) << "no crop: trace length and seeding only";
+        EXPECT_LE(total * o.max_points * 3u + total * 3u * flow_movie::kBlowupTaperPieces, spade::render::kMaxFlowLineVertices) << "three layers of every piece stay inside the vertex budget";
+        bv::Params params;
+        params.u_amp = 1.0;
+        params.x_v = 3.9;
+        const bv::Field field{params};
+        const double tau = 1.0e-2;
+        for (const auto& path : flow_movie::blowup_paths(field, tau, o)) {
+            double turned = 0.0;
+            for (size_t k = 0; k + 1 < path.points.size(); ++k) {
+                const glm::dvec3 a = path.points[k], b = path.points[k + 1];
+                turned += std::fabs(std::atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y));
+            }
+            EXPECT_LE(turned, 2.0 * turns * 6.2832 + 1.0) << "a piece turns at most `turns` each way (" << turns << ")";
+        }
+    }
+}
+
 TEST(FlowMovieBlowupPaths, ATubeWiderThanTheRenderersLimitIsClampedToIt) {
     // 30 px ribbons drawn 3x as large for supersampling ask for 90 px; the polyline pass refuses more than 64 ("the width is not 0 or 0.5 to 64 pixels")
     const flow_movie::OmegaScale scale{1.0, 100.0};

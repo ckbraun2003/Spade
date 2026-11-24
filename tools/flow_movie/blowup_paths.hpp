@@ -61,6 +61,22 @@ struct SeedRing {
     return rings;
 }
 
+// ITERATION 4b (Physics, the lead: the page draws FINITE PIECES of true streamlines, tapered at both ends, not curves traced until they leave): the pieces layout seeds the sheet only in the mid-plane
+// band and the fast core at SIX heights above and below it, so the spindle comes from where the pieces are, not from a crop; a piece runs `max_turns` turns each way from its seed and ends there.
+[[nodiscard]] inline std::vector<SeedRing> pieces_rings() {
+    std::vector<SeedRing> rings;
+    for (const double x : {1.0, 1.8, 2.6, 3.4}) {
+        for (const double eta : {-0.05, 0.05}) rings.push_back({x, eta, 6u});
+    }
+    for (const double x : {0.5, 0.8}) {
+        for (const double eta : {-0.1, 0.1}) rings.push_back({x, eta, 6u});
+    }
+    for (const double x : {0.06, 0.14, 0.26, 0.4}) {
+        for (const double eta : {-0.6, -0.4, -0.2, 0.2, 0.4, 0.6}) rings.push_back({x, eta, 6u});
+    }
+    return rings;
+}
+
 struct PathOptions {
     std::vector<SeedRing> rings = default_rings();  // empty: the golden-ratio seeds below (`seeds` of them); else exactly these rings
     uint32_t seeds = 90;          // the figure draws about 100 to 150 ribbons; fewer here so that each helix stays separate
@@ -116,6 +132,17 @@ namespace detail {
     o.stop_z = 3.0;
     o.max_turns = 6.0;
     o.funnel = 0.75;
+    return o;
+}
+
+// The pieces layout's trace: no crop (the radial limit is the cylinder's, a safety), pieces of `turns` turns each way, points kept to the renderer's budget (216 strands x 3 layers).
+[[nodiscard]] inline PathOptions pieces_options(double turns = 1.0) {
+    PathOptions o;
+    o.rings = pieces_rings();
+    o.stop_z = 3.0;
+    o.max_turns = turns;
+    o.funnel = 0.0;
+    o.max_points = 360;
     return o;
 }
 

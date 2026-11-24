@@ -58,6 +58,8 @@ struct Options {
     uint32_t seeds = 90;       // --seeds N: the paths drawn
     double turns = 3.0;        // --turns T: the most turns about the axis each way a path makes
     double ribbon_px = 30.0;   // --ribbon-px P: the widest ribbon at 1080 rows
+    bool pieces = false;       // --layout pieces: finite pieces of --turns turns each way, no crop (blowup_paths.hpp)
+    bool turns_given = false;  // --turns was on the command line
     bool spindle = false;      // --layout spindle: the spindle's seeds and long axial stop (blowup_paths.hpp)
     double funnel = -1.0;      // --funnel F: the radial limit narrows with height (-1: the layout's own)
     double shift = 0.1;        // --shift F: the scene is moved right by F of the half-width, off the readout panel
@@ -92,10 +94,10 @@ struct Options {
 // The camera is fixed for the film: it fits the largest world radius of the first and the last frame's paths.
 [[nodiscard]] int run_paths(const Options& o, flow_movie::GlStage& stage, flow_movie::Clip& clip, const std::vector<uint32_t>& frames, uint32_t picture_rows) {
     const spade::blowup_viz::Field field{o.film.params};
-    flow_movie::PathOptions path_options = o.spindle ? flow_movie::spindle_options() : flow_movie::PathOptions{};
+    flow_movie::PathOptions path_options = o.spindle ? flow_movie::spindle_options() : o.pieces ? flow_movie::pieces_options(1.0) : flow_movie::PathOptions{};
     path_options.seeds = o.seeds;
     if (o.golden_seeds) path_options.rings.clear();
-    if (!o.spindle) path_options.max_turns = o.turns;
+    if (o.turns_given || !(o.spindle || o.pieces)) path_options.max_turns = o.turns;
     if (o.funnel >= 0.0) path_options.funnel = o.funnel;
     const flow_movie::OmegaScale fixed = flow_movie::film_omega_scale(o.film, path_options);
     const float aspect = static_cast<float>(o.width) / static_cast<float>(picture_rows);
@@ -213,8 +215,9 @@ int main(int argc, char** argv) {
             o.film.params.x_v = v;
         } else if (arg == "--layout" && i + 1 < argc) {
             const std::string layout = argv[++i];
-            if (layout != "rings" && layout != "spindle") return usage("--layout wants rings or spindle");
+            if (layout != "rings" && layout != "spindle" && layout != "pieces") return usage("--layout wants rings, spindle or pieces");
             o.spindle = layout == "spindle";
+            o.pieces = layout == "pieces";
         } else if (arg == "--funnel" && value(v)) {
             o.funnel = v;
         } else if (arg == "--shift" && value(v)) {
@@ -229,6 +232,7 @@ int main(int argc, char** argv) {
             o.ssaa = static_cast<uint32_t>(v);
         } else if (arg == "--turns" && value(v)) {
             o.turns = v;
+            o.turns_given = true;
         } else if (arg == "--ribbon-px" && value(v)) {
             o.ribbon_px = v;
         } else if (arg == "--elevation" && value(v)) {
