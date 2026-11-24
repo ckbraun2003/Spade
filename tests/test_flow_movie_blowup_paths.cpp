@@ -472,9 +472,19 @@ TEST(FlowMovieBlowupPaths, ThePiecesLayoutSeedsTheCoreAtSixHeightsAndTheSheetOnl
         }
     }
     EXPECT_EQ(heights.size(), 6u);
-    EXPECT_GE(*std::max_element(heights.begin(), heights.end()), 0.55);
-    EXPECT_LE(*std::min_element(heights.begin(), heights.end()), -0.55);
-    EXPECT_GT(inner, outer) << "the fast core is the focus";
+    EXPECT_GE(*std::max_element(heights.begin(), heights.end()), 0.4);
+    EXPECT_LE(*std::min_element(heights.begin(), heights.end()), -0.4);
+    EXPECT_GE(inner, 100u) << "the fast core's helices are the focus";
+    size_t arcs = 0;
+    for (const auto& r : rings) {
+        if (r.x >= 3.0 && r.turns > 0.0) {
+            arcs += r.count;
+            EXPECT_GE(r.turns, 0.25) << "the wide middle's arcs run a quarter to half a turn (X " << r.x << ")";
+            EXPECT_LE(r.turns, 0.5);
+        }
+    }
+    EXPECT_GE(arcs, 60u) << "mid-plane arcs out to X 6 make the sheet the widest part";
+    EXPECT_GE(std::max_element(rings.begin(), rings.end(), [](const auto& a, const auto& b) { return a.x < b.x; })->x, 6.0);
     for (const double turns : {0.5, 1.0, 1.5}) {
         const flow_movie::PathOptions o = flow_movie::pieces_options(turns);
         EXPECT_EQ(o.funnel, 0.0) << "no crop: trace length and seeding only";
@@ -484,7 +494,20 @@ TEST(FlowMovieBlowupPaths, ThePiecesLayoutSeedsTheCoreAtSixHeightsAndTheSheetOnl
         params.x_v = 3.9;
         const bv::Field field{params};
         const double tau = 1.0e-2;
-        for (const auto& path : flow_movie::blowup_paths(field, tau, o)) {
+        EXPECT_TRUE(o.stop_outward);
+        const auto pieces = flow_movie::blowup_paths(field, tau, o);
+        for (const auto& ring : rings) {
+            const double q = tau / (1.0 - ring.eta * ring.eta);
+            const double u_r = field.velocity_cyl(std::sqrt(2.0 * q * ring.x), ring.eta * std::pow(q, 0.5 - field.params().h), tau).r;
+            if (u_r > 0.0) ADD_FAILURE() << "ring X " << ring.x << " eta " << ring.eta << " seeds where u_r = " << u_r << " > 0";
+        }
+        EXPECT_EQ(pieces.size(), total) << "every seed gives a piece (none starts where the flow already turns outward)";
+        for (const auto& path : pieces) {
+            size_t outward = 0;
+            for (const glm::dvec3& p : path.points) {
+                if (field.velocity_cyl(std::hypot(p.x, p.y), p.z, tau).r > 0.0) ++outward;
+            }
+            EXPECT_LE(outward, 3u) << "a piece ends where its own streamline turns outward (only the step that crosses it may lie beyond)";
             double turned = 0.0;
             for (size_t k = 0; k + 1 < path.points.size(); ++k) {
                 const glm::dvec3 a = path.points[k], b = path.points[k + 1];

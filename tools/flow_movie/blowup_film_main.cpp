@@ -121,6 +121,10 @@ struct Options {
         scene.lighting.sky_horizon = glm::vec3(1.0f);
         scene.bounds = spade::render::Aabb{.min = glm::vec3(-radius), .max = glm::vec3(radius)};
         const float half_width = distance * std::tan(0.5f * probe.fov_y_radians) * aspect;
+        // where the silhouette's bands are, for the measurement: the mid-plane's picture row and one core half-height in pixels (the pinhole's, vertical scale cos(elevation); the camera looks at the origin)
+        const double half_height_world = field.extent(tau).core_half_height / zoom;
+        const double half_height_px = half_height_world * std::cos(o.elevation * 3.14159265358979323846 / 180.0) * 0.5 * picture_rows / (static_cast<double>(distance) * std::tan(0.5 * static_cast<double>(probe.fov_y_radians)));
+        std::printf("silhouette frame %u mid_row %.1f half_height_px %.2f\n", k, 0.5 * picture_rows, half_height_px);
         const spade::render::Camera camera = flow_movie::shifted_right_of_panel(flow_movie::orbit(glm::vec3(0.0f), distance, 28.0f, static_cast<float>(o.elevation)), static_cast<float>(o.shift) * half_width);
         flow_movie::TubeLook look;
         look.max_px = width_px * static_cast<float>(o.ssaa);

@@ -29,6 +29,7 @@ struct SeedRing {
     double x = 0.0;
     double eta = 0.0;
     uint32_t count = 0;
+    double turns = 0.0;  // this ring's pieces run this many turns each way (0: the options' max_turns)
 };
 // The default layout: four inner radii (X < 0.5, the fast core: the figure's orange helices, the visual focus) at three heights, seven strands to a ring; four outer radii at four heights, four strands to a
 // ring (the figure's blue and teal sheets). 148 strands.
@@ -61,18 +62,24 @@ struct SeedRing {
     return rings;
 }
 
-// ITERATION 4b (Physics, the lead: the page draws FINITE PIECES of true streamlines, tapered at both ends, not curves traced until they leave): the pieces layout seeds the sheet only in the mid-plane
-// band and the fast core at SIX heights above and below it, so the spindle comes from where the pieces are, not from a crop; a piece runs `max_turns` turns each way from its seed and ends there.
+// ITERATION 4b/4c (Physics, the lead: the page draws FINITE PIECES of true streamlines, tapered at both ends, not curves traced until they leave): the pieces layout has THREE parts, all seeded and
+// ended by a rule on the data, none by a crop: (1) the fast core's climbing helices, seeded at small X (< 0.5) at SIX heights (|eta| 0.15 to 0.45) above and below the mid-plane, each ending where its own streamline
+// turns outward (u_r > 0) or after the options' turns; (2) the sheet's inward spiral at the mid-plane (X 0.5 to 3.4, |eta| <= 0.1); (3) the wide middle: short arcs of the mid-plane, X 3 to 6, a
+// quarter to half a turn each (beyond X_b = 4 the flow is pure swirl, so these are arcs of true streamlines, slow, at the teal end of the scale).
 [[nodiscard]] inline std::vector<SeedRing> pieces_rings() {
     std::vector<SeedRing> rings;
     for (const double x : {1.0, 1.8, 2.6, 3.4}) {
-        for (const double eta : {-0.05, 0.05}) rings.push_back({x, eta, 6u});
+        for (const double eta : {-0.05, 0.05}) rings.push_back({x, eta, 6u, 0.0});
     }
     for (const double x : {0.5, 0.8}) {
-        for (const double eta : {-0.1, 0.1}) rings.push_back({x, eta, 6u});
+        for (const double eta : {-0.1, 0.1}) rings.push_back({x, eta, 5u, 0.0});
     }
     for (const double x : {0.06, 0.14, 0.26, 0.4}) {
-        for (const double eta : {-0.6, -0.4, -0.2, 0.2, 0.4, 0.6}) rings.push_back({x, eta, 6u});
+        for (const double eta : {-0.45, -0.3, -0.15, 0.15, 0.3, 0.45}) rings.push_back({x, eta, 5u, 0.0});  // the flow turns outward between |eta| 0.45 and 0.6: seeds stay inside
+    }
+    const std::pair<double, double> arcs[] = {{3.0, 0.5}, {3.6, 0.5}, {4.2, 0.375}, {4.8, 0.375}, {5.4, 0.25}, {6.0, 0.25}};
+    for (const auto& [x, turns] : arcs) {
+        for (const double eta : {-0.05, 0.05}) rings.push_back({x, eta, 6u, turns});
     }
     return rings;
 }
@@ -88,6 +95,7 @@ struct PathOptions {
     double funnel = 0.0;          // the radial limit narrows with height: r <= stop_radius core radii x (1 - funnel x min(1, |z| / stop_z)); 0 is a cylinder, 0.75 a spindle (a crop of true streamlines, said on the card)
     double stop_radius = 1.2;     // or at r = stop_radius core radii (the outflow past the column is a radial streak, not a coil; the envelope's radius)
     double max_turns = 3.0;       // or after this many turns about the axis (each direction)
+    bool stop_outward = false;    // or where the flow itself turns outward (u_r > 0): a piece shows the part of its streamline that climbs or spirals in, ending where the streamline leaves
     double core_share = 0.35;     // this share of the seeds is placed at X in (0, core_x_max): the fast core gets helices of its own (orange in the figure)
     double core_x_max = 0.5;
     uint32_t max_points = 450;    // a path keeps at most this many points (render's line budget is 262144 vertices in all: 148 strands x 3 tube layers x 450 is 200,000)
@@ -142,7 +150,9 @@ namespace detail {
     o.stop_z = 3.0;
     o.max_turns = turns;
     o.funnel = 0.0;
-    o.max_points = 360;
+    o.stop_radius = 1.8;  // the arcs reach X = 6, which is 1.22 core radii: the safety limit stays outside them
+    o.stop_outward = true;
+    o.max_points = 300;
     return o;
 }
 
@@ -155,19 +165,19 @@ namespace detail {
     const double angle = 2.399963229728653;  // the golden angle, radians
     // The seeds: (X, eta, azimuth) of each.
     struct Seed {
-        double x, eta, phi;
+        double x, eta, phi, turns;
     };
     std::vector<Seed> seeds;
     if (o.rings.empty()) {
         for (uint32_t i = 0; i < o.seeds; ++i) {
             const double a = std::fmod((i + 0.5) * golden, 1.0), b = std::fmod((i + 0.5) * golden * golden + 0.37, 1.0);
             const bool core = static_cast<double>(i % 20u) < o.core_share * 20.0;  // every 20 seeds, the first core_share of them are near the axis
-            seeds.push_back({(core ? o.core_x_max : o.x_max) * a, o.eta_max * (2.0 * b - 1.0), angle * i});
+            seeds.push_back({(core ? o.core_x_max : o.x_max) * a, o.eta_max * (2.0 * b - 1.0), angle * i, o.max_turns});
         }
     } else {
         for (std::size_t ring = 0; ring < o.rings.size(); ++ring) {
             for (uint32_t j = 0; j < o.rings[ring].count; ++j) {
-                seeds.push_back({o.rings[ring].x, o.rings[ring].eta, angle * static_cast<double>(ring) + 6.283185307179586 * j / o.rings[ring].count});
+                seeds.push_back({o.rings[ring].x, o.rings[ring].eta, angle * static_cast<double>(ring) + 6.283185307179586 * j / o.rings[ring].count, o.rings[ring].turns > 0.0 ? o.rings[ring].turns : o.max_turns});
             }
         }
     }
@@ -188,10 +198,11 @@ namespace detail {
             for (uint32_t s = 0; s < o.max_steps; ++s) {
                 const spade::blowup_viz::Similarity sim = field.similarity(std::hypot(p.x, p.y), p.z, tau);
                 if (!(sim.q > 0.0) || std::fabs(p.z) > z_stop || std::hypot(p.x, p.y) > r_stop * (1.0 - o.funnel * std::min(1.0, std::fabs(p.z) / z_stop))) break;
+                if (o.stop_outward && field.velocity_cyl(std::hypot(p.x, p.y), p.z, tau).r > 0.0) break;
                 const glm::dvec3 before = p;
                 if (!detail::step(field, p, direction * o.step * std::sqrt(sim.q), tau)) break;
                 turned += std::fabs(std::atan2(before.x * p.y - before.y * p.x, before.x * p.x + before.y * p.y));
-                if (turned > o.max_turns * 6.283185307179586) break;
+                if (turned > sd.turns * 6.283185307179586) break;
                 leg.push_back(p);
             }
             if (direction < 0.0) {
