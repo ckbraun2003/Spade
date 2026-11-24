@@ -2952,7 +2952,7 @@ struct WebFilming {
         return 2;
     }
     const std::string_view peak_channel_name = web::peak_log_channel(opt.pressure_colour);  // the tubes' levels follow q_hat, the cloud's range vorticity
-    const uint32_t peak_channel = opt.pressure_colour ? spade::kFlowQHat : spade::kFlowVorticity;
+    const spade::FlowChannel peak_channel = opt.pressure_colour ? spade::kFlowQHat : spade::kFlowVorticity;
     if (!opt.peak_log.empty()) {
         peak_out = std::make_shared<std::ofstream>(opt.peak_log, std::ios::binary | std::ios::trunc);
         if (!*peak_out) {
