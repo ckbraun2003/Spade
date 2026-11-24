@@ -1049,11 +1049,9 @@ TEST(ObjectFile, AMaterialWithAPatternIsRefusedNamingTheWorldFile) {
     EXPECT_TRUE(contains(validated.error().context, "world file")) << validated.error().context;
     EXPECT_FALSE(spade::scene::object_to_yaml(file).has_value()) << "and it is not written";
 
-    const std::string line = "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\"}
-";
+    const std::string line = "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\"}\n";
     const std::string with_pattern =
-        "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\", pattern: {kind: checker, colour_a: [0, 0, 0], colour_b: [1, 1, 1]}}
-";
+        "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\", pattern: {kind: checker, colour_a: [0, 0, 0], colour_b: [1, 1, 1]}}\n";
     const spade::Result<ObjectFile> read = spade::scene::object_from_yaml(with(std::string(kPinnedText), line, with_pattern));
     ASSERT_FALSE(read);
     EXPECT_TRUE(contains(read.error().context, "pattern")) << read.error().context;
