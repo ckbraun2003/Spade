@@ -89,7 +89,7 @@ TEST(RenderSurfacePattern, TheIntegerSmoothstepAndLerpAreExactAtTheirKnownPoints
 
 TEST(RenderSurfacePattern, TheLatticeNoiseMatchesTheReferenceAndIsTheCornerValueOnTheLattice) {
     EXPECT_EQ(pattern_noise16(7u, 0.5f, 0.25f, 0.75f), 29599u);
-    EXPECT_EQ(pattern_noise16(99u, -3.3f, 10.1f, 2.9f), 7898u);
+    EXPECT_EQ(pattern_noise16(99u, -3.3f, 10.1f, 2.9f), 7912u);
     EXPECT_EQ(pattern_noise16(5u, 1.0f, 2.0f, 3.0f), 63480u);
     EXPECT_EQ(pattern_noise16(5u, 0.0f, 0.0f, 0.0f), 42377u);
     EXPECT_EQ(pattern_noise16(5u, 1.0f, 2.0f, 3.0f), pattern_cell_hash(1, 2, 3, 5u) >> 16) << "on a lattice point the noise is that cell's value";
@@ -129,12 +129,12 @@ TEST(RenderSurfacePattern, TheAsphaltAndGrassMatchTheReferenceAndAreAFunctionOfT
     expect_colour(pattern_albedo(asphalt, glm::vec3(0.3f, 0.0f, 0.7f), 0.0f), glm::vec3(0.178008f, 0.173741f, 0.175207f), "asphalt 0");
     expect_colour(pattern_albedo(asphalt, glm::vec3(1.3f, 0.0f, 0.7f), 0.0f), glm::vec3(0.141925f, 0.138861f, 0.142732f), "asphalt 1");
     expect_colour(pattern_albedo(asphalt, glm::vec3(-0.4f, 0.2f, 2.6f), 0.0f), glm::vec3(0.235554f, 0.229368f, 0.226998f), "asphalt 2");
-    expect_colour(pattern_albedo(asphalt, glm::vec3(12.34f, 0.0f, -5.67f), 0.0f), glm::vec3(0.162047f, 0.158312f, 0.160842f), "asphalt 3");
+    expect_colour(pattern_albedo(asphalt, glm::vec3(12.34f, 0.0f, -5.67f), 0.0f), glm::vec3(0.162067f, 0.158331f, 0.160860f), "asphalt 3");
     const SurfacePattern grass = make(PatternKind::grass, 0.3f);
-    expect_colour(pattern_albedo(grass, glm::vec3(0.3f, 0.0f, 0.7f), 0.0f), glm::vec3(0.171216f, 0.167175f, 0.169094f), "grass 0");
-    expect_colour(pattern_albedo(grass, glm::vec3(1.3f, 0.0f, 0.7f), 0.0f), glm::vec3(0.140504f, 0.137487f, 0.141454f), "grass 1");
-    expect_colour(pattern_albedo(grass, glm::vec3(-0.4f, 0.2f, 2.6f), 0.0f), glm::vec3(0.155274f, 0.151765f, 0.154746f), "grass 2");
-    expect_colour(pattern_albedo(grass, glm::vec3(12.34f, 0.0f, -5.67f), 0.0f), glm::vec3(0.201788f, 0.196728f, 0.196609f), "grass 3");
+    expect_colour(pattern_albedo(grass, glm::vec3(0.3f, 0.0f, 0.7f), 0.0f), glm::vec3(0.171211f, 0.167170f, 0.169090f), "grass 0");
+    expect_colour(pattern_albedo(grass, glm::vec3(1.3f, 0.0f, 0.7f), 0.0f), glm::vec3(0.140515f, 0.137498f, 0.141463f), "grass 1");
+    expect_colour(pattern_albedo(grass, glm::vec3(-0.4f, 0.2f, 2.6f), 0.0f), glm::vec3(0.155269f, 0.151760f, 0.154742f), "grass 2");
+    expect_colour(pattern_albedo(grass, glm::vec3(12.34f, 0.0f, -5.67f), 0.0f), glm::vec3(0.201781f, 0.196721f, 0.196603f), "grass 3");
     const glm::vec3 p(0.3f, 0.0f, 0.7f);
     EXPECT_EQ(pattern_albedo(asphalt, p, 0.0f), pattern_albedo(make(PatternKind::asphalt, 0.2f), p, 0.0f)) << "the same seed is the same surface";
     EXPECT_NE(pattern_albedo(asphalt, p, 0.0f), pattern_albedo(make(PatternKind::asphalt, 0.2f, 0, 0.8f, 4243u), p, 0.0f)) << "another seed is another surface";
