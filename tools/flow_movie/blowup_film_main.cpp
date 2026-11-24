@@ -30,6 +30,7 @@
 #include "blowup_adapter.hpp"
 #include "blowup_look.hpp"
 #include "blowup_paths.hpp"
+#include "blowup_view.hpp"
 #include "core/flow_volume.hpp"
 #include "core/fp16.hpp"
 #include "recorder.hpp"
@@ -133,11 +134,10 @@ struct Options {
         for (const flow_movie::Path& path : paths) {
             for (const glm::dvec3& p : path.points) world_points.push_back(flow_movie::blowup_world_point(p, zoom));
         }
-        const auto camera_at = [&](float d) {
-            const float half = d * std::tan(0.5f * probe.fov_y_radians) * aspect;
-            return flow_movie::shifted_right_of_panel(flow_movie::orbit(glm::vec3(0.0f), d, 28.0f, static_cast<float>(o.elevation)), static_cast<float>(o.shift) * half);
-        };
-        const float distance = flow_movie::projected_fit_distance(world_points, camera_at, probe.fov_y_radians, aspect, flow_movie::kBlowupPathsMargin, start_distance);
+        // O271: one slow orbit about the axis across the footage (eased at both ends), at the distance that fits the frame at every angle and keeps the strands off the readout panel
+        const float distance = flow_movie::blowup_view_distance(world_points, static_cast<float>(o.elevation), probe.fov_y_radians, o.width, picture_rows, 0.5f * width_px, start_distance);
+        const float azimuth = static_cast<float>(flow_movie::blowup_orbit_azimuth(k, o.film.clock.frames));
+        const auto camera_at = [&](float d) { return flow_movie::blowup_camera(d, azimuth, static_cast<float>(o.elevation)); };
         const float radius = static_cast<float>(std::hypot(extent.horizontal, extent.vertical));
         spade::render::RenderScene scene;
         scene.lighting.sky_zenith = glm::vec3(1.0f);
@@ -196,8 +196,15 @@ struct Options {
             std::fprintf(stderr, "spade_blowup_film: frame %u: the picture is not %ux%u\n", k, o.width, picture_rows);
             return 1;
         }
-        const flow_movie::BlowupReadout readout = flow_movie::readout(o.film, k);
-        if (auto ok = clip.add_frame(frame, flow_movie::frame_captions(o.film.params.h, readout)); !ok) {
+        std::vector<flow_movie::Caption> captions = flow_movie::frame_captions(o.film.params.h, flow_movie::readout(o.film, k));
+        if (!o.frame_colour) {  // the colour key: the fixed scale as a log bar in the panel, labelled with its ends (a frame's own scale has no one key)
+            if (!flow_movie::draw_colour_key(frame, o.width, o.height, flow_movie::kBlowupColourKey)) {
+                std::fprintf(stderr, "spade_blowup_film: frame %u: the colour key does not fit the frame\n", k);
+                return 1;
+            }
+            captions.push_back(flow_movie::colour_key_caption(fixed));
+        }
+        if (auto ok = clip.add_frame(frame, captions); !ok) {
             std::fprintf(stderr, "spade_blowup_film: frame %u: %s\n", k, ok.error().context.c_str());
             return 1;
         }

@@ -275,7 +275,7 @@ namespace detail {
 
 // ---- colour -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-// The colour scale: Omega on a LOG axis from lo (teal) through blue to hi (orange), clamped outside.
+// The colour scale: Omega on a LOG axis from lo (teal) through blue, violet and magenta to hi (a saturated orange), clamped outside.
 struct OmegaScale {
     double lo = 1.0;
     double hi = 10.0;
@@ -283,7 +283,10 @@ struct OmegaScale {
 
 inline constexpr glm::vec3 kBlowupTeal{0.15f, 0.78f, 0.80f};
 inline constexpr glm::vec3 kBlowupBlue{0.17f, 0.38f, 0.85f};
-inline constexpr glm::vec3 kBlowupOrange{0.96f, 0.63f, 0.25f};
+inline constexpr glm::vec3 kBlowupViolet{0.55f, 0.25f, 0.90f};
+inline constexpr glm::vec3 kBlowupMagenta{0.85f, 0.15f, 0.70f};
+inline constexpr glm::vec3 kBlowupRedOrange{0.98f, 0.25f, 0.15f};
+inline constexpr glm::vec3 kBlowupOrange{1.0f, 0.5f, 0.0f};  // saturated: the top of the scale (O271: the first orange, 0.96 0.63 0.25, went to pale tan in the last third)
 
 // Omega's place on the scale: 0 at lo, 1 at hi, on a log axis, clamped.
 [[nodiscard]] inline double omega_unit(double omega, const OmegaScale& scale) {
@@ -292,10 +295,15 @@ inline constexpr glm::vec3 kBlowupOrange{0.96f, 0.63f, 0.25f};
     return std::min(std::max(t, 0.0), 1.0);
 }
 
-// The colour at a place t in [0, 1] on the scale (0 the low end). STUB (RED): the old map.
+// The colour at a place t in [0, 1] on the scale (0 the low end): teal to blue over the first half as it was, then blue through violet, magenta and red-orange to a saturated orange. Each step is between two
+// stops of the same family, so no mix passes through grey (a straight blue to orange mix is a grey-lavender at its middle): the last third stays rich (O271).
 [[nodiscard]] inline glm::vec3 omega_colour_unit(double t) {
-    const float u = static_cast<float>(t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5);
-    return t < 0.5 ? kBlowupTeal + (kBlowupBlue - kBlowupTeal) * u : kBlowupBlue + (kBlowupOrange - kBlowupBlue) * u;
+    t = std::min(std::max(t, 0.0), 1.0);
+    if (t < 0.5) return kBlowupTeal + (kBlowupBlue - kBlowupTeal) * static_cast<float>(t / 0.5);
+    constexpr glm::vec3 stops[5] = {kBlowupBlue, kBlowupViolet, kBlowupMagenta, kBlowupRedOrange, kBlowupOrange};
+    const double s = (t - 0.5) / 0.125;  // 0 to 4: the four steps of an eighth each
+    const std::size_t i = std::min<std::size_t>(3u, static_cast<std::size_t>(s));
+    return stops[i] + (stops[i + 1] - stops[i]) * static_cast<float>(s - static_cast<double>(i));
 }
 
 [[nodiscard]] inline glm::vec3 omega_colour(double omega, const OmegaScale& scale) { return omega_colour_unit(omega_unit(omega, scale)); }

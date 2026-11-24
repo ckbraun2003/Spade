@@ -127,7 +127,7 @@ inline constexpr uint32_t kBlowupBandGap = 10;  // black between the picture and
 struct PixelRect {
     uint32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
-inline constexpr PixelRect kBlowupReadoutPanel{16, 12, 780, 224};
+inline constexpr PixelRect kBlowupReadoutPanel{16, 12, 780, 300};  // the four readout rows, then (O271) the colour key: its bar at y 222 to 240 and its label on row 5
 inline constexpr float kBlowupPanelKeep = 0.35f;  // the share of the picture's light that stays under the panel
 
 // Multiplies the RGB of the pixels inside `rect` (clipped to the frame) by `keep` in [0, 1], rounding to nearest; the alpha is untouched. False, and the frame unchanged, when the frame is not
