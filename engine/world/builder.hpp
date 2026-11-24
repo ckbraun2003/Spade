@@ -176,7 +176,12 @@ inline constexpr uint32_t kMaterialShadingCount = 3;
 // of MaterialDesc. The kinds' order is the file's and Rendering's (checker, stripes, asphalt, grass). `contrast` and `seed` apply to asphalt and grass,
 // `axis` (0 x, 1 y, 2 z) to stripes and grass; a kind a field does not apply to holds that field's default, which the file reader enforces by refusing the
 // key and validate_material() by refusing the value. Colours are linear 0..1, no alpha. Rendering copies this into its own render::SurfacePattern.
+// The highest render layer a prop can be put on (layer 0 is the ground grid's and is not a prop's).
+inline constexpr uint32_t kMaxPropLayer = 31;
+
 enum class SurfacePatternKind : uint8_t { checker = 0, stripes = 1, asphalt = 2, grass = 3 };
+
+inline constexpr uint32_t kSurfacePatternKindCount = 4;
 
 struct SurfacePatternDesc {
     SurfacePatternKind kind = SurfacePatternKind::checker;

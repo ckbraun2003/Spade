@@ -75,7 +75,12 @@ namespace spade {
 // (`capacities.cameras`, `camera_pixels`, `keypoint_groups`, `keypoints_per_group`, each written only when non-zero) and `sdf.node_labels` (a uint16
 // object label a node, written only when any is non-zero). A world with neither is written exactly as before, at version 2 or 3; an older build refuses a
 // version-4 file as schema_mismatch, never by dropping its cameras or labels.
-inline constexpr uint32_t kWorldFileVersion = 4;
+//
+// VERSION 5 IS VERSION 4 PLUS TWO MORE OPTIONAL KEYS (H1b, O168): a prop's render `layer` (an integer 1..31; unset, the key left out, is a prop on no layer, drawn
+// whatever the render call's layer mask says; 0 is the ground grid's layer and is refused) and a material's `pattern:` mapping (a procedural surface by world position:
+// kind checker | stripes | asphalt | grass, colour_a, colour_b, and the optional scale_m, contrast, seed, axis). Both are written only when set, so the writer's rule keeps
+// every world that has neither at version 2, 3 or 4, byte for byte, version line included. A version-4 document with either key is refused naming it.
+inline constexpr uint32_t kWorldFileVersion = 5;
 
 // The version a world with no version-3 content is written as, and the one the
 // diagnostics for shapes common to versions 2 and 3 name.

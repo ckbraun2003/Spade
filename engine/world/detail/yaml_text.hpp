@@ -563,11 +563,32 @@ inline void append_sdf_nodes(std::string& out, std::span<const SdfNode> nodes,
     }
 }
 
-// A material as one flow mapping, without the list dash.
+inline constexpr std::string_view kPatternKindNames[] = {"checker", "stripes", "asphalt", "grass"};
+static_assert(std::size(kPatternKindNames) == kSurfacePatternKindCount, "one name per SurfacePatternKind");
+inline constexpr std::string_view kAxisNames[] = {"x", "y", "z"};
+
+// A surface pattern (world file schema v5) as one flow mapping: kind, the colours, scale_m, then contrast and seed for asphalt and grass, then axis for stripes and
+// grass, so the text states exactly the keys the kind has. The caller has validated it.
+[[nodiscard]] inline std::string surface_pattern_flow(const SurfacePatternDesc& p) {
+    std::string out = "{kind: " + std::string(kPatternKindNames[static_cast<uint32_t>(p.kind)]) +
+                      ", colour_a: " + float_list({p.colour_a.x, p.colour_a.y, p.colour_a.z}) +
+                      ", colour_b: " + float_list({p.colour_b.x, p.colour_b.y, p.colour_b.z}) + ", scale_m: " + format_float(p.scale_m);
+    if (p.kind == SurfacePatternKind::asphalt || p.kind == SurfacePatternKind::grass) {
+        out += ", contrast: " + format_float(p.contrast) + ", seed: " + dec(p.seed);
+    }
+    if (p.kind == SurfacePatternKind::stripes || p.kind == SurfacePatternKind::grass) {
+        out += ", axis: " + std::string(kAxisNames[p.axis]);
+    }
+    return out + "}";
+}
+
+// A material as one flow mapping, without the list dash. A pattern is written when the material has one (only the world file's reader takes it back).
 [[nodiscard]] inline std::string material_flow(const MaterialDesc& m) {
-    return "{name: " + quote_yaml(m.name) + ", base_color: " +
-           float_list({m.base_color.x, m.base_color.y, m.base_color.z, m.base_color.w}) +
-           ", shading: " + quote_yaml(kShadingNames[static_cast<uint32_t>(m.shading)]) + "}";
+    std::string out = "{name: " + quote_yaml(m.name) + ", base_color: " +
+                      float_list({m.base_color.x, m.base_color.y, m.base_color.z, m.base_color.w}) +
+                      ", shading: " + quote_yaml(kShadingNames[static_cast<uint32_t>(m.shading)]);
+    if (m.pattern) out += ", pattern: " + surface_pattern_flow(*m.pattern);
+    return out + "}";
 }
 
 [[nodiscard]] inline Result<SdfTransform> parse_sdf_transform(const YAML::Node& node,
@@ -650,10 +671,75 @@ inline void append_sdf_nodes(std::string& out, std::span<const SdfNode> nodes,
     return out;
 }
 
+// One `pattern:` mapping (world file schema v5). `what` names it ("world.materials[1] ('road').pattern"), so every refusal names the material and the key.
+// The kinds' own keys: contrast and seed only on asphalt and grass, axis only on stripes and grass, refused even when they state the default.
+[[nodiscard]] inline Result<SurfacePatternDesc> parse_surface_pattern(const YAML::Node& node, std::string_view what, std::string_view schema) {
+    if (Result<void> r = check_map(node, what, {"kind", "colour_a", "colour_b", "scale_m", "contrast", "seed", "axis"}, schema); !r) {
+        return std::unexpected(r.error());
+    }
+    SurfacePatternDesc out;
+    const Result<YAML::Node> kind_node = field(node, "kind", what);
+    if (!kind_node) return std::unexpected(kind_node.error());
+    const Result<std::string> kind_name = scalar(*kind_node, std::string(what) + ".kind");
+    if (!kind_name) return std::unexpected(kind_name.error());
+    const std::string_view* kind = std::find(std::begin(kPatternKindNames), std::end(kPatternKindNames), std::string_view(*kind_name));
+    if (kind == std::end(kPatternKindNames)) {
+        return std::unexpected(at(*kind_node, std::string(what) + ".kind: unknown pattern kind '" + *kind_name + "' (checker | stripes | asphalt | grass, lower case)"));
+    }
+    out.kind = static_cast<SurfacePatternKind>(kind - std::begin(kPatternKindNames));
+    const bool noisy = out.kind == SurfacePatternKind::asphalt || out.kind == SurfacePatternKind::grass;
+    const bool axial = out.kind == SurfacePatternKind::stripes || out.kind == SurfacePatternKind::grass;
+
+    for (const char* key : {"colour_a", "colour_b"}) {
+        const Result<std::array<float, 3>> c = floats_field<3>(node, key, what);
+        if (!c) return std::unexpected(c.error());
+        for (const float v : *c) {
+            if (v < 0.0f || v > 1.0f) {
+                return std::unexpected(at(node[key], std::string(what) + "." + key + ": " + format_float(v) + " is outside 0..1 (linear, no alpha)"));
+            }
+        }
+        (std::string_view(key) == "colour_a" ? out.colour_a : out.colour_b) = glm::vec3((*c)[0], (*c)[1], (*c)[2]);
+    }
+    if (has(node, "scale_m")) {
+        const Result<float> scale = float_field(node, "scale_m", what);
+        if (!scale) return std::unexpected(scale.error());
+        if (!(*scale > 0.0f)) return std::unexpected(at(node["scale_m"], std::string(what) + ".scale_m: must be greater than 0 metres"));
+        out.scale_m = *scale;
+    }
+    if (has(node, "contrast")) {
+        if (!noisy) return std::unexpected(at(node["contrast"], std::string(what) + ".contrast: contrast applies to asphalt and grass"));
+        const Result<float> contrast = float_field(node, "contrast", what);
+        if (!contrast) return std::unexpected(contrast.error());
+        if (*contrast < 0.0f || *contrast > 1.0f) return std::unexpected(at(node["contrast"], std::string(what) + ".contrast: must be 0..1"));
+        out.contrast = *contrast;
+    }
+    if (has(node, "seed")) {
+        if (!noisy) return std::unexpected(at(node["seed"], std::string(what) + ".seed: seed applies to asphalt and grass"));
+        const Result<uint32_t> seed = uint_field<uint32_t>(node, "seed", what);
+        if (!seed) return std::unexpected(seed.error());
+        out.seed = *seed;
+    }
+    if (has(node, "axis")) {
+        if (!axial) return std::unexpected(at(node["axis"], std::string(what) + ".axis: axis applies to stripes and grass"));
+        const Result<std::string> axis = string_field(node, "axis", what);
+        if (!axis) return std::unexpected(axis.error());
+        const std::string_view* found = std::find(std::begin(kAxisNames), std::end(kAxisNames), std::string_view(*axis));
+        if (found == std::end(kAxisNames)) {
+            return std::unexpected(at(node["axis"], std::string(what) + ".axis: '" + *axis + "' is not x, y or z"));
+        }
+        out.axis = static_cast<uint32_t>(found - std::begin(kAxisNames));
+    }
+    return out;
+}
+
+// `allow_pattern` is the world file's (schema v5 and later): the scene and object files do not carry a pattern, so for them `pattern` is an unknown key.
 [[nodiscard]] inline Result<MaterialDesc> parse_material(const YAML::Node& node,
                                                          std::string_view what,
-                                                         std::string_view schema) {
-    if (Result<void> r = check_map(node, what, {"name", "base_color", "shading"}, schema); !r) {
+                                                         std::string_view schema,
+                                                         bool allow_pattern = false) {
+    if (Result<void> r = allow_pattern ? check_map(node, what, {"name", "base_color", "shading", "pattern"}, schema)
+                                       : check_map(node, what, {"name", "base_color", "shading"}, schema);
+        !r) {
         return std::unexpected(r.error());
     }
     const Result<std::string> name = string_field(node, "name", what);
@@ -677,6 +763,12 @@ inline void append_sdf_nodes(std::string& out, std::span<const SdfNode> nodes,
     out.base_color =
         glm::vec4((*base_color)[0], (*base_color)[1], (*base_color)[2], (*base_color)[3]);
     out.shading = static_cast<MaterialShading>(found - std::begin(kShadingNames));
+    if (allow_pattern && has(node, "pattern")) {
+        const Result<SurfacePatternDesc> pattern =
+            parse_surface_pattern(node["pattern"], std::string(what) + " ('" + out.name + "').pattern", schema);
+        if (!pattern) return std::unexpected(pattern.error());
+        out.pattern = *pattern;
+    }
     return out;
 }
 
