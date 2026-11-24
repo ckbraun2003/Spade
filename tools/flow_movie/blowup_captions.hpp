@@ -68,6 +68,15 @@ inline constexpr std::size_t kBlowupOpeningCardWidth = 110;
     return lines;
 }
 
+// A parameters page's lines and captions, laid out as the opening card's: wrapped to `width`, large rows (48 px at a 66 px pitch).
+[[nodiscard]] inline std::vector<std::string> card_page_lines(const std::string& page, std::size_t width = kBlowupOpeningCardWidth) { return wrap_words(page, width); }
+[[nodiscard]] inline std::vector<Caption> card_page_captions(const std::string& page) {
+    std::vector<Caption> captions;
+    const std::vector<std::string> lines = card_page_lines(page);
+    for (std::size_t i = 0; i < lines.size(); ++i) captions.push_back(Caption{.row = static_cast<int>(i), .text = lines[i], .title = false, .large = true});
+    return captions;
+}
+
 // The opening card's captions: large rows (48 px at a 66 px pitch from the top left), an empty paragraph-gap row skipped.
 [[nodiscard]] inline std::vector<Caption> opening_card_captions(double h) {
     std::vector<Caption> captions;

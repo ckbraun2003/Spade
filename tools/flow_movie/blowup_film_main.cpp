@@ -50,6 +50,7 @@ struct Options {
     std::vector<uint32_t> frame_list;  // --frame-list a,b,c: exactly these frames (stills), in this order
     uint32_t chunk_per = 0;    // --chunk-per N: the film is cut into chunks of at most N frames (blowup_chunks.hpp)
     int64_t chunk = -1;        // --chunk I: draw chunk I of the plan, to <out>/<its name>.mp4
+    bool params_card = false;  // --params-card: no drawing; write the parameters pages (the second and third opening cards) as <out>/card2.mp4 and card3.mp4, each held for its own words (blowup_card_hold_seconds)
     bool card = false;         // --card: no drawing; write the opening title card (the record's two sections together) as <out>/card.mp4, --card-seconds long
     double card_seconds = 9.0; // --card-seconds S: how long the opening card is held (about 9 s at 48 px reads on a phone); --join counts it in the frame check
     bool join = false;         // --join: no drawing; join the plan's clips in <out> into <out>/blowup.mp4 without re-encoding, and check the frame count
@@ -83,6 +84,16 @@ struct Options {
     char* end = nullptr;
     out = std::strtod(text, &end);
     return end != text && *end == '\0';
+}
+
+// What the parameters pages say, from the options the film is run with: the field's two parameters, the inward rule, and the seeds of the jittered layout (the sheet's pieces run a stated number of turns, the core's helices do not).
+[[nodiscard]] flow_movie::BlowupCardFacts card_facts(const Options& o) {
+    flow_movie::BlowupCardFacts facts;
+    facts.u_amp = o.film.params.u_amp;
+    facts.x_v = o.film.params.x_v;
+    facts.min_inward = o.min_inward;
+    for (const flow_movie::SeedRing& ring : flow_movie::jitter_rings(o.film.params.x_v, o.min_inward)) (ring.turns > 0.0 ? facts.sheet_seeds : facts.core_seeds) += ring.count;
+    return facts;
 }
 
 [[nodiscard]] int usage(const char* why) {
@@ -233,6 +244,8 @@ int main(int argc, char** argv) {
             }
         } else if (arg == "--join") {
             o.join = true;
+        } else if (arg == "--params-card") {
+            o.params_card = true;
         } else if (arg == "--card") {
             o.card = true;
         } else if (arg == "--card-seconds" && value(v)) {
@@ -416,6 +429,19 @@ int main(int argc, char** argv) {
     std::error_code made;
     fs::create_directories(o.out, made);
 
+    if (o.params_card) {  // the second and third opening cards: the parameters, what the picture is not, the seeding, the inward rule
+        const std::vector<std::string> pages = flow_movie::blowup_parameters_pages(card_facts(o));
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            const double hold = flow_movie::blowup_card_hold_seconds(pages[i]);
+            const auto card = flow_movie::title_card(encoder, o.out, "card" + std::to_string(i + 2u), hold, flow_movie::card_page_captions(pages[i]));
+            if (!card) {
+                std::fprintf(stderr, "spade_blowup_film: %s\n", card.error().context.c_str());
+                return 1;
+            }
+            std::printf("parameters card %s: %zu words, %.0f s, %zu lines at 48 px\n", card->string().c_str(), flow_movie::blowup_word_count(pages[i]), hold, flow_movie::card_page_lines(pages[i]).size());
+        }
+        return 0;
+    }
     if (o.card) {  // the opening title card: the whole record text, large, on a dark slate; no GL
         const auto card = flow_movie::title_card(encoder, o.out, "card", o.card_seconds, flow_movie::opening_card_captions(o.film.params.h));
         if (!card) {
@@ -440,8 +466,19 @@ int main(int argc, char** argv) {
         }
         // the opening card first, when card.mp4 is in the folder
         const bool with_card = fs::exists(o.out / "card.mp4");
-        if (with_card) clips.insert(clips.begin(), o.out / "card.mp4");
-        const uint32_t card_frames = with_card ? static_cast<uint32_t>(std::lround(o.card_seconds * o.fps)) : 0u;
+        uint32_t card_frames = with_card ? static_cast<uint32_t>(std::lround(o.card_seconds * o.fps)) : 0u;
+        if (with_card) {  // the parameters pages follow the record's card, card2.mp4 then card3.mp4 (--params-card), each held for its own words
+            const std::vector<std::string> pages = flow_movie::blowup_parameters_pages(card_facts(o));
+            std::vector<fs::path> after;
+            for (std::size_t i = 0; i < pages.size(); ++i) {
+                const fs::path page = o.out / ("card" + std::to_string(i + 2u) + ".mp4");
+                if (!fs::exists(page)) continue;
+                after.push_back(page);
+                card_frames += static_cast<uint32_t>(std::lround(flow_movie::blowup_card_hold_seconds(pages[i]) * o.fps));
+            }
+            clips.insert(clips.begin(), after.begin(), after.end());
+            clips.insert(clips.begin(), o.out / "card.mp4");
+        }
         const fs::path joined = o.out / "blowup.mp4";
         if (auto ok = flow_movie::concatenate(encoder, clips, joined); !ok) {
             std::fprintf(stderr, "spade_blowup_film: %s\n", ok.error().context.c_str());

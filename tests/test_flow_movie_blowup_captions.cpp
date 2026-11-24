@@ -186,3 +186,23 @@ TEST(FlowMovieBlowupPanel, ThePanelCoversEveryReadoutLineAndLeavesTheCardBandAlo
     EXPECT_GT(flow_movie::kBlowupPanelKeep, 0.1f);
     EXPECT_LT(flow_movie::kBlowupPanelKeep, 0.6f) << "dark enough to read light text on any frame, translucent enough to see the flow through it";
 }
+
+TEST(FlowMovieBlowupLayout, EachParametersPageWrapsAtTheCardsWidthKeepsEveryWordAndFitsTheFrameAt48Px) {
+    flow_movie::BlowupCardFacts facts;
+    facts.sheet_seeds = 150;
+    facts.core_seeds = 110;
+    for (const std::string& page : flow_movie::blowup_parameters_pages(facts)) {
+        const std::vector<std::string> lines = flow_movie::card_page_lines(page);
+        ASSERT_FALSE(lines.empty());
+        std::string text;
+        for (const std::string& l : lines) {
+            EXPECT_LE(l.size(), flow_movie::kBlowupOpeningCardWidth) << l;
+            text += (text.empty() ? "" : " ") + l;
+        }
+        EXPECT_EQ(text, page) << "every word of the page, in order";
+        EXPECT_LE(lines.size(), 13u) << "40 px + 66 px a row, 48 px tall: the first card's room";
+        const std::vector<flow_movie::Caption> captions = flow_movie::card_page_captions(page);
+        ASSERT_EQ(captions.size(), lines.size());
+        for (const flow_movie::Caption& c : captions) EXPECT_TRUE(c.large) << "48 px type, never smaller: " << c.text;
+    }
+}

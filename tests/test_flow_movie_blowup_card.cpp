@@ -201,3 +201,59 @@ TEST(FlowMovieBlowupCard, TheReadoutWordingAndTheScalingLineAreTheRecordsWords) 
     EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine).find("Users"), std::string::npos) << "no path on screen";
     EXPECT_EQ(std::string(flow_movie::kBlowupScalingLine).find('\\'), std::string::npos);
 }
+
+// O267: the film's parameters pages state the parameters, the rule for the sheet's pieces, the seeding, and that the picture is not a simulation.
+namespace {
+[[nodiscard]] std::string joined(const std::vector<std::string>& pages) {
+    std::string all;
+    for (const std::string& p : pages) all += (all.empty() ? "" : "\n") + p;
+    return all;
+}
+}  // namespace
+
+TEST(FlowMovieBlowupCard, TheParametersPagesStateTheFieldsParametersTheInwardRuleTheSeedingAndThatItIsNotASimulation) {
+    flow_movie::BlowupCardFacts facts;
+    facts.u_amp = 1.0;
+    facts.x_v = 3.9;
+    facts.min_inward = 0.25;
+    facts.sheet_seeds = 150;
+    facts.core_seeds = 110;
+    const std::vector<std::string> pages = flow_movie::blowup_parameters_pages(facts);
+    ASSERT_EQ(pages.size(), 2u) << "what was drawn; how the strands were chosen";
+    EXPECT_NE(pages[0].find("u_amp = 1"), std::string::npos) << pages[0];
+    EXPECT_NE(pages[0].find("x_v = 3.9"), std::string::npos) << pages[0];
+    EXPECT_NE(pages[0].find("not a simulation"), std::string::npos) << "the word, and what it is not: " << pages[0];
+    EXPECT_NE(pages[1].find("at least 0.25 of its starting radius over half a turn"), std::string::npos) << "the inward rule: " << pages[1];
+    EXPECT_NE(pages[1].find("150 seeds"), std::string::npos) << pages[1];
+    EXPECT_NE(pages[1].find("110 seeds"), std::string::npos) << pages[1];
+    EXPECT_NE(pages[1].find("low-discrepancy"), std::string::npos) << "the seeding is named: " << pages[1];
+    EXPECT_EQ(joined(pages).find('`'), std::string::npos) << "no code marks on screen";
+    flow_movie::BlowupCardFacts other = facts;
+    other.u_amp = 0.5;
+    other.x_v = 4.25;
+    other.min_inward = 0.4;
+    const std::vector<std::string> changed = flow_movie::blowup_parameters_pages(other);
+    EXPECT_NE(changed[0].find("u_amp = 0.5"), std::string::npos) << changed[0];
+    EXPECT_NE(changed[0].find("x_v = 4.25"), std::string::npos) << changed[0];
+    EXPECT_NE(changed[1].find("at least 0.4 of its starting radius"), std::string::npos) << "the words follow the options, not constants: " << changed[1];
+    EXPECT_EQ(joined(changed).find("u_amp = 1"), std::string::npos) << joined(changed);
+}
+
+TEST(FlowMovieBlowupCard, APageStaysOnScreenForItsWordsAtThreeAndASecondPlusTwoRoundedUp) {
+    EXPECT_EQ(flow_movie::blowup_word_count(""), 0u);
+    EXPECT_EQ(flow_movie::blowup_word_count("  one  two\nthree\tfour "), 4u);
+    EXPECT_EQ(flow_movie::blowup_card_hold_seconds(""), 2.0) << "no words: only the settle";
+    EXPECT_EQ(flow_movie::blowup_card_hold_seconds("a b c"), 3.0) << "3 words: 1 s + 2";
+    EXPECT_EQ(flow_movie::blowup_card_hold_seconds("a b c d"), 4.0) << "4 words: 1.33 s + 2 rounded up";
+    // tied to the words, not a constant: every page of the real card, and a reworded one, holds for at least words / 3 + 2
+    flow_movie::BlowupCardFacts facts;
+    facts.sheet_seeds = 150;
+    facts.core_seeds = 110;
+    for (const std::string& page : flow_movie::blowup_parameters_pages(facts)) {
+        const double words = static_cast<double>(flow_movie::blowup_word_count(page));
+        EXPECT_GE(flow_movie::blowup_card_hold_seconds(page), words / 3.0 + 2.0) << page;
+        EXPECT_LT(flow_movie::blowup_card_hold_seconds(page), words / 3.0 + 3.0 + 1e-9) << "whole seconds, not padded: " << page;
+        const std::string longer = page + " And more words are added to the page so that it is longer than it was.";
+        EXPECT_GT(flow_movie::blowup_card_hold_seconds(longer), flow_movie::blowup_card_hold_seconds(page)) << "a later rewording that adds words adds seconds";
+    }
+}
