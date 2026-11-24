@@ -5145,10 +5145,11 @@ TEST_F(GpuGlRenderer, HudTextMatchesTheCpuReferenceWithinOneLevelOfRounding) {
         e.shapes = {plate};
         scene.hud.push_back(e);
     }
+    const size_t plates = scene.hud.size();  // the plate stays in the frame without text, so what differs is the text alone
     text(glm::vec2(14.0f, 14.0f), HudAnchor::top_left, "AB 1881", SpriteColour{255, 255, 255, 255});
     text(glm::vec2(-60.0f, -30.0f), HudAnchor::bottom_right, "C8\n1A", SpriteColour{240, 200, 60, 230});
     RenderScene bare = scene;
-    bare.hud.clear();
+    bare.hud.resize(plates);
     RenderOptions options = comparable_options();
     options.ui_scale = 1.5f;
     const Camera camera = camera_over_ground();
