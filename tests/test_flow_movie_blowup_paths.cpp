@@ -386,8 +386,12 @@ TEST(FlowMovieBlowupPaths, TheSpindleRingsSeedTheOuterStrandsOnlyInAMidPlaneBand
         EXPECT_GT(r.count, 1u);
         EXPECT_LT(r.x, 3.9) << "inside the larger X_v the spindle runs with";
         (r.x < 0.5 ? inner : (r.x < 1.0 ? middle : outer)) += r.count;
-        if (r.x >= 0.5) EXPECT_LE(std::fabs(r.eta), 0.1) << "nothing is seeded at a large radius away from the mid-plane (X " << r.x << ")";
-        if (r.x < 0.5) EXPECT_GE(std::fabs(r.eta), 0.15) << "the inner strands start off the mid-plane, where their axial flow lifts them";
+        if (r.x >= 0.5) {
+            EXPECT_LE(std::fabs(r.eta), 0.1) << "nothing is seeded at a large radius away from the mid-plane (X " << r.x << ")";
+        }
+        if (r.x < 0.5) {
+            EXPECT_GE(std::fabs(r.eta), 0.15) << "the inner strands start off the mid-plane, where their axial flow lifts them";
+        }
     }
     EXPECT_GE(outer, 40u);
     EXPECT_GE(inner, 50u);
