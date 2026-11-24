@@ -47,7 +47,7 @@ TEST(VendorStbTruetype, TheHeaderNamesItsVersionAndKeepsBothLicencesWhole) {
     ASSERT_NE(unlicense, std::string::npos);
     EXPECT_LT(mit, unlicense);
     EXPECT_NE(header.find("THE SOFTWARE IS PROVIDED \"AS IS\"", mit), std::string::npos) << "the MIT warranty text";
-    EXPECT_NE(header.find("this is free and unencumbered software released into the public domain", unlicense), std::string::npos) << "the unlicense text";
+    EXPECT_NE(header.find("This is free and unencumbered software released into the public domain.", unlicense), std::string::npos) << "the unlicense text";
 }
 
 TEST(VendorStbTruetype, TheReadmeNamesTheSameCommitDigestVersionAndTheFontsRule) {
