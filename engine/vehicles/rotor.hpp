@@ -643,6 +643,30 @@ static_assert(sizeof(RotorRow::body_slot) + sizeof(RotorRow::enabled) + sizeof(R
 [[nodiscard]] float rotor_lag_alpha(float h, float tau) noexcept;
 
 // ---------------------------------------------------------------------------
+// The motor entry's TARGET stage (K2, docs/design/physics/plans/2026-11-24-k2-kat-plant-move.md section 2): what a host's
+// command means as a shaft-speed target, before the delay ring and the lag. Pure and scalar, like the functions above, so it
+// can be checked on its own and a host (KAT's adapter, a mixer) and the pass read one rule.
+//
+//   rotor_speed  `value` is the target shaft speed, rad/s.
+//   thrust_n     `value` is the thrust asked of this motor, N, and the target is w = sqrt(t / k_T) -- KAT's rate-thrust lane
+//                (w = omega_max sqrt(t / T_eff) with k_T = T_eff / omega_max^2 is the same number).
+//
+// Then, in this order: ARMED lifts the target to the idle speed w_idle = sqrt(idle_thrust_n / k_T) (a disarmed rotor has no
+// floor: it may be commanded to stop); a positive `omega_max` caps it; and the result is never negative or NaN. A negative,
+// NaN or infinite command asks for nothing (0, so an armed rotor idles). `thrust_coeff` <= 0 or NaN makes a thrust command
+// meaningless and gives 0 (a rotor_speed command does not use it).
+// ---------------------------------------------------------------------------
+enum class MotorCommandKind : uint32_t { rotor_speed = 0, thrust_n = 1 };
+
+struct MotorEntry {
+    float thrust_coeff = 0.0f;   // k_T, N s^2: as RotorRow::thrust_coeff
+    float idle_thrust_n = 0.0f;  // thrust of the armed idle floor, N; 0 = no floor
+    float omega_max = 0.0f;      // rad/s; <= 0 = no cap
+};
+
+[[nodiscard]] float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept;
+
+// ---------------------------------------------------------------------------
 // apply_rotors() -- the rotor.forces pass's RotorElement contribution.
 //
 // For every enabled rotor whose body is active: advances that rotor's `omega`

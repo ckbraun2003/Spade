@@ -269,6 +269,14 @@ float rotor_ground_factor(float distance, float radius) noexcept {
     return 1.0f / denom;
 }
 
+float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept {
+    (void)entry;
+    (void)kind;
+    (void)value;
+    (void)armed;
+    return std::numeric_limits<float>::quiet_NaN();  // RED: the stub
+}
+
 float rotor_lag_alpha(float h, float tau) noexcept {
     // No time passes: nothing changes. Also the NaN/negative-h exit.
     if (!(h > 0.0f)) {

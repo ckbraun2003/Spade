@@ -1458,3 +1458,78 @@ TEST(RotorNoLag, ALaggedRowTakesTheSameExpressionAsBefore) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// K2 slice 1: the motor entry's target stage (motor_target_omega).
+// ---------------------------------------------------------------------------
+namespace {
+
+using spade::vehicles::MotorCommandKind;
+using spade::vehicles::MotorEntry;
+using spade::vehicles::motor_target_omega;
+
+// competition-700's numbers: T_eff = thrust_scale * thrust_per_motor, omega_max 2400, idle 0.170205 N (KAT's airframe data).
+constexpr float kMotorTeff = 8.0f;
+constexpr float kMotorOmegaMax = 2400.0f;
+constexpr float kMotorIdleN = 0.170205f;
+
+[[nodiscard]] MotorEntry CompetitionMotor() {
+    MotorEntry e;
+    e.thrust_coeff = kMotorTeff / (kMotorOmegaMax * kMotorOmegaMax);  // k_T = T_eff / omega_max^2
+    e.idle_thrust_n = kMotorIdleN;
+    e.omega_max = kMotorOmegaMax;
+    return e;
+}
+
+}  // namespace
+
+TEST(RotorMotorEntry, ThrustTargetsTheSquareRootOfThrustOverKtAsKatsPlantDoes) {
+    const MotorEntry e = CompetitionMotor();
+    for (const float t : {0.5f, 2.0f, 4.0f, 7.9f}) {
+        const double katw = static_cast<double>(kMotorOmegaMax) * std::sqrt(static_cast<double>(t) / kMotorTeff);
+        const float got = motor_target_omega(e, MotorCommandKind::thrust_n, t, true);
+        EXPECT_NEAR(got, katw, katw * 4e-7) << "t " << t;  // a few float ulps: k_T is rounded once, KAT works in double
+    }
+}
+
+TEST(RotorMotorEntry, ARotorSpeedCommandIsTheTargetAndIgnoresKt) {
+    MotorEntry e = CompetitionMotor();
+    e.thrust_coeff = 0.0f;
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::rotor_speed, 1234.5f, true), 1234.5f);
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::rotor_speed, 1234.5f, false), 1234.5f);
+}
+
+TEST(RotorMotorEntry, ArmedLiftsTheTargetToIdleAndDisarmedHasNoFloor) {
+    const MotorEntry e = CompetitionMotor();
+    const float idle = std::sqrt(kMotorIdleN / e.thrust_coeff);
+    EXPECT_NEAR(motor_target_omega(e, MotorCommandKind::thrust_n, 0.0f, true), idle, idle * 4e-7);
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::thrust_n, 0.0f, false), 0.0f);
+    EXPECT_NEAR(motor_target_omega(e, MotorCommandKind::rotor_speed, 10.0f, true), idle, idle * 4e-7);  // below idle: lifted
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::rotor_speed, 1000.0f, true), 1000.0f);             // above idle: untouched
+}
+
+TEST(RotorMotorEntry, OmegaMaxCapsAndZeroMeansNoCap) {
+    MotorEntry e = CompetitionMotor();
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::rotor_speed, 5000.0f, true), kMotorOmegaMax);
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::thrust_n, 100.0f, true), kMotorOmegaMax);
+    e.omega_max = 0.0f;
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::rotor_speed, 5000.0f, true), 5000.0f);
+}
+
+TEST(RotorMotorEntry, NonsenseAsksForNothingAndIsNeverNegativeOrNaN) {
+    const MotorEntry e = CompetitionMotor();
+    const float idle = std::sqrt(kMotorIdleN / e.thrust_coeff);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    for (const MotorCommandKind kind : {MotorCommandKind::rotor_speed, MotorCommandKind::thrust_n}) {
+        for (const float bad : {-1.0f, -inf, nan, inf}) {
+            EXPECT_EQ(motor_target_omega(e, kind, bad, false), 0.0f) << "disarmed, value " << bad;
+            EXPECT_NEAR(motor_target_omega(e, kind, bad, true), idle, idle * 4e-7) << "armed, value " << bad;
+        }
+    }
+    MotorEntry broken = e;
+    broken.thrust_coeff = 0.0f;
+    EXPECT_EQ(motor_target_omega(broken, MotorCommandKind::thrust_n, 4.0f, false), 0.0f);
+    broken.thrust_coeff = nan;
+    EXPECT_EQ(motor_target_omega(broken, MotorCommandKind::thrust_n, 4.0f, false), 0.0f);
+}
