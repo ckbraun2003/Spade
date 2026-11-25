@@ -331,7 +331,15 @@ void apply_rotors(std::span<BodyState> bodies, std::span<RotorRow> rotors, const
         //    it spins down. tau_down == 0 takes the very same branch as before it existed, so no existing row moves a bit.
         const float tau_lag = (rotor.omega_cmd < rotor.omega && rotor.tau_down > 0.0f) ? rotor.tau_down : rotor.tau;
         const float alpha = rotor_lag_alpha(h, tau_lag);
-        rotor.omega += (rotor.omega_cmd - rotor.omega) * alpha;
+        if (alpha == 1.0f && !(tau_lag > 0.0f)) {
+            //    NO LAG (tau <= 0, or NaN): the shaft IS the command. `w += (w_cmd - w) * 1` is not w_cmd in float (the difference and the
+            //    sum each round: from 3 to 1e-8 it gives 0), and a host whose motors follow instantly (KAT's rate-thrust plant, every
+            //    airframe with no motor lag) hands over an exact target. Only the no-lag rows take this branch: a tau > 0 row, even one
+            //    whose alpha has rounded to 1, keeps the expression below, so no lagged rotor's digest moves.
+            rotor.omega = rotor.omega_cmd;
+        } else {
+            rotor.omega += (rotor.omega_cmd - rotor.omega) * alpha;
+        }
 
         // -------------------------------------------------------------------
         // 3. THE CURVES. T_static = k_T w^2 and Q = k_Q w^2, sharing one w^2
