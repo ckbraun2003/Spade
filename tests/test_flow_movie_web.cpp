@@ -1653,8 +1653,8 @@ uint32_t float_bits(float v) {
     std::memcpy(&b, &v, sizeof b);
     return b;
 }
-std::string log_of(const std::vector<float>& maxima) {
-    std::string text;
+std::string log_of(const std::vector<float>& maxima, std::string_view channel = "vorticity", bool header = true) {
+    std::string text = header ? web::peak_log_header(channel) + "\n" : std::string();
     for (uint32_t k = 0; k < maxima.size(); ++k) text += web::peak_log_line(k, maxima[k]) + "\n";
     return text;
 }
@@ -1663,7 +1663,7 @@ std::string log_of(const std::vector<float>& maxima) {
 TEST(FlowMovieWeb, ThePeakLogRoundTripsEveryFramesMaximumBitForBitAndNamesTheLargest) {
     const std::vector<float> maxima = {1.0f, 8240.123f, 0.1f, 12345.678f, 3.4e-3f};
     std::vector<float> back;
-    EXPECT_EQ(web::parse_peak_log(log_of(maxima), 5u, back), "");
+    EXPECT_EQ(web::parse_peak_log(log_of(maxima), 5u, "vorticity", back), "");
     ASSERT_EQ(back.size(), maxima.size());
     for (size_t k = 0; k < maxima.size(); ++k) EXPECT_EQ(float_bits(back[k]), float_bits(maxima[k])) << "frame " << k;
     EXPECT_EQ(web::peak_log_largest(back), 12345.678f);
@@ -1675,47 +1675,78 @@ TEST(FlowMovieWeb, ThePeakLogRoundTripsEveryFramesMaximumBitForBitAndNamesTheLar
 TEST(FlowMovieWeb, ATruncatedWrongLengthOutOfOrderOrDamagedPeakLogIsRefusedByName) {
     const std::vector<float> maxima = {1.0f, 2.0f, 3.0f};
     std::vector<float> out;
-    EXPECT_NE(web::parse_peak_log("", 3u, out).find("empty"), std::string::npos);
+    EXPECT_NE(web::parse_peak_log("", 3u, "vorticity", out).find("empty"), std::string::npos);
     std::string cut = log_of(maxima);
     cut.pop_back();
-    EXPECT_NE(web::parse_peak_log(cut, 3u, out).find("truncated"), std::string::npos) << "a last line with no newline is a run that stopped mid-write";
-    const std::string few = web::parse_peak_log(log_of({1.0f, 2.0f}), 3u, out);
+    EXPECT_NE(web::parse_peak_log(cut, 3u, "vorticity", out).find("truncated"), std::string::npos) << "a last line with no newline is a run that stopped mid-write";
+    const std::string few = web::parse_peak_log(log_of({1.0f, 2.0f}), 3u, "vorticity", out);
     EXPECT_NE(few.find('2'), std::string::npos) << few;
     EXPECT_NE(few.find('3'), std::string::npos) << few;
-    std::string swapped = web::peak_log_line(0u, 1.0f) + "\n" + web::peak_log_line(2u, 2.0f) + "\n" + web::peak_log_line(1u, 3.0f) + "\n";
-    EXPECT_NE(web::parse_peak_log(swapped, 3u, out).find("frame 2"), std::string::npos) << "the second line should be frame 1";
+    std::string swapped = web::peak_log_header("vorticity") + "\n" + web::peak_log_line(0u, 1.0f) + "\n" + web::peak_log_line(2u, 2.0f) + "\n" + web::peak_log_line(1u, 3.0f) + "\n";
+    EXPECT_NE(web::parse_peak_log(swapped, 3u, "vorticity", out).find("frame 2"), std::string::npos) << "the second line should be frame 1";
     std::string wrong_bits = log_of(maxima);
     const size_t at = wrong_bits.find(std::format("{:08x}", float_bits(2.0f)));
     ASSERT_NE(at, std::string::npos);
     wrong_bits.replace(at, 8u, "00000000");
-    EXPECT_NE(web::parse_peak_log(wrong_bits, 3u, out).find("frame 1"), std::string::npos) << "the bits and the value disagree: the line was damaged";
-    EXPECT_NE(web::parse_peak_log(log_of({1.0f, -2.0f, 3.0f}), 3u, out).find("frame 1"), std::string::npos) << "a maximum is not negative";
-    EXPECT_NE(web::parse_peak_log(log_of({1.0f, std::numeric_limits<float>::infinity(), 3.0f}), 3u, out).find("frame 1"), std::string::npos);
-    EXPECT_NE(web::parse_peak_log(log_of({0.0f, 0.0f, 0.0f}), 3u, out).find("no vorticity"), std::string::npos) << "a log whose every maximum is zero gives no range";
+    EXPECT_NE(web::parse_peak_log(wrong_bits, 3u, "vorticity", out).find("frame 1"), std::string::npos) << "the bits and the value disagree: the line was damaged";
+    EXPECT_NE(web::parse_peak_log(log_of({1.0f, -2.0f, 3.0f}), 3u, "vorticity", out).find("frame 1"), std::string::npos) << "a maximum is not negative";
+    EXPECT_NE(web::parse_peak_log(log_of({1.0f, std::numeric_limits<float>::infinity(), 3.0f}), 3u, "vorticity", out).find("frame 1"), std::string::npos);
+    EXPECT_NE(web::parse_peak_log(log_of({0.0f, 0.0f, 0.0f}), 3u, "vorticity", out).find("no vorticity"), std::string::npos) << "a log whose every maximum is zero gives no range";
+}
+
+// O158: the tubes' levels are fractions of the clip's largest q_hat, so the same two passes run on that channel. The log says which channel it holds in its first line, and a pass 2 given the other
+// channel's log is refused by name: fixing the tubes' levels from a vorticity log would be a wrong range with no error.
+TEST(FlowMovieWeb, TheTubesFilmLogsAndReadsTheQHatChannelAndACloudFilmTheVorticity) {
+    EXPECT_EQ(web::peak_log_channel(true), "q_hat") << "--pressure-colour: the tubes' levels";
+    EXPECT_EQ(web::peak_log_channel(false), "vorticity") << "the cloud's range";
+    EXPECT_EQ(web::peak_log_header("q_hat"), "# channel q_hat");
+    EXPECT_EQ(web::peak_log_header("vorticity"), "# channel vorticity");
+    const std::vector<float> maxima = {2.0e6f, 5.5e6f, 3.1e6f};
+    std::vector<float> back;
+    EXPECT_EQ(web::parse_peak_log(log_of(maxima, "q_hat"), 3u, "q_hat", back), "");
+    ASSERT_EQ(back.size(), 3u);
+    EXPECT_EQ(float_bits(back[1]), float_bits(5.5e6f));
+    EXPECT_EQ(web::peak_log_largest(back), 5.5e6f);
+    // the other channel's log
+    const std::string wrong = web::parse_peak_log(log_of(maxima, "vorticity"), 3u, "q_hat", back);
+    EXPECT_NE(wrong.find("vorticity"), std::string::npos) << wrong;
+    EXPECT_NE(wrong.find("q_hat"), std::string::npos) << wrong;
+    const std::string other = web::parse_peak_log(log_of(maxima, "q_hat"), 3u, "vorticity", back);
+    EXPECT_NE(other.find("q_hat"), std::string::npos) << other;
+    // a log with no header line is the one the first cloud remake wrote: vorticity, and refused for q_hat
+    EXPECT_EQ(web::parse_peak_log(log_of(maxima, "vorticity", /*header=*/false), 3u, "vorticity", back), "") << "the c76698df format still reads as vorticity";
+    EXPECT_NE(web::parse_peak_log(log_of(maxima, "vorticity", /*header=*/false), 3u, "q_hat", back).find("q_hat"), std::string::npos);
+    // an all-zero q_hat log names its own channel
+    EXPECT_NE(web::parse_peak_log(log_of({0.0f, 0.0f, 0.0f}, "q_hat"), 3u, "q_hat", back).find("no q_hat"), std::string::npos);
 }
 
 TEST(FlowMovieWeb, APeakMismatchIsNamedByFrameWithBothValuesAndAMissingFrameIsOne) {
     const std::vector<float> log = {1.0f, 8240.0f, 3.0f};
-    EXPECT_EQ(web::peak_mismatch(log, 1u, 8240.0f), "");
-    const std::string off = web::peak_mismatch(log, 1u, std::nextafter(8240.0f, 9000.0f));
+    EXPECT_EQ(web::peak_mismatch(log, 1u, "vorticity", 8240.0f), "");
+    const std::string off = web::peak_mismatch(log, 1u, "vorticity", std::nextafter(8240.0f, 9000.0f));
     EXPECT_NE(off.find("frame 1"), std::string::npos) << "one ulp is a mismatch: " << off;
     EXPECT_NE(off.find("8240"), std::string::npos) << off;
-    const std::string beyond = web::peak_mismatch(log, 3u, 1.0f);
+    EXPECT_NE(off.find("vorticity"), std::string::npos) << off;
+    const std::string beyond = web::peak_mismatch(log, 3u, "vorticity", 1.0f);
     EXPECT_NE(beyond.find("frame 3"), std::string::npos) << beyond;
     EXPECT_NE(beyond.find('3'), std::string::npos);
+    EXPECT_NE(web::peak_mismatch(log, 1u, "q_hat", 9000.0f).find("q_hat"), std::string::npos) << "the stop message names the channel it checked";
 }
 
-TEST(FlowMovieWeb, ThePeakLogFlagsNeedAStreamedRunAndTheCloudAndExcludeEachOther) {
-    // peak_log_refusal(write, read, nasa_cloud, stream, fixed_cloud_range)
-    EXPECT_EQ(web::peak_log_refusal(false, false, false, false, false), "") << "not asked";
-    EXPECT_EQ(web::peak_log_refusal(true, false, true, true, false), "");
-    EXPECT_EQ(web::peak_log_refusal(false, true, true, true, false), "");
-    EXPECT_NE(web::peak_log_refusal(true, true, true, true, false).find("use one"), std::string::npos);
-    EXPECT_NE(web::peak_log_refusal(true, false, true, false, false).find("--stream"), std::string::npos);
-    EXPECT_NE(web::peak_log_refusal(false, true, true, false, false).find("--stream"), std::string::npos);
-    EXPECT_NE(web::peak_log_refusal(false, true, false, true, false).find("--vorticity-cloud"), std::string::npos);
-    EXPECT_NE(web::peak_log_refusal(false, true, true, true, true).find("--fixed-cloud-range"), std::string::npos);
-    EXPECT_EQ(web::peak_log_refusal(true, false, false, true, false), "") << "writing the log does not need the cloud: it is a vorticity maximum";
+TEST(FlowMovieWeb, ThePeakLogFlagsNeedAStreamedRunAndTheCloudOrTheTubesAndExcludeEachOther) {
+    // peak_log_refusal(write, read, nasa_cloud, pressure_colour, stream, fixed_cloud_range)
+    EXPECT_EQ(web::peak_log_refusal(false, false, false, false, false, false), "") << "not asked";
+    EXPECT_EQ(web::peak_log_refusal(true, false, true, false, true, false), "");
+    EXPECT_EQ(web::peak_log_refusal(false, true, true, false, true, false), "");
+    EXPECT_EQ(web::peak_log_refusal(false, true, false, true, true, false), "") << "--pressure-colour alone gives the tubes' log to read";
+    EXPECT_NE(web::peak_log_refusal(true, true, true, false, true, false).find("use one"), std::string::npos);
+    EXPECT_NE(web::peak_log_refusal(true, false, true, false, false, false).find("--stream"), std::string::npos);
+    EXPECT_NE(web::peak_log_refusal(false, true, true, false, false, false).find("--stream"), std::string::npos);
+    const std::string neither = web::peak_log_refusal(false, true, false, false, true, false);
+    EXPECT_NE(neither.find("--vorticity-cloud"), std::string::npos) << neither;
+    EXPECT_NE(neither.find("--pressure-colour"), std::string::npos) << neither;
+    EXPECT_NE(web::peak_log_refusal(false, true, true, false, true, true).find("--fixed-cloud-range"), std::string::npos);
+    EXPECT_EQ(web::peak_log_refusal(true, false, false, false, true, false), "") << "writing the log does not need either: it is a maximum";
 }
 
 // The words follow the rule: with a clip-wide peak the card and caption say the cloud tops out at a share of the CLIP's largest vorticity (and its figure), the same in every frame; without one
