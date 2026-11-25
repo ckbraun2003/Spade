@@ -16,7 +16,7 @@ namespace flow_movie {
 
 // Copied from the record by a script (not by hand) and pinned against it by FlowMovieBlowupCard.*: change the record and that test fails until this is regenerated.
 inline constexpr std::string_view kBlowupWhatItIs = R"BLOWUP(A picture of the swirl in OpenAI's reported finite-time blow-up construction for the forced, incompressible Navier-Stokes equations ("Finite time blowup for Navier-Stokes", 2026), drawn from the paper's own similarity structure at h = 0.005 with no vertical exaggeration, so the core barely lengthens (half-height / radius 0.73 to 0.76 from tau = 0.1 to 1e-4). The paper's claim is OpenAI's and is not independently verified here; this library does not check it, and a picture of the construction is not evidence for it.)BLOWUP";
-inline constexpr std::string_view kBlowupHowToCiteIt = R"BLOWUP(A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the leading field only, no pulses, h = 0.005 (the construction's bound is h < 0.01). Colour is the angular velocity u_theta / r of the leading field (the paper's F, its Section 7.1), orange faster and teal slower; the paths are streamlines of each frame's instant, not particle paths. Unlike the paper's page figure, no path comes in from the outer skirts (the exterior is pure swirl) and the stand-in core has no axial flow on the axis.)BLOWUP";
+inline constexpr std::string_view kBlowupHowToCiteIt = R"BLOWUP(A scaling illustration of OpenAI's reported blow-up construction (not independently verified): the leading field only, no pulses, h = 0.005 (the construction's bound is h < 0.01). Colour is the angular velocity u_theta / r of the leading field (the paper's F, its Section 7.1), orange faster and teal slower; the paths are streamlines of each frame's instant, not particle paths. Unlike the paper's page figure, no path comes in from the outer skirts (the stand-in's inflow stops at X = 3, inside the paper's pure-swirl exterior, which starts at X = 4) and the stand-in core has no axial flow on the axis.)BLOWUP";
 inline constexpr std::string_view kBlowupStretchLabel = R"BLOWUP(stretch exaggerated; the construction's bound is h < 0.01)BLOWUP";
 inline constexpr double kBlowupConstructionBoundH = 0.01;  // the paper's bound is h < 1/100; above it the picture is an exaggeration
 
@@ -75,8 +75,8 @@ inline constexpr double kBlowupCardSettleSeconds = 2.0;
 [[nodiscard]] inline double blowup_card_hold_seconds(std::string_view page) {
     return std::ceil(static_cast<double>(blowup_word_count(page)) / kBlowupCardWordsPerSecond + kBlowupCardSettleSeconds);
 }
-// A page that would have to stay up longer than this is too long to be one card: it is refused and must be split (the record's two sections together, 173 words, sit just under it; with the stretch
-// label they do not).
+// A page that would have to stay up longer than this is too long to be one card: it is refused and must be split (the record's two sections together are 187 words, 65 s, over it, as they are with the stretch
+// label).
 inline constexpr double kBlowupCardMaxHoldSeconds = 60.0;
 [[nodiscard]] inline std::string blowup_card_page_refusal(std::string_view page) {
     const double hold = blowup_card_hold_seconds(page);
@@ -87,7 +87,7 @@ inline constexpr double kBlowupCardMaxHoldSeconds = 60.0;
     return {};
 }
 
-// THE OPENING PAGES, in order: the record's "What it is" paragraph, its "How to cite it" quotation, the stretch label above the bound (each its own page: together they were 173 words held 9 s, which no
+// THE OPENING PAGES, in order: the record's "What it is" paragraph, its "How to cite it" quotation, the stretch label above the bound (each its own page: together they are 187 words, 65 s by the rule, over the cap, which no
 // phone reader can read), then the parameters pages. The record's words are unchanged: the first pages joined by a newline are blowup_card(h).
 [[nodiscard]] inline std::vector<std::string> blowup_record_pages(double h) {
     std::vector<std::string> pages{std::string(kBlowupWhatItIs), std::string(kBlowupHowToCiteIt)};
