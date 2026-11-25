@@ -1,6 +1,6 @@
 # H4: world-anchored trails and markers, and the layer gate (design note, Rendering realm, 2026-11-24, for the lead)
 
-Status: APPROVED by the lead 2026-11-24 (trail builder deferred as YAGNI; the layer on both polylines and sprites; one rule). Design only, no code yet. RED 2026-11-27, GREEN CPU and GL 2026-11-29.
+Status: APPROVED by the lead 2026-11-24 (trail builder deferred as YAGNI; the layer on both polylines and sprites; one rule). IMPLEMENTED and MERGED 2026-11-25 (master 58d9f0a1): RED 5a73b1d0 (CPU) and 94b9b22a (GL), GREEN ba9eeb9b; see "As built" at the end.
 
 ## What is already there (so what H4 really adds)
 
@@ -50,3 +50,14 @@ They stay HOST DRAW GROUPS (storage unit, `_set` replacement unit, visibility fl
 
 1. The trail builder is deferred (YAGNI): KAT builds its trails host-side.
 2. The layer goes on both kinds, polylines and sprites: one rule.
+
+## As built (2026-11-25)
+
+The design was built as written; nothing in the API changed. What the note left open:
+
+- One rule, one header: `engine/render/layer_gate.hpp` (`layer_drawn(layer, mask)`, `layer_refusal(layer)`); no allocation, no libm, one bit test an item.
+- Refusals, the same words from both renderers, before any pixel and for hidden items too: `flow_polylines[i].layer: 0 is the ground grid's; use 1 to 31 or leave it unset`, `... 32 is above 31; use 1 to 31 or leave it unset`, and `sprites[i].layer: ...` (`validate_flow_polyline_layers` in both renderers' validation; `validate_sprite`). A polyline's layer is checked after the vertex budget and before its other fields.
+- The CPU gates the styled lines, the one-pixel lines and the sprites; GL gates its two line paths. GL's sprites need no code of their own: its sprite tiles come from `rasterize_sprite_tiles`, which uses the same gated `for_each_projected_sprite`.
+- Tests: `tests/test_render_layers_h4.cpp` (suite RenderLayersH4: the design's tests 1 to 5 and 7; the tests turn world overlays off, because the ground grid draws on this camera's horizon row and would cover a line at height 0) and `GpuGlRenderer.TheLayerMaskGatesWorldPolylinesAndSpritesOnGlAsOnTheCpu` (test 6: each renderer's masked frame is its frame without the hidden items, byte for byte; GL against the CPU inside the band the same scene without the items has, no new band).
+- Gates: the whole `-L gpu` 481 of 481; the changed suites in debug and release; gcc-13 on every changed `.cpp`.
+- Still open from this note: the prop layer (a mesh draw item's layer, with the world file's `props[N].layer`) and the SDF node layers, then the optional trail builder (deferred as YAGNI) and KAT's per-group tag.
