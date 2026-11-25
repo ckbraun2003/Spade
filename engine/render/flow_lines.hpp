@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -168,6 +169,9 @@ struct FlowPolyline {
     // The slots this polyline is drawn in: it draws iff (slots >> RenderOptions::slot) & 1. Every slot by default. One scene can then hold lines for
     // several cameras (a view's own overlays) and each render picks its own. Applies to the one-pixel line too.
     uint32_t slots = 0xFFFFFFFFu;
+    // H4: the layer gate. Unset: always drawn, whatever RenderOptions::layer_mask is. Set (1 to 31): drawn iff bit `layer` of the mask is set (bit 0 is the ground grid's, so
+    // 0 is refused, and so is 32 or more, by name). An item draws iff its slot bit AND this rule pass. STUB (RED): nothing reads it yet.
+    std::optional<uint8_t> layer{};
 };
 
 struct FlowPoints {
