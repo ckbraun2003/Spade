@@ -97,6 +97,7 @@ add_executable(spade_tests
     test_mesh_import.cpp
     test_state.cpp
     test_snapshot.cpp
+    test_snapshot_old_row.cpp
     test_rng_medium.cpp
     test_integrator.cpp
     test_contacts.cpp
