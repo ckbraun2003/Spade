@@ -21,6 +21,7 @@
 #include <glm/vec4.hpp>
 
 #include "core/fp32_math.hpp"
+#include "render/layer_gate.hpp"
 #include "render/raymarch.hpp"
 #include "render/shadow.hpp"
 
@@ -1480,12 +1481,12 @@ void draw_flow_layers(FrameBuffers& fb, const ViewContext& vc, const RenderScene
 // RenderOptions::slot); `ui_scale` multiplies the width and the glow. Per segment: the colour and alpha by FlowPolyline::shading (as_before: the mean
 // colour, the alpha interpolated; gradient: both interpolated; flat_mean: both channels' whole-byte means, (a + b + 1) / 2), a flat cap at the
 // polyline's two ends (no pixel past the end point, half a pixel of coverage at it, no glow), aa false (coverage 1 at 0.5 or more, else 0, no glow).
-void draw_styled_flow_lines(FrameBuffers& fb, const ViewContext& vc, const RenderScene& scene, uint32_t slot, float ui_scale) {
+void draw_styled_flow_lines(FrameBuffers& fb, const ViewContext& vc, const RenderScene& scene, uint32_t slot, uint32_t layer_mask, float ui_scale) {
     const FlowLineStyle& style = scene.flow_line_style;
     const float strength = style.glow_strength;
     for (int pass = 0; pass < 3; ++pass) {
         for (const FlowPolyline& line : scene.flow_polylines) {
-            if (((line.slots >> slot) & 1u) == 0u) continue;
+            if (((line.slots >> slot) & 1u) == 0u || !layer_drawn(line.layer, layer_mask)) continue;
             if (line.depth_test == (pass == 2)) continue;           // the tested lines draw in passes 0 and 1, the untested in pass 2
             const float width = effective_width_px(line, style) * ui_scale;  // a polyline's own, else the scene's
             if (!(width > 0.0f)) continue;                                   // the one-pixel line, drawn after these
@@ -1596,16 +1597,16 @@ void draw_styled_flow_lines(FrameBuffers& fb, const ViewContext& vc, const Rende
 // each segment in the mean of its ends' colours (the one-pixel line, or a styled one when the scene's
 // flow_line_style has a width), each point a square of size_px pixels about its projection. render() has
 // refused malformed ones.
-void draw_flow_lines(FrameBuffers& fb, const ViewContext& vc, const RenderScene& scene, uint32_t slot, float ui_scale) {
+void draw_flow_lines(FrameBuffers& fb, const ViewContext& vc, const RenderScene& scene, uint32_t slot, uint32_t layer_mask, float ui_scale) {
     // The polylines wider than a pixel (their own width, else the scene's) first, as capsules; then the one-pixel
     // lines. GL draws them in the same order.
     const FlowLineStyle& style = scene.flow_line_style;
     bool any_styled = false;
     for (const FlowPolyline& line : scene.flow_polylines) any_styled = any_styled || effective_width_px(line, style) > 0.0f;
-    if (any_styled) draw_styled_flow_lines(fb, vc, scene, slot, ui_scale);
+    if (any_styled) draw_styled_flow_lines(fb, vc, scene, slot, layer_mask, ui_scale);
     for (const FlowPolyline& line : scene.flow_polylines) {
         if (effective_width_px(line, style) > 0.0f) continue;
-        if (((line.slots >> slot) & 1u) == 0u) continue;
+        if (((line.slots >> slot) & 1u) == 0u || !layer_drawn(line.layer, layer_mask)) continue;
         for (size_t i = 0; i + 1u < line.points.size(); ++i) {
             const glm::vec3 c = 0.5f * (line.colours[i] + line.colours[i + 1u]);
             draw_world_segment(fb, vc, vec3d(line.points[i]), vec3d(line.points[i + 1u]), to_byte(c.r), to_byte(c.g),
@@ -1635,9 +1636,9 @@ void draw_flow_lines(FrameBuffers& fb, const ViewContext& vc, const RenderScene&
 // projected when its camera-space z >= -1e-9; no near or far cull), then visible_if, cull_outside_view and the slot mask decide, then the shapes are
 // rasterised in px from that point. render() has refused malformed ones.
 template <typename Draw>
-void for_each_projected_sprite(const ViewContext& vc, const RenderScene& scene, uint32_t slot, Draw&& draw) {
+void for_each_projected_sprite(const ViewContext& vc, const RenderScene& scene, uint32_t slot, uint32_t layer_mask, Draw&& draw) {
     for (const WorldSprite& sprite : scene.sprites) {
-        if (((sprite.slots >> slot) & 1u) == 0u) continue;
+        if (((sprite.slots >> slot) & 1u) == 0u || !layer_drawn(sprite.layer, layer_mask)) continue;
         const Vec3 pc = worldToCameraSpace(vc, Vec3{sprite.anchor.x, sprite.anchor.y, sprite.anchor.z});
         if (!(pc.z < -1.0e-9)) continue;
         const ScreenPoint sp = projectCameraSpace(vc, pc);
@@ -1669,8 +1670,8 @@ void draw_hud(FrameBuffers& fb, const RenderScene& scene, const RenderOptions& o
     }
 }
 
-void draw_sprites(FrameBuffers& fb, const ViewContext& vc, const RenderScene& scene, uint32_t slot, float ui_scale) {
-    for_each_projected_sprite(vc, scene, slot, [&](double x, double y, const std::vector<SpriteShape>& shapes) {
+void draw_sprites(FrameBuffers& fb, const ViewContext& vc, const RenderScene& scene, uint32_t slot, uint32_t layer_mask, float ui_scale) {
+    for_each_projected_sprite(vc, scene, slot, layer_mask, [&](double x, double y, const std::vector<SpriteShape>& shapes) {
         draw_sprite_shapes(fb.pixels, fb.width, fb.height, x, y, ui_scale, shapes);
     });
 }
@@ -2356,7 +2357,7 @@ size_t rasterize_sprite_tiles(const RenderScene& scene, const Camera& camera, co
     out.pixels.clear();
     if (scene.sprites.empty() || width == 0u || height == 0u) return 0u;
     const ViewContext vc = build_view_context(camera, width, height);
-    for_each_projected_sprite(vc, scene, options.slot, [&](double x, double y, const std::vector<SpriteShape>& shapes) {
+    for_each_projected_sprite(vc, scene, options.slot, options.layer_mask, [&](double x, double y, const std::vector<SpriteShape>& shapes) {
         append_sprite_tile(out, x, y, shapes, options, width, height);
     });
     return out.tiles.size();
@@ -2404,6 +2405,9 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
         }
     }
     if (Result<void> valid = validate_flow_line_budget(scene.flow_polylines); !valid) {
+        return std::unexpected(Error{valid.error().code, "render: " + valid.error().context});
+    }
+    if (Result<void> valid = validate_flow_polyline_layers(scene.flow_polylines); !valid) {
         return std::unexpected(Error{valid.error().code, "render: " + valid.error().context});
     }
     for (size_t i = 0; i < scene.flow_polylines.size(); ++i) {
@@ -2658,8 +2662,8 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
         }
     }
     draw_flow_layers(fb, vc, scene, camera, flow_report);
-    draw_flow_lines(fb, vc, scene, options.slot, options.ui_scale);
-    draw_sprites(fb, vc, scene, options.slot, options.ui_scale);
+    draw_flow_lines(fb, vc, scene, options.slot, options.layer_mask, options.ui_scale);
+    draw_sprites(fb, vc, scene, options.slot, options.layer_mask, options.ui_scale);
 
     // Overlays: overlay_geometry() decides what draws and in what order; GL
     // draws the same lists.

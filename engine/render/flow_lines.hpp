@@ -231,6 +231,10 @@ struct FlowLineStyle {
 // "flow lines: <n> vertices exceed the 262144 one scene draws; draw fewer or shorter lines".
 [[nodiscard]] Result<void> validate_flow_line_budget(std::span<const FlowPolyline> lines);
 
+// H4: every polyline's layer, hidden or not (a mask changes what draws, never what is accepted), the first bad one named by its index:
+// invalid_argument, "flow_polylines[i].layer: 0 is the ground grid's; use 1 to 31 or leave it unset" (or "32 is above 31; ..."). The same words from both renderers.
+[[nodiscard]] Result<void> validate_flow_polyline_layers(std::span<const FlowPolyline> lines);
+
 // Why the CPU renderer cannot draw these lines: additive blending is GL's alone (per-point alpha is drawn by both since D182 S1). "" when it can.
 [[nodiscard]] std::string flow_lines_gl_only_reason(std::span<const FlowPolyline> lines, const FlowLineStyle& style);
 [[nodiscard]] Result<void> validate_flow_points(const FlowPoints& points);
