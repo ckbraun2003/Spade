@@ -3,15 +3,23 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include <glm/vec3.hpp>
 
 #include "core/error.hpp"
+#include "physics/forces.hpp"
+#include "sim/simulation.hpp"
+#include "sim/world_set.hpp"
 #include "vehicles/model_type.hpp"
 #include "vehicles/quadrotor.hpp"
+#include "vehicles/rotor.hpp"
 #include "vehicles/spawn_overrides.hpp"
+#include "world/builder.hpp"
 
 namespace {
 
@@ -147,4 +155,130 @@ TEST(SpawnOverrides, DragCoefficientsNeedAComponentwiseSingleDragBodyModel) {
     auto two = componentwise;
     two.drag_bodies.push_back(two.drag_bodies.front());
     EXPECT_EQ(RefusedField(validate_vehicle_spawn_overrides(o, &two)), "drag_coeffs");
+}
+
+// ---------------------------------------------------------------------------
+// Simulation::spawn applies the overrides (K2 slice 1). One world, room for several vehicles; the rows are read back through the registry walk.
+// ---------------------------------------------------------------------------
+namespace {
+
+[[nodiscard]] spade::Simulation SpawnSim() {
+    spade::Environment env;
+    env.gravity = glm::vec3(0.0f, -9.80665f, 0.0f);
+    spade::Capacities caps;
+    caps.bodies = 8;
+    caps.force_elements = 64;
+    caps.sensors = 8;
+    caps.contacts = 1;
+    const auto world = spade::WorldBuilder().name("void").environment(env).capacities(caps).build();
+    EXPECT_TRUE(world.has_value());
+    spade::WorldInstanceDesc instance;
+    instance.world = *world;
+    instance.seed = 0x0DAD4070ULL;
+    instance.turbulence = spade::dryden_params(spade::TurbulenceLevel::none);
+    instance.contacts.proxy_radius = 0.1f;
+    instance.grid.cell_size = 0.5f;
+    auto sim = spade::Simulation::create(spade::WorldSetDesc{{instance}}, 1'000'000, 1);
+    EXPECT_TRUE(sim.has_value());
+    return std::move(*sim);
+}
+
+template <class Row>
+[[nodiscard]] std::vector<Row> Rows(const spade::Simulation& sim, const char* array_name, std::size_t count) {
+    std::vector<Row> rows;
+    sim.arenas().registry().for_each_array([&](const spade::RegisteredArray& array) {
+        if (array.name != array_name || array.byte_size() < count * sizeof(Row)) return;
+        rows.resize(count);
+        std::memcpy(rows.data(), array.data, count * sizeof(Row));
+    });
+    return rows;
+}
+
+// Spawns the model once with `overrides` and returns the four rotor rows and the drag row as raw bytes.
+struct Spawned {
+    spade::Result<spade::VehicleRef> vehicle = std::unexpected(spade::Error{spade::Code::internal, "not spawned"});
+    std::vector<spade::vehicles::RotorRow> rotors;
+    std::vector<spade::physics::DragBodyRow> drags;
+};
+
+[[nodiscard]] Spawned SpawnWith(const spade::vehicles::ModelType& model, const VehicleSpawnOverrides& overrides) {
+    Spawned out;
+    spade::Simulation sim = SpawnSim();
+    const auto id = sim.register_model(model);
+    EXPECT_TRUE(id.has_value());
+    if (!id) return out;
+    spade::VehicleSpawn where;
+    where.pos = glm::vec3(0.0f, 50.0f, 0.0f);
+    where.rotor_omega = 100.0f;
+    where.overrides = overrides;
+    out.vehicle = sim.spawn(0, *id, where);
+    if (!out.vehicle) return out;
+    EXPECT_TRUE(sim.flush_structural().has_value());
+    out.rotors = Rows<spade::vehicles::RotorRow>(sim, "rotors", 4);
+    out.drags = Rows<spade::physics::DragBodyRow>(sim, "drag_bodies", 1);
+    return out;
+}
+
+}  // namespace
+
+TEST(SpawnOverridesSpawn, UnsetIsBitIdenticalToTheModelsOwnValuesWrittenOut) {
+    const auto model = LaggedComponentwiseQuad(0.02f);  // rotor tau 0.02, tau_down 0, drag coeffs 0.03 on each axis
+    const Spawned plain = SpawnWith(model, VehicleSpawnOverrides{});
+    ASSERT_TRUE(plain.vehicle.has_value());
+    VehicleSpawnOverrides same;
+    same.tau_up = 0.02f;
+    same.tau_down = 0.0f;
+    same.drag_coeffs = glm::vec3(0.03f, 0.03f, 0.03f);
+    const Spawned stated = SpawnWith(model, same);
+    ASSERT_TRUE(stated.vehicle.has_value());
+    ASSERT_EQ(plain.rotors.size(), 4u);
+    ASSERT_EQ(stated.rotors.size(), 4u);
+    EXPECT_EQ(std::memcmp(plain.rotors.data(), stated.rotors.data(), 4 * sizeof(spade::vehicles::RotorRow)), 0);
+    ASSERT_EQ(plain.drags.size(), 1u);
+    ASSERT_EQ(stated.drags.size(), 1u);
+    EXPECT_EQ(std::memcmp(plain.drags.data(), stated.drags.data(), sizeof(spade::physics::DragBodyRow)), 0);
+}
+
+TEST(SpawnOverridesSpawn, TheTimeConstantsReachEveryRotorRow) {
+    const auto model = LaggedComponentwiseQuad(0.02f);
+    VehicleSpawnOverrides o;
+    o.tau_up = 0.03f;
+    o.tau_down = 0.06f;
+    const Spawned s = SpawnWith(model, o);
+    ASSERT_TRUE(s.vehicle.has_value()) << (s.vehicle ? "" : s.vehicle.error().context);
+    ASSERT_EQ(s.rotors.size(), 4u);
+    for (const auto& row : s.rotors) {
+        EXPECT_EQ(row.tau, 0.03f);
+        EXPECT_EQ(row.tau_down, 0.06f);
+    }
+}
+
+TEST(SpawnOverridesSpawn, TheDragCoefficientsReachTheDragRow) {
+    const auto model = LaggedComponentwiseQuad(0.02f);
+    VehicleSpawnOverrides o;
+    o.drag_coeffs = glm::vec3(0.1f, 0.2f, 0.3f);
+    const Spawned s = SpawnWith(model, o);
+    ASSERT_TRUE(s.vehicle.has_value()) << (s.vehicle ? "" : s.vehicle.error().context);
+    ASSERT_EQ(s.drags.size(), 1u);
+    EXPECT_EQ(s.drags[0].coeffs, glm::vec3(0.1f, 0.2f, 0.3f));
+    EXPECT_EQ(s.drags[0].mode, spade::physics::drag_mode::componentwise);
+}
+
+TEST(SpawnOverridesSpawn, ABadOverrideIsRefusedByNameAndNothingIsReserved) {
+    const auto model = LaggedComponentwiseQuad(0.02f);
+    spade::Simulation sim = SpawnSim();
+    const auto id = sim.register_model(model);
+    ASSERT_TRUE(id.has_value());
+    spade::VehicleSpawn bad;
+    bad.overrides.tau_up = 11.0f;
+    const auto refused = sim.spawn(0, *id, bad);
+    EXPECT_EQ(RefusedField(refused.has_value() ? spade::Result<void>{} : spade::Result<void>(std::unexpected(refused.error()))), "tau_up");
+    spade::VehicleSpawn bad_drag;
+    bad_drag.overrides.drag_coeffs = glm::vec3(-1.0f, 0.0f, 0.0f);
+    const auto refused_drag = sim.spawn(0, *id, bad_drag);
+    EXPECT_FALSE(refused_drag.has_value());
+    // nothing reserved: eight vehicles' worth of room is still all there (the world holds 8 bodies)
+    for (int i = 0; i < 8; ++i) {
+        EXPECT_TRUE(sim.spawn(0, *id, spade::VehicleSpawn{}).has_value()) << "vehicle " << i;
+    }
 }
