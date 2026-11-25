@@ -5087,6 +5087,91 @@ TEST_F(GpuGlRenderer, HudMatchesTheCpuReferenceWithinOneLevelOfRoundingAndTheLay
     EXPECT_EQ(draw_and_read(scene, options, camera), gl_on) << "and showing them again restores the same frame";
 }
 
+// H2: text on the HUD list, GL against the CPU reference. A glyph run is rasterised on the CPU into the same tile as every other HUD shape, so GL composites it with no shader of its own.
+// A font built in the test (solid blocks, a half-covered glyph, two digit widths), a label with a number in it and a readout on a translucent plate, ui_scale 1.5 so the CPU's bilinear
+// path is the one compared. The bound is H1's: the ground's own worst plus one level, nothing over two.
+TEST_F(GpuGlRenderer, HudTextMatchesTheCpuReferenceWithinOneLevelOfRounding) {
+    using namespace spade::render;
+    auto font = std::make_shared<HudFont>();
+    font->atlas_w = 32u;
+    font->atlas_h = 8u;
+    font->atlas.assign(32u * 8u, 0u);
+    for (uint32_t row = 0; row < 6u; ++row) {
+        for (uint32_t col = 0; col < 20u; ++col) {
+            font->atlas[row * 32u + col] = (col >= 6u && col < 8u) ? 0u : ((col >= 8u && col < 12u) ? 128u : 255u);
+        }
+    }
+    const auto add = [&](uint32_t code, uint32_t ax, uint32_t w, float adv) {
+        HudGlyph g;
+        g.code = code;
+        g.ax = ax;
+        g.w = w;
+        g.h = 6u;
+        g.bearing_y = -6.0f;
+        g.advance = adv;
+        font->glyphs.push_back(g);
+    };
+    add('A', 0, 4, 5);
+    add('B', 4, 4, 5);
+    add('C', 8, 4, 5);
+    add('1', 12, 2, 3);
+    add('8', 14, 6, 7);
+    add(' ', 0, 0, 3);
+    font->pixel_height = 8.0f;
+    font->ascent = 6.0f;
+    font->line_height = 8.0f;
+    RenderScene scene = make_ground_scene();
+    const auto text = [&](glm::vec2 offset, HudAnchor anchor, const char* s, SpriteColour colour) {
+        SpriteShape shape;
+        shape.kind = SpriteShapeKind::glyphs;
+        shape.fill = colour;
+        shape.run = std::make_shared<const GlyphRun>(layout_hud_text(font, s));
+        HudElement e;
+        e.anchor = anchor;
+        e.offset = offset;
+        e.shapes = {shape};
+        scene.hud.push_back(e);
+    };
+    {
+        SpriteShape plate;
+        plate.kind = SpriteShapeKind::rrect;
+        plate.x1 = 70.0f;
+        plate.y1 = 24.0f;
+        plate.r = 5.0f;
+        plate.fill = SpriteColour{20, 30, 50, 200};
+        HudElement e;
+        e.anchor = HudAnchor::top_left;
+        e.offset = glm::vec2(8.0f, 8.0f);
+        e.shapes = {plate};
+        scene.hud.push_back(e);
+    }
+    const size_t plates = scene.hud.size();  // the plate stays in the frame without text, so what differs is the text alone
+    text(glm::vec2(14.0f, 14.0f), HudAnchor::top_left, "AB 1881", SpriteColour{255, 255, 255, 255});
+    text(glm::vec2(-60.0f, -30.0f), HudAnchor::bottom_right, "C8\n1A", SpriteColour{240, 200, 60, 230});
+    RenderScene bare = scene;
+    bare.hud.resize(plates);
+    RenderOptions options = comparable_options();
+    options.ui_scale = 1.5f;
+    const Camera camera = camera_over_ground();
+    const std::vector<uint8_t> cpu_on = cpu_rgba(scene, camera, options);
+    const std::vector<uint8_t> cpu_off = cpu_rgba(bare, camera, options);
+    const std::vector<uint8_t> gl_on = draw_and_read(scene, options, camera);
+    const std::vector<uint8_t> gl_off = draw_and_read(bare, options, camera);
+    ASSERT_EQ(gl_on.size(), kPixels * 4u);
+    const size_t drawn = count_differing(cpu_on, cpu_off);
+    ASSERT_GT(drawn, 300u) << "the text reaches the CPU frame";
+    ASSERT_GT(count_differing(gl_on, gl_off), 300u) << "and GL's";
+    const ChannelDiff base = channel_diff(cpu_off, gl_off);
+    const ChannelDiff d = channel_diff(cpu_on, gl_on);
+    RecordProperty("text_pixels", static_cast<int>(drawn));
+    RecordProperty("worst_levels", d.worst);
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    std::printf("[ H2 text ] %zu px drawn; worst %d levels (the ground alone %d), %zu over two; %zu pixels differ (the ground alone %zu); on %s\n", drawn, d.worst, base.worst, d.over_two, d.differing,
+                base.differing, device.c_str());
+    EXPECT_LE(d.worst, base.worst + 1) << device;
+    EXPECT_EQ(d.over_two, base.over_two) << device;
+}
+
 TEST_F(GpuGlRenderer, AHudElementThatCannotBeDrawnIsRefusedByName) {
     using namespace spade::render;
     RenderScene scene = make_ground_scene();
