@@ -2,6 +2,8 @@
 // not.
 
 #include "render_gl/gl_renderer.hpp"
+#include "render_gl/pattern_glsl.hpp"
+#include "render/surface_pattern.hpp"
 
 #include <bit>
 #include <algorithm>
@@ -1045,6 +1047,9 @@ layout(std430, binding = 4) readonly buffer Speeds { float uSpeed[]; };
 layout(std430, binding = 5) readonly buffer FlowWalls { uint uFlowWall[]; };  // DrawItem::flow_wall as 0, or its flow_gain's float bits
 layout(std430, binding = 8) readonly buffer Segments { uint uSegment[]; };    // segmentation's colour, RGBA8
 layout(std430, binding = 12) readonly buffer PlanarFlags { uint uPlanar[]; };  // DrawItem::planar_textured, 1 or 0 (SP-4)
+// O168: a material's procedural pattern, one record a material (kind 0: none). pattern_albedo() is pattern_glsl.hpp's, which tests/test_gpu_pattern_glsl.cpp holds to the CPU module.
+layout(std430, binding = 13) readonly buffer PatternSet { PatternParams uPatterns[]; };
+uniform float uPatternFootprint;  // 2 tan(fov / 2) / height: the world size of one pixel at unit depth, raster_cpu's footprint_per_depth
 
 // SP-4: the scene's planar texture, RGBA8 on unit 9, read by texelFetch with the CPU's own convention (render/planar_texture.hpp's sample_planar_texture): texel centres half a texel in from
 // the extent's edges, a bilinear blend of the four around the point, each index clamped. No GL filter and no sRGB decode, so the two renderers cannot disagree on the sampler.
@@ -1099,7 +1104,14 @@ void main() {
     if (uMode == 3u) { base = velocity_ramp(uSpeed[vInstance], uVelocityScale); }
     // SP-4: an item that asks for the planar texture is lit with the albedo at this pixel's world point as its colour: the CPU's white material times the albedo, because
     // shade_surface is linear in `base` and applies the haze after. Shaded mode, opaque pass only, as raster_cpu.
-    if (uPlanarOn != 0u && uPlanar[vInstance] != 0u && uSeeThrough == 0u) { base = planar_albedo(vWorld); }
+    bool planar_applied = false;
+    if (uPlanarOn != 0u && uPlanar[vInstance] != 0u && uSeeThrough == 0u) { base = planar_albedo(vWorld); planar_applied = true; }
+    // O168: a lambert material that carries a pattern (and no planar texture: that wins) is lit as a white material and takes its albedo from the pattern at this pixel's world point, the pixel's
+    // world size the footprint (the depth is 1 / gl_FragCoord.w). Shaded mode, opaque pass only, as raster_cpu.
+    if (uMode == 0u && uSeeThrough == 0u && !planar_applied && m.shading == 0u) {
+        PatternParams pattern = uPatterns[mi];
+        if (pattern.kind != 0u) { base = pattern_albedo(pattern, vWorld, uPatternFootprint / gl_FragCoord.w); }
+    }
     vec3 face = flow_face_normal(vWorld);  // in uniform control flow, as it asks
     vec3 shaded = shade_surface(m.shading, base, normalize(vNormal), vWorld, face);
     if (uSeeThrough != 0u) {  // blended over the frame, no flow colouring (raster_cpu's see-through pass)
@@ -1840,6 +1852,16 @@ struct GpuMaterial {
 };
 static_assert(sizeof(GpuMaterial) == 32, "std430 layout must match the shader's GpuMaterial");
 
+// O168: one material's pattern, 64 bytes, the shader's PatternParams (pattern_glsl.hpp). kind 0 is none.
+struct GpuPattern {
+    glm::vec4 colour_a{0.0f};
+    glm::vec4 colour_b{1.0f};
+    uint32_t kind = 0, seed = 0, axis = 0;
+    float inv_scale = 1.0f, scale = 1.0f, contrast = 1.0f;
+    uint32_t pad0 = 0, pad1 = 0;
+};
+static_assert(sizeof(GpuPattern) == 64, "std430 layout must match the shader's PatternParams");
+
 // 80 bytes: std430 packs each vec3 with the scalar after it into 16.
 struct GpuGroundPlane {
     glm::vec3 normal{0.0f};
@@ -2089,6 +2111,7 @@ struct GlRenderer::Impl {
     GLuint ssbo_transforms = 0;
     GLuint ssbo_overrides = 0;
     GLuint ssbo_materials = 0;
+    GLuint ssbo_patterns = 0;  // one GpuPattern per material (O168)
     GLuint ssbo_speeds = 0;
     GLuint ssbo_walls = 0;
     GLuint ssbo_planar = 0;  // DrawItem::planar_textured per instance (SP-4)
@@ -2265,6 +2288,7 @@ struct GlRenderer::Impl {
     std::vector<uint32_t> batch_static;  // per mesh: how many of those are statics, which come first
     std::vector<uint8_t> static_marched; // per static: 1 when a CSG subtree draws it this frame
     std::vector<GpuMaterial> gpu_materials;
+    std::vector<GpuPattern> gpu_patterns;  // parallel to gpu_materials
     std::vector<GpuGroundPlane> gpu_planes;
     std::vector<glm::vec4> field_colours;
 
@@ -2280,6 +2304,7 @@ struct GlRenderer::Impl {
     GLint u_sun_dir = -1, u_sun_color = -1, u_ambient = -1, u_sun_intensity = -1;
     GLint u_mode = -1, u_velocity_scale = -1, u_cam_pos = -1;
     GLint u_planar_on = -1, u_planar_extent = -1;
+    GLint u_pattern_footprint = -1;
     GLint u_sky_zenith = -1, u_sky_horizon = -1, u_horizon_strength = -1, u_horizon_onset = -1;
 
     struct BackgroundUniforms {
@@ -2445,6 +2470,7 @@ struct GlRenderer::Impl {
         if (ssbo_planar != 0) gl.DeleteBuffers(1, &ssbo_planar);
         if (planar_tex != 0) gl.DeleteTextures(1, &planar_tex);
         if (ssbo_materials != 0) gl.DeleteBuffers(1, &ssbo_materials);
+        if (ssbo_patterns != 0) gl.DeleteBuffers(1, &ssbo_patterns);
         if (ssbo_overrides != 0) gl.DeleteBuffers(1, &ssbo_overrides);
         if (ssbo_transforms != 0) gl.DeleteBuffers(1, &ssbo_transforms);
         if (empty_vao != 0) gl.DeleteVertexArrays(1, &empty_vao);
@@ -2565,7 +2591,7 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
     Program programs[] = {
         {"mesh",
          {kGlslVersion, kCommonSrc, kVertexSrc},
-         {kGlslVersion, kCommonSrc, kSurfaceSrc, kFlowSampleSrc, kSensorSrc, kFlowSurfaceSrc, kFragmentSrc},
+         {kGlslVersion, kCommonSrc, kSurfaceSrc, kFlowSampleSrc, kSensorSrc, kFlowSurfaceSrc, spade::render_gl::kPatternGlsl, kFragmentSrc},
          &impl->program},
         {"background",
          {kGlslVersion, kBackgroundVertexSrc},
@@ -2621,6 +2647,7 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
     impl->u_sun_intensity = gl.GetUniformLocation(p, "uSunIntensity");
     impl->u_mode = gl.GetUniformLocation(p, "uMode");
     impl->u_planar_on = gl.GetUniformLocation(p, "uPlanarOn");
+    impl->u_pattern_footprint = gl.GetUniformLocation(p, "uPatternFootprint");
     impl->u_planar_extent = gl.GetUniformLocation(p, "uPlanarExtent");
     impl->u_velocity_scale = gl.GetUniformLocation(p, "uVelocityScale");
     impl->u_cam_pos = gl.GetUniformLocation(p, "uCamPos");
@@ -2653,6 +2680,7 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
     gl.GenBuffers(1, &impl->ssbo_transforms);
     gl.GenBuffers(1, &impl->ssbo_overrides);
     gl.GenBuffers(1, &impl->ssbo_materials);
+    gl.GenBuffers(1, &impl->ssbo_patterns);
     gl.GenBuffers(1, &impl->ssbo_speeds);
     gl.GenBuffers(1, &impl->ssbo_segments);
     gl.GenBuffers(1, &impl->ssbo_walls);
@@ -2874,6 +2902,13 @@ Result<void> GlRenderer::upload_scene(const render::RenderScene& scene) {
                                              " normals"});
         }
     }
+    for (size_t i = 0; i < scene.materials.size(); ++i) {  // O168: refused by name, as the CPU's draw does, before anything is uploaded
+        if (scene.materials[i].pattern) {
+            if (Result<void> valid = render::validate_surface_pattern(*scene.materials[i].pattern); !valid) {
+                return std::unexpected(Error{valid.error().code, "GlRenderer::upload_scene: materials[" + std::to_string(i) + "].pattern: " + valid.error().context});
+            }
+        }
+    }
     if (scene.planar_texture.has_value()) {
         if (Result<void> valid = render::validate_planar_texture(*scene.planar_texture); !valid) {
             return std::unexpected(Error{valid.error().code, "GlRenderer::upload_scene: " + valid.error().context});
@@ -3002,15 +3037,31 @@ Result<void> GlRenderer::upload_scene(const render::RenderScene& scene) {
     // scene, not with the frame.
     s.gpu_materials.clear();
     s.gpu_materials.reserve(scene.materials.empty() ? 1u : scene.materials.size());
+    s.gpu_patterns.clear();
     for (const render::Material& m : scene.materials) {
         GpuMaterial g;
         g.base_color = m.base_color;
         g.shading = m.shading;
         s.gpu_materials.push_back(g);
+        GpuPattern pattern;
+        if (m.pattern) {
+            pattern.colour_a = glm::vec4(m.pattern->colour_a, 1.0f);
+            pattern.colour_b = glm::vec4(m.pattern->colour_b, 1.0f);
+            pattern.kind = static_cast<uint32_t>(m.pattern->kind);
+            pattern.seed = m.pattern->seed;
+            pattern.axis = m.pattern->axis;
+            pattern.inv_scale = 1.0f / m.pattern->scale_m;  // the CPU's own division: the same float on both sides
+            pattern.scale = m.pattern->scale_m;
+            pattern.contrast = m.pattern->contrast;
+        }
+        s.gpu_patterns.push_back(pattern);
     }
     if (s.gpu_materials.empty()) {
         s.gpu_materials.push_back(GpuMaterial{});  // index 0 is always valid
+        s.gpu_patterns.push_back(GpuPattern{});
     }
+    gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, s.ssbo_patterns);
+    gl.BufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(s.gpu_patterns.size() * sizeof(GpuPattern)), s.gpu_patterns.data(), GL_STATIC_DRAW);
     gl.BindBuffer(GL_SHADER_STORAGE_BUFFER, s.ssbo_materials);
     gl.BufferData(GL_SHADER_STORAGE_BUFFER,
                  static_cast<GLsizeiptr>(s.gpu_materials.size() * sizeof(GpuMaterial)),
@@ -3450,6 +3501,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, s.ssbo_segments);
     gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, s.ssbo_walls);
     gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, s.ssbo_planar);
+    gl.BindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, s.ssbo_patterns);
 
     // --- camera ------------------------------------------------------------
     // The engine's camera space is right-handed with forward = -Z
@@ -3691,6 +3743,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
         gl.Uniform1ui(s.u_mode, static_cast<GLuint>(options.mode));
         gl.Uniform1f(s.u_velocity_scale, options.velocity_scale_mps);
         gl.Uniform1ui(s.u_planar_on, s.planar_loaded && options.mode == render::DrawMode::shaded ? 1u : 0u);
+        gl.Uniform1f(s.u_pattern_footprint, static_cast<float>(2.0 * render::tan32(static_cast<double>(camera.fov_y_radians) * 0.5) / static_cast<double>(height)));  // raster_cpu's footprint_per_depth
         gl.Uniform4fv(s.u_planar_extent, 1, glm::value_ptr(s.planar_extent));
         gl.ActiveTexture(GL_TEXTURE9);
         gl.BindTexture(GL_TEXTURE_2D, s.planar_tex);

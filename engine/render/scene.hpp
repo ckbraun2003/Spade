@@ -128,7 +128,7 @@ struct Material {
     uint32_t shading = 0;   // 0 = lambert, 1 = unlit, 2 = emissive
     // O168: a procedural pattern (render/surface_pattern.hpp). A LAMBERT material that carries one is lit as a white material and takes its albedo from the pattern at each pixel's world point;
     // unlit and emissive materials are left as they are. STUB until the rasters read it.
-    std::optional<SurfacePattern> pattern;
+    std::optional<SurfacePattern> pattern{};  // a default member initializer, so a designated Material{.base_color = ..., .shading = ...} is not a gcc missing-initializer error
 };
 
 struct Lighting {
