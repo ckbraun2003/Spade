@@ -336,6 +336,32 @@ WorldBuilder& WorldBuilder::material_for_last_node(uint32_t material_index) {
 // and the scene file (TD-9). See the contract in builder.hpp.
 // ---------------------------------------------------------------------------
 
+namespace {
+
+// One surface pattern's rules (world file schema v5). A field a kind does not use must hold its default, which is what the file reader's refusal of the key
+// comes to: what cannot be written cannot be held, so the round trip stays exact.
+[[nodiscard]] Result<void> validate_surface_pattern(const SurfacePatternDesc& p, std::string_view label) {
+    const std::string at = std::string(label) + " pattern: ";
+    const uint32_t kind = static_cast<uint32_t>(p.kind);
+    if (kind >= kSurfacePatternKindCount) return std::unexpected(invalid(at + "unknown kind"));
+    for (const glm::vec3* c : {&p.colour_a, &p.colour_b}) {
+        if (!finite(*c) || c->x < 0.0f || c->x > 1.0f || c->y < 0.0f || c->y > 1.0f || c->z < 0.0f || c->z > 1.0f) {
+            return std::unexpected(invalid(at + (c == &p.colour_a ? "colour_a" : "colour_b") + " must be finite, linear 0..1"));
+        }
+    }
+    if (!finite(p.scale_m) || !(p.scale_m > 0.0f)) return std::unexpected(invalid(at + "scale_m must be finite and > 0"));
+    if (!finite(p.contrast) || p.contrast < 0.0f || p.contrast > 1.0f) return std::unexpected(invalid(at + "contrast must be finite, 0..1"));
+    if (p.axis > 2) return std::unexpected(invalid(at + "axis must be 0, 1 or 2"));
+    const bool noisy = p.kind == SurfacePatternKind::asphalt || p.kind == SurfacePatternKind::grass;
+    const bool axial = p.kind == SurfacePatternKind::stripes || p.kind == SurfacePatternKind::grass;
+    if (!noisy && p.contrast != 1.0f) return std::unexpected(invalid(at + "contrast applies to asphalt and grass"));
+    if (!noisy && p.seed != 0) return std::unexpected(invalid(at + "seed applies to asphalt and grass"));
+    if (!axial && p.axis != 0) return std::unexpected(invalid(at + "axis applies to stripes and grass"));
+    return {};
+}
+
+}  // namespace
+
 Result<void> validate_material(const MaterialDesc& material, std::string_view label) {
     // Non-empty, same rule as visual_refs and PropDesc::mesh_ref.
     if (material.name.empty()) {
@@ -346,6 +372,9 @@ Result<void> validate_material(const MaterialDesc& material, std::string_view la
     }
     if (static_cast<uint32_t>(material.shading) >= kMaterialShadingCount) {
         return std::unexpected(invalid(std::string(label) + " has an unknown shading value"));
+    }
+    if (material.pattern) {
+        if (Result<void> r = validate_surface_pattern(*material.pattern, label); !r) return r;
     }
     return {};
 }
@@ -521,6 +550,10 @@ Result<uint32_t> validate_world_desc(const WorldDesc& desc) {
         if (p.material >= desc.materials.size()) {
             return std::unexpected(
                 invalid("prop '" + p.mesh_ref + "' material index out of range"));
+        }
+        if (p.layer > kMaxPropLayer) {
+            return std::unexpected(invalid("prop '" + p.mesh_ref + "' layer " + std::to_string(p.layer) + " is above " + std::to_string(kMaxPropLayer) +
+                                           ", the highest layer"));
         }
     }
 

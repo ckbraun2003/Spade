@@ -1033,3 +1033,26 @@ TEST(AddObject, AWorldMaterialTheObjectNamesIsResolvedWhenTheSceneComposes) {
     EXPECT_EQ(unresolved.error().code, spade::Code::invalid_argument);
     EXPECT_TRUE(contains(unresolved.error().context, "steel")) << unresolved.error().context;
 }
+
+// A procedural surface pattern is a WORLD file material's (schema v5, H1b): the object file and the scene file do not carry one, so a material with a pattern is
+// refused by name on write and a `pattern:` key is an unknown key on read, never dropped silently.
+TEST(ObjectFile, AMaterialWithAPatternIsRefusedNamingTheWorldFile) {
+    ObjectFile file = ball_object();
+    spade::SurfacePatternDesc pattern;
+    pattern.colour_a = glm::vec3(0.0f);
+    pattern.colour_b = glm::vec3(1.0f);
+    file.materials[0].pattern = pattern;
+    const spade::Result<void> validated = spade::scene::validate_object_file(file);
+    ASSERT_FALSE(validated);
+    EXPECT_EQ(validated.error().code, spade::Code::invalid_argument);
+    EXPECT_TRUE(contains(validated.error().context, "pattern")) << validated.error().context;
+    EXPECT_TRUE(contains(validated.error().context, "world file")) << validated.error().context;
+    EXPECT_FALSE(spade::scene::object_to_yaml(file).has_value()) << "and it is not written";
+
+    const std::string line = "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\"}\n";
+    const std::string with_pattern =
+        "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\", pattern: {kind: checker, colour_a: [0, 0, 0], colour_b: [1, 1, 1]}}\n";
+    const spade::Result<ObjectFile> read = spade::scene::object_from_yaml(with(std::string(kPinnedText), line, with_pattern));
+    ASSERT_FALSE(read);
+    EXPECT_TRUE(contains(read.error().context, "pattern")) << read.error().context;
+}

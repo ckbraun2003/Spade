@@ -644,6 +644,14 @@ TEST(SceneFile, TheValidatorRefusesWhatTheSceneAloneDecides) {
         {"collider node_labels",
          [](SceneDesc& s) { s.assets[0].collider.node_labels.assign(s.assets[0].collider.nodes.size(), 7); },
          "sdf.node_labels"},
+        // Render layers are the world file's too (schema v5, sdf.node_layers). Only the root (the last postfix node) is layered, so the refusal is the encoding's, not the
+        // operand rule's.
+        {"collider node_layers",
+         [](SceneDesc& s) {
+             s.assets[0].collider.node_layers.assign(s.assets[0].collider.nodes.size(), 0);
+             s.assets[0].collider.node_layers.back() = 7;
+         },
+         "sdf.node_layers"},
         {"too few collider material names", [](SceneDesc& s) { s.assets[0].collider_materials.push_back("m"); },
          "collider_materials"},
         {"an empty collider material name", [](SceneDesc& s) { s.assets[0].collider_materials[0].clear(); },

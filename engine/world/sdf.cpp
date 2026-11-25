@@ -486,6 +486,18 @@ Result<uint32_t> SdfProgram::validate() const {
             std::to_string(nodes.size()) + "), found " + std::to_string(node_labels.size())));
     }
 
+    if (!node_layers.empty() && node_layers.size() != nodes.size()) {
+        return std::unexpected(invalid(
+            "SDF node_layers must be empty or exactly nodes.size() (" +
+            std::to_string(nodes.size()) + "), found " + std::to_string(node_layers.size())));
+    }
+    for (size_t i = 0; i < node_layers.size(); ++i) {
+        if (node_layers[i] > kMaxNodeLayer) {
+            return std::unexpected(invalid("sdf.node_layers[" + std::to_string(i) + "]: " + std::to_string(node_layers[i]) + " is above " +
+                                           std::to_string(kMaxNodeLayer) + ", the highest layer"));
+        }
+    }
+
     for (size_t i = 0; i < transforms.size(); ++i) {
         const SdfTransform& t = transforms[i];
         if (!finite(t.world_to_local) || !finite(t.scale)) {
@@ -571,6 +583,49 @@ Result<uint32_t> SdfProgram::validate() const {
     if (!nodes.empty() && depth != 1) {
         return std::unexpected(invalid("SDF program must reduce to exactly one value, left " +
                                        std::to_string(depth)));
+    }
+
+    // A layered node must be the root, or have only plain unions above it all the way to the root (sdf.hpp, node_layers). The program is well formed here, so
+    // replaying the operand stack gives each node its parent (the root is the one node left on the stack and has none). A parent always comes AFTER its operands in
+    // postfix order, so one pass from the root down gives every node its first non-union ancestor and the unions between them.
+    if (!node_layers.empty()) {
+        constexpr size_t kNone = std::numeric_limits<size_t>::max();
+        std::vector<size_t> parent(nodes.size(), kNone);
+        std::vector<size_t> stack;
+        stack.reserve(nodes.size());
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (nodes[i].op != static_cast<uint32_t>(SdfOp::none)) {
+                parent[stack.back()] = i;
+                stack.pop_back();
+                parent[stack.back()] = i;
+                stack.pop_back();
+            }
+            stack.push_back(i);
+        }
+        std::vector<size_t> offender(nodes.size(), kNone);  // the nearest ancestor that is not a plain union
+        std::vector<size_t> unions_between(nodes.size(), 0);
+        for (size_t i = nodes.size(); i-- > 0;) {
+            const size_t p = parent[i];
+            if (p == kNone) continue;
+            if (nodes[p].op == static_cast<uint32_t>(SdfOp::union_)) {
+                offender[i] = offender[p];
+                unions_between[i] = offender[p] == kNone ? 0 : unions_between[p] + 1;
+            } else {
+                offender[i] = p;
+            }
+        }
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (node_layers[i] == 0 || offender[i] == kNone) continue;
+            const size_t up = offender[i];
+            const uint32_t op = nodes[up].op;
+            const char* name = op == static_cast<uint32_t>(SdfOp::intersect) ? "an intersect"
+                               : op == static_cast<uint32_t>(SdfOp::subtract) ? "a subtract"
+                                                                              : "a smooth_union";
+            const size_t between = unions_between[i];
+            const std::string via = between == 0 ? std::string() : between == 1 ? std::string(" (via a union)") : " (via " + std::to_string(between) + " unions)";
+            return std::unexpected(invalid("sdf.node_layers[" + std::to_string(i) + "]: node " + std::to_string(i) + " sits under node " + std::to_string(up) + ", " +
+                                           name + via + "; only a chain of unions can hide a node"));
+        }
     }
     return peak;
 }

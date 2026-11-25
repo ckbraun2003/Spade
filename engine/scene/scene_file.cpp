@@ -1787,6 +1787,9 @@ Result<void> detail::validate_materials(std::span<const MaterialDesc> materials,
         if (Result<void> r = validate_material(m, std::string(label) + " " + dec(i)); !r) {
             return r;
         }
+        if (m.pattern) {
+            return std::unexpected(invalid(std::string(label) + " " + dec(i) + " has a pattern, which this file does not carry: a surface pattern is a world file material's (schema v5)"));
+        }
         for (std::size_t j = 0; j < i; ++j) {
             if (materials[j].name == m.name) {
                 return std::unexpected(invalid("duplicate material name '" + m.name + "'"));

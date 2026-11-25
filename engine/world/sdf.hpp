@@ -75,6 +75,10 @@ enum class SdfOp : uint32_t {
 };
 inline constexpr uint32_t kSdfOpCount = 5;
 
+// The highest render layer a node (SdfProgram::node_layers) or a prop (PropDesc::layer) can name: layers 1..31 are bits 1..31 of a render call's layer mask
+// (bit 0 is the ground grid's), so a layer is one bit of a uint32.
+inline constexpr uint8_t kMaxNodeLayer = 31;
+
 // ---------------------------------------------------------------------------
 // Node
 // ---------------------------------------------------------------------------
@@ -195,6 +199,14 @@ struct SdfProgram {
     // entry per node in the SAME order, an operator's entry included (accepted, and never read: sdf_hit_label() resolves a hit to a LEAF). Render-only,
     // like node_materials: no pass reads it and no hash or snapshot covers it. validate() checks the length.
     std::vector<uint16_t> node_labels;
+
+    // Per-node RENDER LAYER (world file schema v5, H1b): 0 is "no layer" (always drawn), 1..kMaxNodeLayer an explicit layer. A layered node marks its WHOLE SUBTREE
+    // (a leaf is its own subtree), so a gate of several primitives joined by unions is one layered object. Same shape and lockstep rule as node_labels: either
+    // empty (no node layered) or exactly nodes.size() long, one entry per node in the SAME order, an operator's entry included. Render-only like node_labels and
+    // node_materials: no pass reads it and no hash or snapshot covers it. A layered node must be the root, or have only PLAIN unions above it all the way to
+    // the root: under any subtract, intersect or smooth_union, hiding the node changes the shape that survives (a cutter goes missing and material appears), not
+    // just leaves a piece undrawn. validate() checks the length, the range and that rule.
+    std::vector<uint8_t> node_layers;
 
     [[nodiscard]] bool empty() const noexcept { return nodes.empty(); }
 
