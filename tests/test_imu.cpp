@@ -1753,3 +1753,220 @@ TEST(ImuContact, TwoBodiesThatCollideReadEqualAndOppositeReactions) {
     EXPECT_LT(t[0].peak.x, -1000.0f);
     EXPECT_GT(t[1].peak.x, 1000.0f);
 }
+
+// ---------------------------------------------------------------------------
+// THE IMU READS THE WHOLE INTERVAL, NOT ONE SUBSTEP OF IT (Interface's PX4 dry runs 3 and 4b, 2026-11-23).
+//
+// A flight computer integrates the accelerometer: dv = sum of (specific force + gravity) * the sample period. That is exact only if each sample is the
+// MEAN specific force over the interval it stands for (a real accelerometer low-passes before it samples; PX4 expects the integral of the interval).
+// A sample that is one substep's value, one in every rate_divider, loses an impact shorter than the interval whenever it falls on another substep,
+// and counts it rate_divider times over when it falls on the sampled one. Here: a ball falling onto a floor at 0.7 m/s (restitution 0, so it stops
+// dead), the IMU at rate_divider = substeps (one sample per step, 4 ms), the impact placed at each of the eight substeps of a step in turn. The velocity
+// the samples integrate to must be the velocity change the body had (0.7 m/s), within 5%, at every phase.
+// ---------------------------------------------------------------------------
+TEST(ImuContact, AnImpactShorterThanTheSampleIntervalIntegratesToTheVelocityItStopped) {
+    constexpr uint32_t kSubsteps = 8;
+    constexpr uint64_t kStepNs = 4'000'000;  // 4 ms a step, 0.5 ms a substep
+    constexpr float kSpeed = 0.7f;
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.0f, /*floor=*/true);
+    ASSERT_OK(set);
+    const glm::vec3 g = default_environment().gravity;
+
+    int wrong = 0;
+    std::string lines;
+    for (uint32_t phase = 0; phase < kSubsteps; ++phase) {
+        spade::Result<Simulation> sim = Simulation::create(*set, kStepNs, kSubsteps);
+        ASSERT_OK(sim);
+        const float h = sim->substep_h();
+        const float step_s = h * static_cast<float>(kSubsteps);
+        // The fall that reaches the floor, from 0.7 m/s down, in (32 + phase + 0.5) substeps: contact starts inside the substep numbered `phase`.
+        const float t = (32.0f + static_cast<float>(phase) + 0.5f) * h;
+        const float fall = kSpeed * t + 0.5f * (-g.y) * t * t;
+        BodySpawn spawn = unit_body();
+        spawn.pos = glm::vec3(0.0f, kBallRadius + fall, 0.0f);
+        spawn.vel = glm::vec3(0.0f, -kSpeed, 0.0f);
+        const spade::Result<BodyRef> body = sim->spawn(0, spawn);
+        ASSERT_OK(body);
+        ImuSensorSpawn imu_spawn{};
+        imu_spawn.rate_divider = kSubsteps;
+        const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+        ASSERT_OK(imu);
+        ASSERT_OK(sim->flush_structural());
+
+        const spade::Result<const spade::BodyState*> before = sim->body(*body);
+        ASSERT_OK(before);
+        const float v_start = (*before)->vel.y;
+        float integrated = 0.0f;  // sum of (specific force + gravity) * the step: what a flight computer's integral reads
+        SampleIndex since = 0;
+        std::vector<ImuSample> buffer(kRingDepth);
+        for (int k = 0; k < 20; ++k) {
+            ASSERT_OK(sim->step(1));
+            const spade::Result<ImuPoll> poll = sim->poll_imu(*imu, since, buffer);
+            ASSERT_OK(poll);
+            ASSERT_EQ(poll->samples.size(), 1u);
+            since = poll->next_since;
+            integrated += (poll->samples[0].accel.y + g.y) * step_s;
+        }
+        const spade::Result<const spade::BodyState*> after = sim->body(*body);
+        ASSERT_OK(after);
+        const float truth = (*after)->vel.y - v_start;
+        if (std::fabs(integrated - truth) > 0.05f * kSpeed) {
+            ++wrong;
+            lines += "\n  impact in substep " + std::to_string(phase) + ": the samples integrate to " + std::to_string(integrated) +
+                     " m/s, the body's velocity changed by " + std::to_string(truth) + " m/s";
+        }
+    }
+    EXPECT_EQ(wrong, 0) << "the IMU's integral must equal the velocity change at every phase of the impact within the step:" << lines;
+}
+
+// ---------------------------------------------------------------------------
+// EACH SAMPLE IS THE MEAN OF THE SUBSTEPS IT STANDS FOR (the interval mean, exactly).
+//
+// One substep a step, so the test can read the state after every substep: the sample emitted at the end of an interval of N substeps must equal the mean
+// of those N substeps' values, per channel. The accelerometer's truth is BodyState::specific_force (the substep value the IMU pass reads), through a bounce
+// so it varies a great deal inside an interval; the gyro's is omega_body, set to a different rate before every substep so it too varies. The mean is
+// compared in fp32 within the rounding of summing N numbers, not bit for bit.
+// ---------------------------------------------------------------------------
+TEST(ImuInterval, TheAccelerometerSampleIsTheMeanOfTheSubstepsItStandsFor) {
+    constexpr uint32_t kDivider = 8;
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.5f, /*floor=*/true);
+    ASSERT_OK(set);
+    spade::Result<Simulation> sim = Simulation::create(*set, 1'000'000, 1);
+    ASSERT_OK(sim);
+    BodySpawn spawn = unit_body();
+    spawn.pos = glm::vec3(0.0f, 0.5f, 0.0f);
+    const spade::Result<BodyRef> body = sim->spawn(0, spawn);
+    ASSERT_OK(body);
+    ImuSensorSpawn imu_spawn{};
+    imu_spawn.rate_divider = kDivider;
+    const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+    ASSERT_OK(imu);
+    ASSERT_OK(sim->flush_structural());
+
+    std::vector<glm::vec3> truth;
+    std::vector<ImuSample> buffer(kRingDepth);
+    SampleIndex since = 0;
+    int compared = 0;
+    int wrong = 0;
+    std::string first;
+    for (int k = 0; k < 700; ++k) {
+        ASSERT_OK(sim->step(1));
+        const spade::Result<const spade::BodyState*> state = sim->body(*body);
+        ASSERT_OK(state);
+        truth.push_back((*state)->specific_force);
+        const spade::Result<ImuPoll> poll = sim->poll_imu(*imu, since, buffer);
+        ASSERT_OK(poll);
+        since = poll->next_since;
+        for (const ImuSample& sample : poll->samples) {
+            glm::vec3 mean(0.0f);
+            for (std::size_t i = truth.size() - kDivider; i < truth.size(); ++i) mean += truth[i];
+            mean /= static_cast<float>(kDivider);
+            ++compared;
+            if (glm::length(sample.accel - mean) > 1e-3f + 1e-5f * glm::length(mean)) {
+                if (wrong++ == 0) {
+                    first = "sample " + std::to_string(sample.index) + ": reads y " + std::to_string(sample.accel.y) + ", the mean of its " +
+                            std::to_string(kDivider) + " substeps is y " + std::to_string(mean.y);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(compared, 700 / static_cast<int>(kDivider));
+    EXPECT_EQ(wrong, 0) << wrong << " of " << compared << " samples are not their interval's mean; the first: " << first;
+}
+
+TEST(ImuInterval, TheGyroSampleIsTheMeanOfTheSubstepsItStandsFor) {
+    constexpr uint32_t kDivider = 8;
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.0f, /*floor=*/false);
+    ASSERT_OK(set);
+    spade::Result<Simulation> sim = Simulation::create(*set, 1'000'000, 1);
+    ASSERT_OK(sim);
+    const spade::Result<BodyRef> body = sim->spawn(0, unit_body());
+    ASSERT_OK(body);
+    ImuSensorSpawn imu_spawn{};
+    imu_spawn.rate_divider = kDivider;
+    const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+    ASSERT_OK(imu);
+    ASSERT_OK(sim->flush_structural());
+
+    std::vector<glm::vec3> truth;
+    std::vector<ImuSample> buffer(kRingDepth);
+    SampleIndex since = 0;
+    int compared = 0;
+    int wrong = 0;
+    std::string first;
+    for (int k = 0; k < 160; ++k) {
+        const spade::Result<const spade::BodyState*> now = sim->body(*body);
+        ASSERT_OK(now);
+        // a different rate every substep, with a jump in the middle of an interval: 0.1 rad/s a substep, 3 rad/s from substep 4 of each interval
+        const float z = 0.1f * static_cast<float>(k % 8) + (k % 8 >= 4 ? 3.0f : 0.0f);
+        ASSERT_OK(sim->set_body_state(*body, (*now)->pos, (*now)->orient, (*now)->vel, glm::vec3(0.0f, 0.0f, z)));
+        ASSERT_OK(sim->step(1));
+        const spade::Result<const spade::BodyState*> state = sim->body(*body);
+        ASSERT_OK(state);
+        truth.push_back((*state)->omega_body);
+        const spade::Result<ImuPoll> poll = sim->poll_imu(*imu, since, buffer);
+        ASSERT_OK(poll);
+        since = poll->next_since;
+        for (const ImuSample& sample : poll->samples) {
+            glm::vec3 mean(0.0f);
+            for (std::size_t i = truth.size() - kDivider; i < truth.size(); ++i) mean += truth[i];
+            mean /= static_cast<float>(kDivider);
+            ++compared;
+            if (glm::length(sample.gyro - mean) > 1e-4f) {
+                if (wrong++ == 0) {
+                    first = "sample " + std::to_string(sample.index) + ": gyro z " + std::to_string(sample.gyro.z) + ", the mean of its " + std::to_string(kDivider) +
+                            " substeps is z " + std::to_string(mean.z);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(compared, 160 / static_cast<int>(kDivider));
+    EXPECT_EQ(wrong, 0) << wrong << " of " << compared << " samples are not their interval's mean; the first: " << first;
+}
+
+// A snapshot taken in the MIDDLE of an interval must restore exactly: the accumulators are registered state. (Passes before the fix, and must keep passing
+// after it: it is the guard against an accumulator kept outside the snapshot.) Divider 10 at one substep a step, the world of Kat's C5 goldens.
+TEST(ImuInterval, ASnapshotTakenMidIntervalRestoresTheSamplesExactly) {
+    const spade::Result<WorldSetDesc> set = contact_world_set(1, 1, /*restitution=*/0.5f, /*floor=*/true);
+    ASSERT_OK(set);
+    const auto run = [&](bool snapshot_mid) -> std::vector<ImuSample> {
+        spade::Result<Simulation> sim = Simulation::create(*set, 1'000'000, 1);
+        EXPECT_TRUE(sim.has_value());
+        BodySpawn spawn = unit_body();
+        spawn.pos = glm::vec3(0.0f, 0.5f, 0.0f);
+        const spade::Result<BodyRef> body = sim->spawn(0, spawn);
+        ImuSensorSpawn imu_spawn{};
+        imu_spawn.rate_divider = 10;
+        const spade::Result<ImuSensorRef> imu = sim->add_imu_sensor(*body, imu_spawn);
+        EXPECT_TRUE(sim->flush_structural().has_value());
+        std::vector<ImuSample> all;
+        std::vector<ImuSample> buffer(kRingDepth);
+        SampleIndex since = 0;
+        const auto poll = [&] {
+            const spade::Result<ImuPoll> p = sim->poll_imu(*imu, since, buffer);
+            EXPECT_TRUE(p.has_value());
+            since = p->next_since;
+            all.insert(all.end(), p->samples.begin(), p->samples.end());
+        };
+        EXPECT_TRUE(sim->step(307).has_value());  // 7 substeps into the 31st interval
+        poll();
+        if (snapshot_mid) {
+            const spade::Result<SnapshotBlob> blob = sim->snapshot();
+            EXPECT_TRUE(blob.has_value());
+            EXPECT_TRUE(sim->step(150).has_value());  // wander off
+            EXPECT_TRUE(sim->restore(*blob).has_value());
+            since = static_cast<SampleIndex>(all.size());  // the restored ring holds the same samples
+        }
+        EXPECT_TRUE(sim->step(293).has_value());
+        poll();
+        return all;
+    };
+    const std::vector<ImuSample> straight = run(false);
+    const std::vector<ImuSample> restored = run(true);
+    ASSERT_EQ(straight.size(), restored.size());
+    int different = 0;
+    for (std::size_t i = 0; i < straight.size(); ++i) {
+        if (std::memcmp(&straight[i], &restored[i], sizeof(ImuSample)) != 0) ++different;
+    }
+    EXPECT_EQ(different, 0) << "samples that differ after a mid-interval snapshot and restore";
+}

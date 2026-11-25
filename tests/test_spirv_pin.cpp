@@ -287,9 +287,9 @@ const Row kRows[] = {
     {&spade::compute::gen::kSpvVariants_sensor_gnss, "sensor_gnss", 32, 0x2aea467be50911dcull},
     {&spade::compute::gen::kSpvVariants_sensor_gnss, "sensor_gnss", 64, 0x47375a9d3fd6493cull},
     {&spade::compute::gen::kSpvVariants_sensor_gnss, "sensor_gnss", 128, 0xafd54560d157227cull},
-    {&spade::compute::gen::kSpvVariants_sensor_imu, "sensor_imu", 32, 0xcd7335b2563d1fd2ull},
-    {&spade::compute::gen::kSpvVariants_sensor_imu, "sensor_imu", 64, 0x0a6ec4ed9023cdb2ull},
-    {&spade::compute::gen::kSpvVariants_sensor_imu, "sensor_imu", 128, 0xa0e747e91dffccf2ull},
+    {&spade::compute::gen::kSpvVariants_sensor_imu, "sensor_imu", 32, 0xf12c72df6c441623ull},
+    {&spade::compute::gen::kSpvVariants_sensor_imu, "sensor_imu", 64, 0x82072dedd3440703ull},
+    {&spade::compute::gen::kSpvVariants_sensor_imu, "sensor_imu", 128, 0xca1600dd3df43dc3ull},
 };
 
 }  // namespace

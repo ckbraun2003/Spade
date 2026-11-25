@@ -165,6 +165,8 @@ add_executable(spade_tests
     test_step_convergence.cpp
     test_sensor_errors.cpp
     test_imu.cpp
+    test_imu_hover.cpp
+    test_imu_interval_x500.cpp
     test_camera.cpp
     test_camera_module.cpp
     test_camera_host.cpp

@@ -334,6 +334,14 @@ static_assert(sizeof(ImuSample::accel) + sizeof(ImuSample::_p0) + sizeof(ImuSamp
 // five at zero is byte-identical to one from before them. They are the converter (range and quantum, applied to every emitted sample, CPU only) and the
 // turn-on offset (a bias started afresh at spawn and every reseed): see imu_limit_and_quantise() and imu_turn_on_bias() below.
 // ---------------------------------------------------------------------------
+// THE INTERVAL MEAN (2026-11-23, Interface's PX4 dry runs 3 and 4b; the lead's ruling O167). A sample stands for the whole interval of rate_divider substeps
+// it closes, so it is the MEAN of the true specific force and of the true angular rate over those substeps (what a real accelerometer's and gyro's own
+// filtering give, and what a flight computer's integral needs: sum of sample * period = the velocity change). Taking one substep's value lost an impact shorter
+// than the interval on seven substeps of eight and counted it eight times over on the eighth. `acc_a` and `acc_g` hold the running sums, in the MOUNT frame, of the
+// true values (before bias and noise); the sample is sum * (1 / rate_divider), then bias, noise, range and quantiser, as before. They are REGISTERED state (a divider
+// above the substep count spans steps, and a snapshot taken mid-interval must restore exactly). The first substep of an interval ASSIGNS rather than adds, so at
+// rate_divider 1 the mean is the substep's own value bit for bit. The two channels are still read at the instants the header's section 3 states (accel the
+// substep-start force, gyro the substep-end rate); only what each substep CONTRIBUTES to the interval changed.
 struct alignas(kStd430StructAlignment) ImuSensorRow {
     uint32_t body_slot;      // WORLD-LOCAL index into this world's bodies span
     uint32_t kind;           // sensor_kind::; 0 == none == inert (active-high liveness)
@@ -354,13 +362,18 @@ struct alignas(kStd430StructAlignment) ImuSensorRow {
     SampleIndex last_index;  // index of the newest sample written; 0 == none yet
     float turn_on_sigma_a;   // accel turn-on offset stddev per axis, m/s^2; 0 = none (was half of `_reserved0`)
     float turn_on_sigma_g;   // gyro turn-on offset stddev per axis, rad/s; 0 = none (was half of `_reserved0`)
+    glm::vec3 acc_a;         // the interval's running SUM of the true specific force, MOUNT frame, m/s^2 over the substeps so far; 0 at an interval's start
+    float inv_interval;      // 1 / max(rate_divider, 1), computed ONCE at attach: the mean is sum * inv_interval, a multiply, which is correctly rounded on the CPU and
+                             // the GPU alike (a divide is within 2.5 ULP on Vulkan and differs by driver); was a pad
+    glm::vec3 acc_g;         // the interval's running SUM of the true angular rate, MOUNT frame, rad/s over the substeps so far
+    float _p3;               // std430 pad: must stay 0
 };
 
 static_assert(std::is_standard_layout_v<ImuSensorRow>, "ImuSensorRow must be standard-layout for offsetof to be meaningful");
 static_assert(std::is_trivially_copyable_v<ImuSensorRow>, "ImuSensorRow must be memcpy-able: snapshots copy it byte-wise");
 static_assert(std::is_trivially_destructible_v<ImuSensorRow>, "arena slots are never individually destroyed");
 static_assert(alignof(ImuSensorRow) == 16, "std430 base alignment");
-static_assert(sizeof(ImuSensorRow) == 128, "std430 array stride");
+static_assert(sizeof(ImuSensorRow) == 160, "std430 array stride");
 
 static_assert(offsetof(ImuSensorRow, body_slot) == 0);
 static_assert(offsetof(ImuSensorRow, kind) == 4);
@@ -381,6 +394,8 @@ static_assert(offsetof(ImuSensorRow, noise) == 96);
 static_assert(offsetof(ImuSensorRow, last_index) == 112);
 static_assert(offsetof(ImuSensorRow, turn_on_sigma_a) == 120);
 static_assert(offsetof(ImuSensorRow, turn_on_sigma_g) == 124);
+static_assert(offsetof(ImuSensorRow, acc_a) == 128);
+static_assert(offsetof(ImuSensorRow, acc_g) == 144);
 
 // Every vec3/quat starts a 16-byte row; the stream and the two uint64s are
 // 8-byte aligned, which std430 requires of them too.
@@ -388,6 +403,8 @@ static_assert(offsetof(ImuSensorRow, mount_pos) % 16 == 0);
 static_assert(offsetof(ImuSensorRow, mount_orient) % 16 == 0);
 static_assert(offsetof(ImuSensorRow, bias_a) % 16 == 0);
 static_assert(offsetof(ImuSensorRow, bias_g) % 16 == 0);
+static_assert(offsetof(ImuSensorRow, acc_a) % 16 == 0);
+static_assert(offsetof(ImuSensorRow, acc_g) % 16 == 0);
 static_assert(offsetof(ImuSensorRow, noise) % 8 == 0);
 static_assert(offsetof(ImuSensorRow, last_index) % 8 == 0);
 
@@ -396,7 +413,7 @@ static_assert(offsetof(ImuSensorRow, last_index) % 8 == 0);
 // own 16 bytes -- see core/rng.hpp.)
 static_assert(4 * sizeof(uint32_t) + sizeof(glm::vec3) + sizeof(float) + sizeof(glm::quat) +
                   4 * sizeof(float) + 2 * (sizeof(glm::vec3) + sizeof(float)) + sizeof(rng::Stream) +
-                  sizeof(SampleIndex) + 2 * sizeof(float) ==
+                  sizeof(SampleIndex) + 2 * sizeof(float) + 2 * (sizeof(glm::vec3) + sizeof(float)) ==
                   sizeof(ImuSensorRow),
               "ImuSensorRow has implicit padding: every byte must belong to a named field");
 

@@ -704,7 +704,7 @@ constexpr spade::modules::ArrayDecl kTallyArrays[] = {{.name = "tally_counts", .
 constexpr uint64_t kStandardIdentity = 0x3303cfc86821f502ULL;
 // schema_hash() of one_body_world()'s registry at 2 ms and 2 substeps. Task 2
 // pins the registered walk with it.
-constexpr uint64_t kOneBodySchema = 0x1f60a6fef22e254aULL;
+constexpr uint64_t kOneBodySchema = 0x2e9dc77c8e73e1aaULL;
 
 [[nodiscard]] spade::Result<CompiledSchedule> standard_plus(const ModuleDesc& extra) {
     spade::modules::ModuleSet set = spade::modules::standard_modules();
@@ -1297,9 +1297,9 @@ TEST(ModuleRows, InterleavedChurnLeavesTodaysSlotsAndBytes) {
     ASSERT_TRUE(sim->step(2).has_value());
     const uint64_t after_fg = digest();
 
-    EXPECT_EQ(after_a, 0x0fa9621989bbae2cULL) << "a freed while d was reserved";
-    EXPECT_EQ(after_bc, 0xb039b8b3184e3ba8ULL) << "b and c freed in one flush";
-    EXPECT_EQ(after_fg, 0x51766f98a3450f16ULL) << "f and g in b's and c's slots, two steps on";
+    EXPECT_EQ(after_a, 0x4cb71d742235fd97ULL) << "a freed while d was reserved";
+    EXPECT_EQ(after_bc, 0x0acc20120ec298b4ULL) << "b and c freed in one flush";
+    EXPECT_EQ(after_fg, 0xe3ac89a121cfc3baULL) << "f and g in b's and c's slots, two steps on";
 }
 
 // A developer's attached arrays, through the same door as the built-ins: a
