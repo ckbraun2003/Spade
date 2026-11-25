@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <format>
+#include <map>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -318,4 +320,163 @@ spade::Result<LiveCase> d1_web_live_case(double seconds, const spade::physics::a
     return made;
 }
 
+namespace {
+
+[[nodiscard]] std::string trim_ws(const std::string& s) {
+    const char* blank = " \t\r\n";
+    const std::size_t a = s.find_first_not_of(blank);
+    if (a == std::string::npos) return {};
+    return s.substr(a, s.find_last_not_of(blank) - a + 1);
+}
+
+[[nodiscard]] spade::Result<double> trim_number(const std::string& key, const std::string& value) {
+    char* end = nullptr;
+    const double v = std::strtod(value.c_str(), &end);
+    if (value.empty() || end != value.c_str() + value.size() || !std::isfinite(v)) {
+        return std::unexpected(invalid("hover trim: '" + key + "' is not a finite number: '" + value + "'"));
+    }
+    return v;
+}
+
+[[nodiscard]] spade::Result<uint32_t> trim_count(const std::string& key, const std::string& value) {
+    if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos || value.size() > 9) {
+        return std::unexpected(invalid("hover trim: '" + key + "' is not a whole number: '" + value + "'"));
+    }
+    return static_cast<uint32_t>(std::stoul(value));
+}
+
+}  // namespace
+
+spade::Result<HoverTrim> parse_hover_trim(const std::string& text) {
+    static const char* const kKeys[] = {"drone", "throttle", "duty", "omega_t", "share", "verdict", "steps", "windows", "ticket", "sha", "date",
+                                      "cg_floor", "cell_mm", "step_us", "start", "lines_hash"};
+    std::map<std::string, std::string> kv;
+    std::size_t at = 0;
+    while (at <= text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = trim_ws(text.substr(at, end - at));
+        at = end + 1;
+        if (line.empty() || line.front() == '#') continue;
+        const std::size_t colon = line.find(':');
+        if (colon == std::string::npos) return std::unexpected(invalid("hover trim: a line without a 'key: value': '" + line + "'"));
+        const std::string key = trim_ws(line.substr(0, colon));
+        bool known = false;
+        for (const char* k : kKeys) known = known || key == k;
+        if (!known) return std::unexpected(invalid("hover trim: unknown key '" + key + "'"));
+        if (kv.count(key) != 0u) return std::unexpected(invalid("hover trim: '" + key + "' is given twice"));
+        kv[key] = trim_ws(line.substr(colon + 1));
+    }
+    for (const char* k : kKeys) {
+        if (kv.count(k) == 0u) return std::unexpected(invalid(std::string("hover trim: no '") + k + "'"));
+        if (kv[k].empty()) return std::unexpected(invalid(std::string("hover trim: '") + k + "' is empty"));
+    }
+    HoverTrim t;
+    t.drone = kv["drone"];
+    t.verdict = kv["verdict"];
+    t.ticket = kv["ticket"];
+    t.sha = kv["sha"];
+    t.date = kv["date"];
+    const auto throttle = trim_number("throttle", kv["throttle"]);
+    if (!throttle) return std::unexpected(throttle.error());
+    const auto duty = trim_number("duty", kv["duty"]);
+    if (!duty) return std::unexpected(duty.error());
+    const auto omega = trim_number("omega_t", kv["omega_t"]);
+    if (!omega) return std::unexpected(omega.error());
+    const auto share = trim_number("share", kv["share"]);
+    if (!share) return std::unexpected(share.error());
+    const auto steps = trim_count("steps", kv["steps"]);
+    if (!steps) return std::unexpected(steps.error());
+    const auto windows = trim_count("windows", kv["windows"]);
+    if (!windows) return std::unexpected(windows.error());
+    const auto floor_n = trim_count("cg_floor", kv["cg_floor"]);
+    if (!floor_n) return std::unexpected(floor_n.error());
+    const auto cell = trim_number("cell_mm", kv["cell_mm"]);
+    if (!cell) return std::unexpected(cell.error());
+    const auto step_us = trim_count("step_us", kv["step_us"]);
+    if (!step_us) return std::unexpected(step_us.error());
+    if (*floor_n < 1u || *floor_n > spade::physics::airflow::kSolidsCgCap) {
+        return std::unexpected(invalid("hover trim: 'cg_floor' is outside 1 to " + std::to_string(spade::physics::airflow::kSolidsCgCap) + ": " + kv["cg_floor"]));
+    }
+    if (!(*cell > 0.0)) return std::unexpected(invalid("hover trim: 'cell_mm' is not above 0: " + kv["cell_mm"]));
+    if (*step_us < 1u) return std::unexpected(invalid("hover trim: 'step_us' is not above 0: " + kv["step_us"]));
+    if (kv["start"] != "rest" && kv["start"] != "hover_start") {
+        return std::unexpected(invalid("hover trim: 'start' is '" + kv["start"] + "', it is 'rest' or 'hover_start'"));
+    }
+    if (kv["lines_hash"].size() != 16u || kv["lines_hash"].find_first_not_of("0123456789abcdef") != std::string::npos) {
+        return std::unexpected(invalid("hover trim: 'lines_hash' is not 16 lower-case hex digits: '" + kv["lines_hash"] + "'"));
+    }
+    if (*throttle < 0.0 || *throttle > 1.0) return std::unexpected(invalid("hover trim: 'throttle' is outside 0 to 1: " + kv["throttle"]));
+    if (*duty < 0.0 || *duty > 1.0) return std::unexpected(invalid("hover trim: 'duty' is outside 0 to 1: " + kv["duty"]));
+    if (!(*omega > 0.0)) return std::unexpected(invalid("hover trim: 'omega_t' is not above 0: " + kv["omega_t"]));
+    if (!(*share > 0.0)) return std::unexpected(invalid("hover trim: 'share' is not above 0: " + kv["share"]));
+    if (t.verdict != "settled") return std::unexpected(invalid("hover trim: 'verdict' is '" + t.verdict + "', only a settled trim is used for a film"));
+    t.throttle = *throttle;
+    t.duty = *duty;
+    t.omega_t = *omega;
+    t.share = *share;
+    t.steps = *steps;
+    t.windows = *windows;
+    t.cg_floor = *floor_n;
+    t.cell_mm = *cell;
+    t.step_us = *step_us;
+    t.start = kv["start"];
+    t.lines_hash = kv["lines_hash"];
+    return t;
+}
+
+std::string lines_hash(const std::string& prop_file_text) {
+    std::string text;
+    text.reserve(prop_file_text.size());
+    for (const char ch : prop_file_text) {
+        if (ch != '\r') text += ch;
+    }
+    return hex(fnv(text));
+}
+
+spade::Result<void> apply_hover_trim(LiveCase& lc, const HoverTrim& trim, const std::string& file_text, const std::string& drone_id, const FilmSolve& film) {
+    if (drone_id != trim.drone) {
+        return std::unexpected(invalid("hover trim: the record is for '" + trim.drone + "', this film is '" + drone_id + "'"));
+    }
+    const auto differs = [&](const char* what, const std::string& recorded, const std::string& running) {
+        return std::unexpected(invalid(std::string("hover trim: the trim ran at ") + what + " " + recorded + ", this film runs " + what + " " + running +
+                                       "; a trim is the equilibrium of its own solve, so it has to be run again at the film's settings"));
+    };
+    if (film.cg_floor != trim.cg_floor) return differs("cg_floor", std::to_string(trim.cg_floor), std::to_string(film.cg_floor));
+    if (std::fabs(film.cell_mm - trim.cell_mm) > 1.0e-6) return differs("cell_mm", std::format("{:g}", trim.cell_mm), std::format("{:g}", film.cell_mm));
+    if (film.step_us != trim.step_us) return differs("step_us", std::to_string(trim.step_us), std::to_string(film.step_us));
+    if (film.hover_start != (trim.start == "hover_start")) return differs("start", trim.start, film.hover_start ? "hover_start" : "rest");
+    if (film.lines_hash != trim.lines_hash) return differs("lines_hash", trim.lines_hash, film.lines_hash);
+    if (lc.program.points.empty()) return std::unexpected(invalid("hover trim: the film's program has no points"));
+    const float first = lc.program.points.front().controls.throttle;
+    for (const an::ControlPoint& p : lc.program.points) {
+        if (!p.controls.armed || p.controls.throttle != first) {
+            return std::unexpected(invalid("hover trim: the program's points do not all hold one armed throttle (not a hover); the trim replaces a hover's throttle only"));
+        }
+    }
+    if (!lc.run_model.propulsion) return std::unexpected(invalid("hover trim: the film's model has no propulsion chain, so there is no omega to check"));
+    const double idle = static_cast<double>(lc.c.power.idle.value_or(an::kDefaultIdleDuty));
+    const double charge = static_cast<double>(lc.c.power.state_of_charge.value_or(an::kDefaultStateOfCharge));
+    const auto duty = spade::vehicles::armed_duty(true, trim.throttle, idle);
+    if (!duty) return std::unexpected(duty.error());
+    if (std::fabs(*duty - trim.duty) > 1.0e-4) {
+        return std::unexpected(invalid(std::format("hover trim: the record's duty {:.5f} is not the throttle {:.5f}'s duty {:.5f} at idle {:.3f}", trim.duty,
+                                                   trim.throttle, *duty, idle)));
+    }
+    const auto cmd = spade::vehicles::rotor_omega_for_duty(*lc.run_model.propulsion, *duty, lc.c.fluid.density, charge);
+    if (!cmd) return std::unexpected(cmd.error());
+    const double off = std::fabs(static_cast<double>(cmd->omega_cmd) - trim.omega_t) / trim.omega_t;
+    if (off > 0.0025) {
+        return std::unexpected(invalid(std::format("hover trim: the film's setup gives omega {:.3f} rad/s at duty {:.5f}, the record's omega_t is {:.3f} rad/s ({:.2f}% apart, the limit is 0.25%)",
+                                                   static_cast<double>(cmd->omega_cmd), *duty, trim.omega_t, off * 100.0)));
+    }
+    for (an::ControlPoint& p : lc.program.points) p.controls.throttle = static_cast<float>(trim.throttle);
+    lc.identity += " hover_trim " + hex(fnv(file_text));
+    char line[400];
+    std::snprintf(line, sizeof line,
+                  "; hover trim, the frame's air force in the loop: throttle %.5f, duty %.5f, %.2f rad/s, share %.4f, settled after %u steps (%u windows); ticket %s, sha %s, %s",
+                  trim.throttle, trim.duty, trim.omega_t, trim.share, trim.steps, trim.windows, trim.ticket.c_str(), trim.sha.c_str(), trim.date.c_str());
+    lc.notes += line;
+    return {};
+}
 }  // namespace flow_movie

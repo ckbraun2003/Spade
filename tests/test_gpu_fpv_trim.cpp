@@ -13,7 +13,8 @@
 //
 // WHAT IT PRINTS: every window's commanded speed and share, the outcome (settled with its throttle, duty and speed, or UNSETTLED), the device memory in use
 // sampled each window (its peak is the run's own measured VRAM, for the next ticket's --vram-gb) and the wall time. SPADE_FPV_TRIM_OUT receives the same
-// lines as text, each written as it is said.
+// lines as text, each written as it is said. SPADE_FPV_TRIM_FLOOR and SPADE_FPV_TRIM_HOVER_START set the solve it runs at (the film's), and SPADE_FPV_TRIM_RECORD (with
+// _TICKET, _SHA, _DATE) writes the record flow_movie's --hover-trim reads, settings included.
 //
 // THE WRAPPER CHECK. The wall_load read-back is a read, not a step: the second test runs 60 steps at the showcase trim through the plain gpu_live_fluid()
 // maker and through the wrapper (reading wall_load every 25 steps) and asserts every step's line thrust is the same BITS. (wall_load itself is not in
@@ -43,6 +44,7 @@
 #include "flow_still.hpp"
 #include "fpv_trim.hpp"
 #include "gpu_skip.hpp"
+#include "../tools/flow_movie/live_case.hpp"  // flow_movie::HoverTrim, parse_hover_trim, lines_hash: the record the film reads
 #include "openframe5f_model.hpp"
 #include "phantom_case.hpp"
 #include "physics/airflow/fluid_step.hpp"
@@ -98,6 +100,51 @@ class ObservedFluid final : public an::LiveFluid {
         seen = wrapper.get();
         return wrapper;
     };
+}
+
+// What the run settled at and what it ran with: the record flow_movie's --hover-trim reads (tools/flow_movie/data/<drone>/hover_trim.txt).
+struct TrimRecord {
+    double throttle = 0.0;
+    double duty = 0.0;
+    double omega_t = 0.0;
+    double share = 0.0;
+    uint32_t steps = 0;
+    uint32_t windows = 0;
+    uint32_t cg_floor = 0;
+    bool hover_start = false;
+    double cell_mm = 1.25;  // the film box's cell (kD1FpvGrid)
+    uint32_t step_us = 25;  // film_case()'s step
+    std::string lines_hash;
+    std::string ticket;
+    std::string sha;
+    std::string date;
+};
+
+[[nodiscard]] std::string trim_record_text(const TrimRecord& r) {
+    char buf[1600];
+    std::snprintf(buf, sizeof buf,
+                  "# The FPV hover trim with the frame's air force in the loop (O158): GpuFpvTrim.HoverTrimOnTheFilmBox on the film's box, LiveRun's own rotors and frame, the throttle as the control,\n"
+                  "# windows of 516 steps, gain 0.25, floor 12 windows, cap 16,000 steps. Written by the run itself from its own settings; the solve below is the one it ran at, and\n"
+                  "# `flow_movie --hover-trim <this file>` refuses a film whose solve differs, and starts only if the setup's rotor_omega_for_duty(duty) gives omega_t within 0.25%%.\n"
+                  "drone: openframe5f\n"
+                  "throttle: %.5f\n"
+                  "duty: %.5f\n"
+                  "omega_t: %.3f\n"
+                  "share: %.5f\n"
+                  "verdict: settled\n"
+                  "steps: %u\n"
+                  "windows: %u\n"
+                  "ticket: %s\n"
+                  "sha: %s\n"
+                  "date: %s\n"
+                  "cg_floor: %u\n"
+                  "cell_mm: %g\n"
+                  "step_us: %u\n"
+                  "start: %s\n"
+                  "lines_hash: %s\n",
+                  r.throttle, r.duty, r.omega_t, r.share, r.steps, r.windows, r.ticket.c_str(), r.sha.c_str(), r.date.c_str(), r.cg_floor, r.cell_mm, r.step_us,
+                  r.hover_start ? "hover_start" : "rest", r.lines_hash.c_str());
+    return buf;
 }
 
 struct Case {
@@ -192,6 +239,13 @@ TEST(GpuFpvTrim, HoverTrimOnTheFilmBox) {
     if (const auto why = spade::testing::vulkan_skip_reason()) GTEST_SKIP() << *why;
     auto c = film_case();
     ASSERT_TRUE(c.has_value()) << c.error().context;
+    // The solve this trim runs at, from the environment: the film's own settings (SPADE_FPV_TRIM_FLOOR the CG's floor, 8 when not given, the engine's own; SPADE_FPV_TRIM_HOVER_START the
+    // rotors start at the speed the first controls command, as the film's --hover-start does). They are written into the record, so the film can refuse a trim from another solve.
+    const char* floor_env = env_cstr("SPADE_FPV_TRIM_FLOOR");
+    const uint32_t cg_floor = floor_env != nullptr ? static_cast<uint32_t>(std::atoi(floor_env)) : 8u;
+    ASSERT_GE(cg_floor, 1u);
+    c->made.resolved.solids_cg_floor = cg_floor == 8u ? 0u : cg_floor;  // 0 is the engine's 8 to the bit, as the film's plan leaves it
+    const bool hover_start = env_cstr("SPADE_FPV_TRIM_HOVER_START") != nullptr;
     const an::AnalysisCase& spec = c->made.resolved.spec;
     ASSERT_TRUE(c->made.model.propulsion.has_value());
     const auto& chain = *c->made.model.propulsion;
@@ -219,8 +273,12 @@ TEST(GpuFpvTrim, HoverTrimOnTheFilmBox) {
     auto ctx = spade::compute::VulkanContext::create(spade::compute::BackendDesc{.kind = spade::compute::BackendKind::vulkan});
     ASSERT_TRUE(ctx.has_value()) << ctx.error().context;
     const double baseline_mib = static_cast<double>((*ctx)->memory_budget().usage) / (1024.0 * 1024.0);
+    // start at the showcase trim's speed (the chain's hover for the weight over four, no frame force)
+    const double omega0 = omega_of_duty(idle + (1.0 - idle) * static_cast<double>(c->made.trim.hover));
+    ASSERT_TRUE(std::isfinite(omega0));
+    const an::Controls first{true, throttle_for(omega0), 0.0f, 0.0f, 0.0f};
     ObservedFluid* seen = nullptr;
-    auto run = an::LiveRun::start(c->made.resolved, c->made.model, observed_maker(**ctx, seen), &c->lines);
+    auto run = an::LiveRun::start(c->made.resolved, c->made.model, observed_maker(**ctx, seen), &c->lines, hover_start ? &first : nullptr);
     ASSERT_TRUE(run.has_value()) << run.error().context;
     ASSERT_NE(seen, nullptr);
 
@@ -233,8 +291,9 @@ TEST(GpuFpvTrim, HoverTrimOnTheFilmBox) {
         out.flush();  // every line on disk as it is said: a run that stops an hour in keeps its windows
     };
     char buf[512];
-    std::snprintf(buf, sizeof buf, "weight %.5f N; gain %.2f, windows of %zu steps, floor %zu windows, cap %zu steps; device memory %.0f MiB before the run's start",
-                  weight, ft::Config{}.gain, ft::Config{}.window_steps, ft::Config{}.rule.min_windows, ft::Config{}.cap_steps, baseline_mib);
+    std::snprintf(buf, sizeof buf,
+                  "weight %.5f N; CG floor %u, start %s; gain %.2f, windows of %zu steps, floor %zu windows, cap %zu steps; device memory %.0f MiB before the run's start", weight, cg_floor,
+                  hover_start ? "hover_start" : "rest", ft::Config{}.gain, ft::Config{}.window_steps, ft::Config{}.rule.min_windows, ft::Config{}.cap_steps, baseline_mib);
     say(buf);
 
     double peak_mib = 0.0;
@@ -278,9 +337,6 @@ TEST(GpuFpvTrim, HoverTrimOnTheFilmBox) {
         return share;
     };
 
-    // start at the showcase trim's speed (the chain's hover for the weight over four, no frame force)
-    const double omega0 = omega_of_duty(idle + (1.0 - idle) * static_cast<double>(c->made.trim.hover));
-    ASSERT_TRUE(std::isfinite(omega0));
     const ft::Result result = ft::run(plant, omega0);
     ASSERT_FALSE(step_failed) << step_error;
     const double device_peak = peak_mib;
@@ -295,6 +351,35 @@ TEST(GpuFpvTrim, HoverTrimOnTheFilmBox) {
                       result.windows.empty() ? 0.0 : result.windows.back().share);
     }
     say(buf);
+    if (result.outcome == ft::Outcome::settled) {  // the record the film reads, from the run's own numbers and settings
+        if (const char* record_path = env_cstr("SPADE_FPV_TRIM_RECORD"); record_path != nullptr) {
+            const char* ticket = env_cstr("SPADE_FPV_TRIM_TICKET");
+            const char* sha = env_cstr("SPADE_FPV_TRIM_SHA");
+            const char* date = env_cstr("SPADE_FPV_TRIM_DATE");
+            ASSERT_TRUE(ticket != nullptr && sha != nullptr && date != nullptr) << "SPADE_FPV_TRIM_RECORD needs SPADE_FPV_TRIM_TICKET, _SHA and _DATE (the record names its own run)";
+            std::ifstream prop_in(of::data_dir() / of::kPropFile, std::ios::binary);
+            ASSERT_TRUE(prop_in.good());
+            const std::string prop_text((std::istreambuf_iterator<char>(prop_in)), std::istreambuf_iterator<char>());
+            const float throttle = throttle_for(result.omega);
+            TrimRecord rec;
+            rec.throttle = static_cast<double>(throttle);
+            rec.duty = idle + (1.0 - idle) * static_cast<double>(throttle);
+            rec.omega_t = result.omega;
+            rec.share = result.windows.back().share;
+            rec.steps = static_cast<uint32_t>(result.steps);
+            rec.windows = static_cast<uint32_t>(result.windows.size());
+            rec.cg_floor = cg_floor;
+            rec.hover_start = hover_start;
+            rec.lines_hash = flow_movie::lines_hash(prop_text);
+            rec.ticket = ticket;
+            rec.sha = sha;
+            rec.date = date;
+            std::ofstream rec_out(record_path, std::ios::binary | std::ios::trunc);
+            ASSERT_TRUE(rec_out.good()) << "cannot write SPADE_FPV_TRIM_RECORD " << record_path;
+            rec_out << trim_record_text(rec);
+            say(std::string("record written to ") + record_path);
+        }
+    }
     std::snprintf(buf, sizeof buf, "device memory in use: baseline %.0f MiB, peak over the windows %.0f MiB (%.3f GiB); wall %.0f s", baseline_mib, device_peak,
                   device_peak / 1024.0, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     say(buf);
@@ -302,3 +387,32 @@ TEST(GpuFpvTrim, HoverTrimOnTheFilmBox) {
 }
 
 }  // namespace
+
+// The record the driver writes is the record the film reads: it parses back to what ran, settings included (CPU, always on).
+TEST(FpvTrimRecord, TheRecordTheDriverWritesParsesBackToWhatRanSettingsIncluded) {
+    const TrimRecord in{.throttle = 0.17817, .duty = 0.21926, .omega_t = 1053.766, .share = 0.99502, .steps = 13416, .windows = 26, .cg_floor = 16,
+                        .hover_start = true, .lines_hash = "94fe2587f49143c6", .ticket = "spade-physics-fpv-trim-gpu-abc12345", .sha = "abc12345", .date = "2026-11-24"};
+    const auto t = flow_movie::parse_hover_trim(trim_record_text(in));
+    ASSERT_TRUE(t.has_value()) << t.error().context;
+    EXPECT_EQ(t->drone, "openframe5f");
+    EXPECT_NEAR(t->throttle, in.throttle, 1.0e-9);
+    EXPECT_NEAR(t->duty, in.duty, 1.0e-9);
+    EXPECT_NEAR(t->omega_t, in.omega_t, 1.0e-9);
+    EXPECT_NEAR(t->share, in.share, 1.0e-9);
+    EXPECT_EQ(t->verdict, "settled");
+    EXPECT_EQ(t->steps, in.steps);
+    EXPECT_EQ(t->windows, in.windows);
+    EXPECT_EQ(t->cg_floor, 16u);
+    EXPECT_DOUBLE_EQ(t->cell_mm, 1.25);
+    EXPECT_EQ(t->step_us, 25u);
+    EXPECT_EQ(t->start, "hover_start");
+    EXPECT_EQ(t->lines_hash, in.lines_hash);
+    EXPECT_EQ(t->ticket, in.ticket);
+    EXPECT_EQ(t->sha, in.sha);
+    EXPECT_EQ(t->date, in.date);
+    TrimRecord rest = in;
+    rest.hover_start = false;
+    const auto r = flow_movie::parse_hover_trim(trim_record_text(rest));
+    ASSERT_TRUE(r.has_value()) << r.error().context;
+    EXPECT_EQ(r->start, "rest");
+}
