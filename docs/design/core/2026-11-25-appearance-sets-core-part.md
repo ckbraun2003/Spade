@@ -1,6 +1,6 @@
 # Appearance sets (Phase 3.5): Core's part, its size, and what is needed before the RED
 
-**Owner:** Core. **Status:** NOTE, nothing built (2026-11-25T20:27Z, box clock). **Inputs:** `../rendering/2026-11-19-camera-sensor-design.md` section 6a, section 11 item 7 and the phase table (row 6a: "Rendering, Core (keys)"); `2026-11-20-world-file-v4-design.md` section 3 (3.5 left open, "a version of its own"); the lead's L120 (camera 3.5, from KAT's answer, KAT master 1a7d6242); the merged world file v5 (`engine/world/world_file.hpp`) and `Simulation::reseed` / `Simulation::world_params`.
+**Owner:** Core. **Status: PARKED 2026-11-25** (no consumer until KAT's camera-image training; KAT: world file only, no API, no record when it comes). This note is the plan for when a consumer appears; nothing is built and no world file version 6 is written. Written 2026-11-25T20:27Z, box clock. **Inputs:** `../rendering/2026-11-19-camera-sensor-design.md` section 6a, section 11 item 7 and the phase table (row 6a: "Rendering, Core (keys)"); `2026-11-20-world-file-v4-design.md` section 3 (3.5 left open, "a version of its own"); the lead's L120 (camera 3.5, from KAT's answer, KAT master 1a7d6242); the merged world file v5 (`engine/world/world_file.hpp`) and `Simulation::reseed` / `Simulation::world_params`.
 
 ## 1. What 3.5 is, and whose part is whose
 
@@ -28,10 +28,12 @@ One new, optional, render-only block in the world file, written only when the wo
 
 One slice, about the size of world file v5 (two to three days of work): this note, the RED tests (round trip, canonical re-emission, byte-identical v2 to v5 without the block, an older document naming the block is refused with its schema, every range and path refusal, hash exclusion with a `config_hash` test, scene and object refusal), the type and builder, the file, the size guard and the docs. The whole slice is one READY with one full CPU run and one gcc check; a `-L gpu` run is needed only if the size guard or a layout moves a GPU digest (it does not: host-only data). **It does not depend on O190 slice 2 or on Physics' K2**; it can start the day Rendering states the field list. With the queue's waits (1 to 2 hours a job), about 2026-12-01 for READY if the list is settled by 2026-11-27.
 
-## 5. What is needed before the RED (questions, in order)
+## 5. The answers, and why it is parked
 
-1. **The 6a field list.** The design names the pools and ranges in prose (section 6a) but not the fields; Rendering states them, or approves section 3's list as written. This is the only blocker.
-2. **File, API, or both.** Section 11 item 7 says "in the world file or the API". The file is Core's route (versioned, validated, round-trips, like labels and layers). An API route (`CameraHost::set_appearance_set`) is a few lines more; KAT says which it needs (it loads worlds from files today, per L120's host path, but may build sets in code).
-3. **Version now or batched.** v6 for 6a alone, then again for 6b and 6c, or hold the bump until 6b and 6c are designed and bring all three at once. v5's cost was low (one slice, no hash moved), so this note proposes **v6 now with 6a only**: KAT's randomisation (D190) is wanted before distractors and textures.
-4. **Capacities** (texture bytes, sky entries, `camera_instances` an env, design section 11 item 7) belong to 6b and 6c, not 6a: a host-side set bounded by its own size needs none. Not proposed now.
-5. **Where the record is read.** The appearance record is "readable by the caller" (item 7). It is Rendering's type; if it is to come out of `CameraHost`, Core adds the accessor once Rendering fixes the record.
+Asked of KAT through the lead and answered the same day (2026-11-25):
+
+1. **File or API: the world file only.** The optional `appearance:` block (world file v6), no `CameraHost` API for it. (This settles section 3's "file" default and drops the API route.)
+2. **No consumer now.** 6a is used only when camera-image training starts (D186 phase 2, with D190's wide randomisation), which KAT has not scheduled: "do not hurry 6a for KAT". By the YAGNI rule nothing is built until a consumer exists, so **there is no version 6 and no code now**, and the field list in section 3 was not sent to Rendering for review (the lead cancelled that review).
+3. **No record back.** KAT logs (set, world seed, env index) and recomputes the record itself. If it is ever needed it is a pure library function of those three, never a per-episode call, and Core adds no `CameraHost` accessor. This is the section 2 rule seen from the caller's side: the draw has no state, so recomputing it is the same as asking for it.
+
+What was asked before the answers, kept for when this is picked up: the blocker is **Rendering's field list** for 6a (types, units, ranges; section 3 is a proposal, not a decision); the version is **v6 with 6a alone** (agreed by the lead, 2026-11-25) and capacities (texture bytes, sky entries, `camera_instances`) are 6b and 6c's, not 6a's. The slice is then about the size of world file v5, RED first, and independent of everything else Core is doing.
