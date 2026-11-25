@@ -21,8 +21,11 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -1153,6 +1156,24 @@ TEST(FlowMovieWeb, ACaptionsCommandNamesNeitherTheVisualMeshNorThePropellerFile)
     EXPECT_EQ(web::command_in_words("flow_movie --lines", web::default_drone()), "flow_movie --lines") << "a flag with no value is left alone";
 }
 
+// O268 (2026-11-24): a caption's "How rendered" line went to a public page with --cloud-range-from C:/Users/<name>/...: every flag that takes a file or folder of this box is shown
+// from build-ninja/ on, else by the file's own name, never absolute (the old writer did that for --out and --cache-dir only).
+TEST(FlowMovieWeb, ACaptionsCommandShowsEveryFileFlagRelativeNeverUnderAUserFolder) {
+    const std::string command =
+        "flow_movie --web S8 --stream --peak-log C:/Users/Someone/Desktop/Projects/spade-wt/x/build-ninja/film-a/p1.peak.log "
+        "--cloud-range-from C:/Users/Someone/Desktop/Projects/spade-wt/x/build-ninja/film-a/p1.peak.log --from-save C:/Users/Someone/saves/hover.save "
+        "--export-deliver C:/Users/Someone/raw --out C:/Users/Someone/x/build-ninja/film-a/p2 --cache-dir C:/Users/Someone/cache --window 0.2:0.235";
+    const std::string shown = web::command_in_words(command, web::default_drone());
+    EXPECT_EQ(shown.find("Someone"), std::string::npos) << shown;
+    EXPECT_EQ(shown.find("C:/"), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--peak-log build-ninja/film-a/p1.peak.log "), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--cloud-range-from build-ninja/film-a/p1.peak.log "), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--from-save hover.save "), std::string::npos) << "outside build-ninja/: the file's own name: " << shown;
+    EXPECT_NE(shown.find("--export-deliver raw "), std::string::npos) << shown;
+    EXPECT_NE(shown.find("--window 0.2:0.235"), std::string::npos) << "the rest is as given: " << shown;
+    EXPECT_EQ(web::command_in_words("flow_movie --peak-log", web::default_drone()), "flow_movie --peak-log") << "a flag with no value is left alone";
+}
+
 // --cache-dir DIR (a still redrawn from a frame someone else's run wrote, as Physics' 2 mm frame): the web run reads DIR instead of its
 // own cache folder and must never simulate or write there. So it is refused unless the run is a still-only redraw of a named still
 // (--web-still, --still-frame N) whose frame file is already in DIR; each missing piece is named.
@@ -1623,6 +1644,78 @@ TEST(FlowMovieWeb, TheFixedCloudRangeNeedsTheCloudAndTheWholeCacheOnDisk) {
     const std::string few = web::fixed_cloud_range_refusal(true, true, false, false, true, 120u, 300u);
     EXPECT_NE(few.find("120"), std::string::npos) << few;
     EXPECT_NE(few.find("300"), std::string::npos) << few;
+}
+
+// The vorticity peak log (the cloud remake, O258). Pass 1 of a streamed run writes each frame's header maximum; pass 2 takes its range from the log and checks every frame against it.
+namespace {
+uint32_t float_bits(float v) {
+    uint32_t b = 0;
+    std::memcpy(&b, &v, sizeof b);
+    return b;
+}
+std::string log_of(const std::vector<float>& maxima) {
+    std::string text;
+    for (uint32_t k = 0; k < maxima.size(); ++k) text += web::peak_log_line(k, maxima[k]) + "\n";
+    return text;
+}
+}  // namespace
+
+TEST(FlowMovieWeb, ThePeakLogRoundTripsEveryFramesMaximumBitForBitAndNamesTheLargest) {
+    const std::vector<float> maxima = {1.0f, 8240.123f, 0.1f, 12345.678f, 3.4e-3f};
+    std::vector<float> back;
+    EXPECT_EQ(web::parse_peak_log(log_of(maxima), 5u, back), "");
+    ASSERT_EQ(back.size(), maxima.size());
+    for (size_t k = 0; k < maxima.size(); ++k) EXPECT_EQ(float_bits(back[k]), float_bits(maxima[k])) << "frame " << k;
+    EXPECT_EQ(web::peak_log_largest(back), 12345.678f);
+    const std::string line = web::peak_log_line(17u, 8240.5f);
+    EXPECT_EQ(line.rfind("17 ", 0), 0u) << line;
+    EXPECT_NE(line.find(std::format("{:08x}", float_bits(8240.5f))), std::string::npos) << "the exact bits are in the line: " << line;
+}
+
+TEST(FlowMovieWeb, ATruncatedWrongLengthOutOfOrderOrDamagedPeakLogIsRefusedByName) {
+    const std::vector<float> maxima = {1.0f, 2.0f, 3.0f};
+    std::vector<float> out;
+    EXPECT_NE(web::parse_peak_log("", 3u, out).find("empty"), std::string::npos);
+    std::string cut = log_of(maxima);
+    cut.pop_back();
+    EXPECT_NE(web::parse_peak_log(cut, 3u, out).find("truncated"), std::string::npos) << "a last line with no newline is a run that stopped mid-write";
+    const std::string few = web::parse_peak_log(log_of({1.0f, 2.0f}), 3u, out);
+    EXPECT_NE(few.find('2'), std::string::npos) << few;
+    EXPECT_NE(few.find('3'), std::string::npos) << few;
+    std::string swapped = web::peak_log_line(0u, 1.0f) + "\n" + web::peak_log_line(2u, 2.0f) + "\n" + web::peak_log_line(1u, 3.0f) + "\n";
+    EXPECT_NE(web::parse_peak_log(swapped, 3u, out).find("frame 2"), std::string::npos) << "the second line should be frame 1";
+    std::string wrong_bits = log_of(maxima);
+    const size_t at = wrong_bits.find(std::format("{:08x}", float_bits(2.0f)));
+    ASSERT_NE(at, std::string::npos);
+    wrong_bits.replace(at, 8u, "00000000");
+    EXPECT_NE(web::parse_peak_log(wrong_bits, 3u, out).find("frame 1"), std::string::npos) << "the bits and the value disagree: the line was damaged";
+    EXPECT_NE(web::parse_peak_log(log_of({1.0f, -2.0f, 3.0f}), 3u, out).find("frame 1"), std::string::npos) << "a maximum is not negative";
+    EXPECT_NE(web::parse_peak_log(log_of({1.0f, std::numeric_limits<float>::infinity(), 3.0f}), 3u, out).find("frame 1"), std::string::npos);
+    EXPECT_NE(web::parse_peak_log(log_of({0.0f, 0.0f, 0.0f}), 3u, out).find("no vorticity"), std::string::npos) << "a log whose every maximum is zero gives no range";
+}
+
+TEST(FlowMovieWeb, APeakMismatchIsNamedByFrameWithBothValuesAndAMissingFrameIsOne) {
+    const std::vector<float> log = {1.0f, 8240.0f, 3.0f};
+    EXPECT_EQ(web::peak_mismatch(log, 1u, 8240.0f), "");
+    const std::string off = web::peak_mismatch(log, 1u, std::nextafter(8240.0f, 9000.0f));
+    EXPECT_NE(off.find("frame 1"), std::string::npos) << "one ulp is a mismatch: " << off;
+    EXPECT_NE(off.find("8240"), std::string::npos) << off;
+    const std::string beyond = web::peak_mismatch(log, 3u, 1.0f);
+    EXPECT_NE(beyond.find("frame 3"), std::string::npos) << beyond;
+    EXPECT_NE(beyond.find('3'), std::string::npos);
+}
+
+TEST(FlowMovieWeb, ThePeakLogFlagsNeedAStreamedRunAndTheCloudAndExcludeEachOther) {
+    // peak_log_refusal(write, read, nasa_cloud, stream, fixed_cloud_range)
+    EXPECT_EQ(web::peak_log_refusal(false, false, false, false, false), "") << "not asked";
+    EXPECT_EQ(web::peak_log_refusal(true, false, true, true, false), "");
+    EXPECT_EQ(web::peak_log_refusal(false, true, true, true, false), "");
+    EXPECT_NE(web::peak_log_refusal(true, true, true, true, false).find("use one"), std::string::npos);
+    EXPECT_NE(web::peak_log_refusal(true, false, true, false, false).find("--stream"), std::string::npos);
+    EXPECT_NE(web::peak_log_refusal(false, true, true, false, false).find("--stream"), std::string::npos);
+    EXPECT_NE(web::peak_log_refusal(false, true, false, true, false).find("--vorticity-cloud"), std::string::npos);
+    EXPECT_NE(web::peak_log_refusal(false, true, true, true, true).find("--fixed-cloud-range"), std::string::npos);
+    EXPECT_EQ(web::peak_log_refusal(true, false, false, true, false), "") << "writing the log does not need the cloud: it is a vorticity maximum";
 }
 
 // The words follow the rule: with a clip-wide peak the card and caption say the cloud tops out at a share of the CLIP's largest vorticity (and its figure), the same in every frame; without one

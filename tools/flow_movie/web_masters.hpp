@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <charconv>
 #include <format>
@@ -272,6 +273,77 @@ inline constexpr float kD1WebSgsCs = 0.17f;
     if (cached_frames < needed_frames) {
         return "--fixed-cloud-range needs every frame of the clip in the cache folder: " + std::to_string(cached_frames) + " of " + std::to_string(needed_frames) + " are there";
     }
+    return {};
+}
+
+// The vorticity peak log (the cloud remake, O258): a streamed run cannot read the clip's largest vorticity from a cache it deletes as it goes, so a first pass writes each frame's header maximum
+// to a log (--peak-log FILE: "<frame> <max> <bits>" a line, the bits the float's exact pattern in hex) and a second pass reads it (--cloud-range-from FILE): the range is the log's largest, and every
+// frame's own maximum must equal the log's bit for bit, or the run stops naming the frame (the solve is repeatable, or the film is not the one whose range was measured).
+[[nodiscard]] inline std::string peak_log_line(uint32_t frame, float max) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &max, sizeof bits);
+    return std::format("{} {:.9g} {:08x}", frame, max, bits);
+}
+// Parses a whole log of exactly `frames` lines, frame 0 first, into `out` (each maximum from its exact bits). The empty string when it is whole and gives a range; else why not, naming the frame.
+[[nodiscard]] inline std::string parse_peak_log(const std::string& text, uint32_t frames, std::vector<float>& out) {
+    out.clear();
+    if (text.empty()) return "the peak log is empty";
+    if (text.back() != '\n') return "the peak log is truncated: its last line has no newline (the run that wrote it stopped mid-write)";
+    std::size_t pos = 0;
+    uint32_t line_number = 0;
+    while (pos < text.size()) {
+        const std::size_t end = text.find('\n', pos);
+        const char* first = text.data() + pos;
+        const char* last = text.data() + end;
+        pos = end + 1u;
+        ++line_number;
+        uint32_t frame = 0;
+        auto r = std::from_chars(first, last, frame);
+        const std::string where = "peak log line " + std::to_string(line_number) + ": ";
+        if (r.ec != std::errc{} || r.ptr == last || *r.ptr != ' ') return where + "not '<frame> <maximum> <bits>'";
+        if (frame != out.size()) return where + "is frame " + std::to_string(frame) + " but the next frame is frame " + std::to_string(out.size());
+        float value = 0.0f;
+        r = std::from_chars(r.ptr + 1, last, value);
+        if (r.ec != std::errc{} || r.ptr == last || *r.ptr != ' ') return where + "frame " + std::to_string(frame) + " has no readable maximum";
+        uint32_t bits = 0;
+        r = std::from_chars(r.ptr + 1, last, bits, 16);
+        if (r.ec != std::errc{} || r.ptr != last) return where + "frame " + std::to_string(frame) + " has no readable bits";
+        uint32_t of_value = 0;
+        std::memcpy(&of_value, &value, sizeof of_value);
+        if (of_value != bits) return where + "frame " + std::to_string(frame) + ": the maximum and its bits disagree (the line was damaged)";
+        if (!std::isfinite(value) || value < 0.0f) return where + "frame " + std::to_string(frame) + ": the maximum " + std::to_string(value) + " is not a finite, non-negative number";
+        float exact = 0.0f;
+        std::memcpy(&exact, &bits, sizeof exact);
+        out.push_back(exact);
+    }
+    if (out.size() != frames) return "the peak log has " + std::to_string(out.size()) + " frames but the film draws " + std::to_string(frames);
+    if (!(*std::max_element(out.begin(), out.end()) > 0.0f)) return "the peak log shows no vorticity: every maximum in it is zero, so it gives no range";
+    return {};
+}
+[[nodiscard]] inline float peak_log_largest(const std::vector<float>& maxima) {
+    float largest = 0.0f;
+    for (const float m : maxima) {
+        if (std::isfinite(m)) largest = std::max(largest, m);
+    }
+    return largest;
+}
+// Empty when this frame's maximum is the log's, bit for bit; else the run's stop message.
+[[nodiscard]] inline std::string peak_mismatch(const std::vector<float>& log, uint32_t frame, float max) {
+    if (frame >= log.size()) return "frame " + std::to_string(frame) + " is not in the peak log (it has " + std::to_string(log.size()) + " frames)";
+    uint32_t a = 0, b = 0;
+    std::memcpy(&a, &log[frame], sizeof a);
+    std::memcpy(&b, &max, sizeof b);
+    if (a == b) return {};
+    return std::format("frame {}: its vorticity maximum is {:.9g} (bits {:08x}) but the peak log has {:.9g} (bits {:08x}): the solve is not repeatable, or this is not the film the log was made from", frame, max, b,
+                       log[frame], a);
+}
+// The flags' own refusals: pass 1 (--peak-log) and pass 2 (--cloud-range-from) are for a streamed run, pass 2 sets the cloud's range so it needs the cloud, and neither goes with --fixed-cloud-range.
+[[nodiscard]] inline std::string peak_log_refusal(bool write, bool read, bool nasa_cloud, bool stream, bool fixed_cloud_range) {
+    if (!write && !read) return {};
+    if (write && read) return "--peak-log writes pass 1's log and --cloud-range-from reads it in pass 2: use one";
+    if (!stream) return "--peak-log and --cloud-range-from are for a streamed run: add --stream";
+    if (read && !nasa_cloud) return "--cloud-range-from sets the cloud's range: it needs --vorticity-cloud";
+    if (fixed_cloud_range) return "--peak-log and --cloud-range-from do the work of --fixed-cloud-range for a streamed run: use one";
     return {};
 }
 
@@ -563,8 +635,10 @@ struct Drone {
             command.replace(start, end - start, word);
         }
     }
-    // --out and --cache-dir name this box's folders: shown from build-ninja/ on, else by the folder's own name, so a caption carries no user path.
-    for (const std::string_view flag : {std::string_view("--out"), std::string_view("--cache-dir")}) {
+    // Every flag that names a file or folder of this box (--out and --cache-dir, and since O268 --peak-log, --cloud-range-from, --from-save and --export-deliver) is shown from build-ninja/ on,
+    // else by the file's or folder's own name, so a caption carries no user path.
+    for (const std::string_view flag : {std::string_view("--out"), std::string_view("--cache-dir"), std::string_view("--peak-log"), std::string_view("--cloud-range-from"),
+                                        std::string_view("--from-save"), std::string_view("--export-deliver")}) {
         const std::string key = std::string(flag) + " ";
         for (std::size_t at = command.find(key); at != std::string::npos; at = command.find(key, at + key.size())) {
             if (at != 0 && command[at - 1] != ' ') continue;

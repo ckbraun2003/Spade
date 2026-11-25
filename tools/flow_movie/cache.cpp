@@ -78,18 +78,23 @@ spade::Result<void> write_frame(const fs::path& dir, uint32_t frame, const spade
     return {};
 }
 
+spade::Result<float> frame_header_max(const fs::path& dir, uint32_t frame, spade::FlowChannel channel) {
+    const fs::path path = frame_path(dir, frame);
+    std::ifstream in(path, std::ios::binary);
+    char magic[sizeof kMagic] = {};
+    spade::FlowVolumeHeader header;
+    if (!in || !in.read(magic, sizeof magic) || !std::equal(magic, magic + sizeof magic, kMagic) || !get(in, header)) {
+        return refuse(path.string() + " is not a cached frame");
+    }
+    return header.channel_max[channel];
+}
+
 spade::Result<float> largest_header_max(const fs::path& dir, uint32_t frames, spade::FlowChannel channel) {
     float largest = 0.0f;
     for (uint32_t k = 0; k < frames; ++k) {
-        const fs::path path = frame_path(dir, k);
-        std::ifstream in(path, std::ios::binary);
-        char magic[sizeof kMagic] = {};
-        spade::FlowVolumeHeader header;
-        if (!in || !in.read(magic, sizeof magic) || !std::equal(magic, magic + sizeof magic, kMagic) || !get(in, header)) {
-            return refuse(path.string() + " is not a cached frame");
-        }
-        const float x = header.channel_max[channel];
-        if (std::isfinite(x)) largest = std::max(largest, x);
+        const auto x = frame_header_max(dir, k, channel);
+        if (!x) return std::unexpected(x.error());
+        if (std::isfinite(*x)) largest = std::max(largest, *x);
     }
     return largest;
 }
