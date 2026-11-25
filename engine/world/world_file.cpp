@@ -102,8 +102,16 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
     return false;
 }
 
-// A prop on a layer or a material with a pattern: the version-5 content.
+[[nodiscard]] bool has_node_layers(const SdfProgram& sdf) noexcept {
+    for (const uint8_t layer : sdf.node_layers) {
+        if (layer != 0) return true;
+    }
+    return false;
+}
+
+// A prop on a layer, a layered SDF node or a material with a pattern: the version-5 content.
 [[nodiscard]] bool has_v5_content(const WorldDesc& world) noexcept {
+    if (has_node_layers(world.sdf)) return true;
     for (const MaterialDesc& m : world.materials) {
         if (m.pattern) return true;
     }
@@ -113,7 +121,7 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
     return false;
 }
 
-// THE LOWEST VERSION THAT HOLDS THE WORLD (world_file.hpp): 5 for a prop layer or a material pattern, else 4 for a camera capacity or a non-zero node label, else 3 for
+// THE LOWEST VERSION THAT HOLDS THE WORLD (world_file.hpp): 5 for a prop layer, a node layer or a material pattern, else 4 for a camera capacity or a non-zero node label, else 3 for
 // an anchor, else 2.
 [[nodiscard]] uint32_t lowest_version(const WorldDesc& world) noexcept {
     if (has_v5_content(world)) return kWorldFileVersion;
@@ -138,7 +146,7 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
                      : version == kWorldFileCameraVersion
                          ? "WRITES version 2, 3 for a world with an anchor, or 4 for a world with cameras or node labels."
                          : "WRITES version 2, 3 for a world with an anchor, 4 for a world with cameras or node labels, or 5 for a world "
-                           "with a prop layer or a material pattern.");
+                           "with a prop layer, a node layer or a material pattern.");
     }
     return header;
 }
@@ -318,6 +326,20 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
         for (std::size_t i = 0; i < world.sdf.node_labels.size(); ++i) {
             if (i != 0) out += ", ";
             out += dec(world.sdf.node_labels[i]);
+        }
+        out += "]\n";
+    }
+
+    // node_layers (schema v5): a per-node render layer, parallel to `nodes`; written only when any is non-zero.
+    if (has_node_layers(world.sdf)) {
+        out +=
+            "  # Per-node render layer (schema version 5, written only when any is non-zero), parallel to `nodes` above. 0 is \"no layer\" (always drawn); 1..31 puts the\n"
+            "  # node's whole subtree on that layer, drawn when the render call's layer mask has the layer's bit. Only the root or an operand of a plain `union` may be\n"
+            "  # layered: hiding an operand of a subtract, an intersect or a smooth_union would change the shape its sibling is cut or blended against.\n"
+            "  node_layers: [";
+        for (std::size_t i = 0; i < world.sdf.node_layers.size(); ++i) {
+            if (i != 0) out += ", ";
+            out += dec(world.sdf.node_layers[i]);
         }
         out += "]\n";
     }
@@ -578,6 +600,11 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
         if (Result<void> r = check_map(node, kWhat, {"transforms", "nodes"}, version); !r) {
             return std::unexpected(r.error());
         }
+    } else if (version >= kWorldFileVersion) {
+        // Version 5 adds the optional `node_layers` to version 4's `node_labels`.
+        if (Result<void> r = check_map(node, kWhat, {"transforms", "nodes", "node_materials", "node_labels", "node_layers"}, version); !r) {
+            return std::unexpected(r.error());
+        }
     } else if (version >= kWorldFileCameraVersion) {
         // Version 4 adds the optional `node_labels`.
         if (Result<void> r = check_map(node, kWhat, {"transforms", "nodes", "node_materials", "node_labels"}, version); !r) {
@@ -644,6 +671,22 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
             const Result<uint16_t> l = parse_uint<uint16_t>(labels[i], "world.sdf.node_labels[" + dec(i) + "]");
             if (!l) return std::unexpected(l.error());
             program.node_labels.push_back(*l);
+        }
+    }
+    if (version >= kWorldFileVersion && yaml_text::has(node, "node_layers")) {
+        const YAML::Node layers = node["node_layers"];
+        if (!layers.IsSequence()) {
+            return std::unexpected(at(layers, "world.sdf.node_layers must be a sequence"));
+        }
+        program.node_layers.reserve(layers.size());
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            const std::string layer_what = "world.sdf.node_layers[" + dec(i) + "]";
+            const Result<uint32_t> layer = parse_uint<uint32_t>(layers[i], layer_what);
+            if (!layer) return std::unexpected(layer.error());
+            if (*layer > kMaxNodeLayer) {
+                return std::unexpected(at(layers[i], layer_what + ": " + dec(*layer) + " is above " + dec(uint32_t{kMaxNodeLayer}) + ", the highest layer"));
+            }
+            program.node_layers.push_back(static_cast<uint8_t>(*layer));
         }
     }
     return program;

@@ -412,15 +412,18 @@ Result<WorldSetLayout> validate_world_set(const WorldSetDesc& desc) {
 //
 // UPDATED (world file v4, Phase 3.4): SdfProgram gained `node_labels` (one std::vector<uint16_t>: 24 bytes in the release shape, 32 with iterator debugging),
 // which is RENDER-ONLY like node_materials and NOT in config_hash's fold (see world_set.hpp's exclusion list): 368 + 24 = 392 and 432 + 32 = 464.
+//
+// UPDATED (world file v5, H1b): SdfProgram gained `node_layers` (one std::vector<uint8_t>: the same 24 bytes, 32 with iterator debugging), RENDER-ONLY like node_labels
+// and NOT in config_hash's fold (world_set.hpp's exclusion list): 392 + 24 = 416 and 464 + 32 = 496.
 #if defined(_MSC_VER) && defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL != 0
-static_assert(sizeof(WorldDesc) == 464,
+static_assert(sizeof(WorldDesc) == 496,
               "WorldDesc's field set changed (msvc-ninja-debug shape, _ITERATOR_DEBUG_LEVEL != 0) -- "
               "classify the new/changed field into config_hash's fold above, or into "
               "world_set.hpp's documented \"WHAT IT DELIBERATELY DOES NOT COVER\" exclusion list "
               "with its own reason, then update this literal (and the non-debug-iterator one "
               "below) to the new sizeof(WorldDesc)");
 #else
-static_assert(sizeof(WorldDesc) == 392,
+static_assert(sizeof(WorldDesc) == 416,
               "WorldDesc's field set changed -- classify the new/changed field into "
               "config_hash's fold above, or into world_set.hpp's documented "
               "\"WHAT IT DELIBERATELY DOES NOT COVER\" exclusion list with its own reason, "

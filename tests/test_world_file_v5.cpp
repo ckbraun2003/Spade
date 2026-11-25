@@ -11,6 +11,7 @@
 //                                                                       and the keys that do not apply to a kind
 //   WorldFileV5.ALayerIsRefusedByPathOutsideOneToThirtyOne              0 is the ground grid's, 32 and up, not a whole number
 //   WorldFileV5.AV5KeyInAnOlderDocumentIsRefusedNamingIt                v4/v3/v2 documents with `pattern` or `layer`
+//   WorldFileV5.NodeLayers* / ALayered*                                 `sdf.node_layers`, the third v5 key: a per-node render layer, its text and its refusals
 //   WorldFileV5.TheValidationRefusesWhatTheFileCannotRepresent          the same rules on a WorldDesc built in memory
 #include <gtest/gtest.h>
 
@@ -22,10 +23,12 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include <glm/vec3.hpp>
 
 #include "core/geodesy.hpp"
+#include "sim/world_set.hpp"
 #include "world/builder.hpp"
 #include "world/sdf.hpp"
 #include "world/world_file.hpp"
@@ -38,6 +41,7 @@ using spade::SurfacePatternDesc;
 using spade::SurfacePatternKind;
 using spade::WorldBuilder;
 using spade::WorldDesc;
+using spade::WorldSetDesc;
 
 constexpr const char* kGateMesh = "track/gate";
 
@@ -121,6 +125,31 @@ constexpr const char* kGateMesh = "track/gate";
 }
 
 [[nodiscard]] bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+// plane (node 0), box (node 1), union (node 2): the smallest program with an operand that can carry a layer.
+[[nodiscard]] WorldDesc three_node_world(const std::vector<uint8_t>& layers) {
+    WorldBuilder b = base_builder();
+    b.box(glm::vec3(1.0f), SdfPose{}).union_();
+    WorldDesc w = build_ok(b);
+    w.sdf.node_layers = layers;
+    return w;
+}
+
+// plane (0), box (1), union (2), sphere (3), union (4): a union of a union and a leaf, so a layered node 2 marks a whole subtree.
+[[nodiscard]] WorldDesc five_node_world(const std::vector<uint8_t>& layers) {
+    WorldBuilder b = base_builder();
+    b.box(glm::vec3(1.0f), SdfPose{}).union_().sphere(0.5f, SdfPose{}).union_();
+    WorldDesc w = build_ok(b);
+    w.sdf.node_layers = layers;
+    return w;
+}
+
+[[nodiscard]] WorldSetDesc one_world_set(const WorldDesc& w) {
+    WorldSetDesc set;
+    set.worlds.emplace_back();
+    set.worlds[0].world = w;
+    return set;
+}
 
 }  // namespace
 
@@ -396,4 +425,123 @@ TEST(WorldFileV5, TheValidationRefusesWhatTheFileCannotRepresent) {
     EXPECT_TRUE(contains(thirty_two.error().context, "31")) << thirty_two.error().context;
     EXPECT_TRUE(spade::world_to_yaml(layered_world(31)).has_value());
     EXPECT_TRUE(spade::world_to_yaml(layered_world(0)).has_value()) << "0 is unset in memory: nothing is written";
+}
+
+TEST(WorldFileV5, NodeLayersAreWrittenAsVersion5AndRoundTrip) {
+    const WorldDesc world = five_node_world({0, 0, 3, 0, 0});  // node 2 is the inner union: its whole subtree (the plane and the box) is layer 3
+    const std::string text = yaml_ok(world);
+    EXPECT_TRUE(contains(text, "world_version: 5\n")) << text;
+    EXPECT_TRUE(contains(text, "  node_layers: [0, 0, 3, 0, 0]\n")) << text;
+    const spade::Result<WorldDesc> loaded = spade::world_from_yaml(text);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().context;
+    EXPECT_EQ(loaded->sdf.node_layers, (std::vector<uint8_t>{0, 0, 3, 0, 0}));
+    EXPECT_EQ(yaml_ok(*loaded), text) << "emission is canonical";
+
+    // The ROOT may be layered (a whole world's geometry on one layer), and so may a leaf under a union, up to 31.
+    const WorldDesc root = three_node_world({0, 31, 7});
+    const spade::Result<WorldDesc> reloaded = spade::world_from_yaml(yaml_ok(root));
+    ASSERT_TRUE(reloaded.has_value()) << reloaded.error().context;
+    EXPECT_EQ(reloaded->sdf.node_layers, (std::vector<uint8_t>{0, 31, 7}));
+}
+
+TEST(WorldFileV5, AllZeroNodeLayersWriteNothingAndTheLowestVersionHolds) {
+    // A world with no layered node is written exactly as before the key existed, at the lowest version that holds it: version 2 here, 3 with an anchor, 4 with a
+    // node label. An all-zero node_layers (the vector present, every entry 0) is the same world as an empty one.
+    WorldBuilder plain = base_builder();
+    plain.box(glm::vec3(1.0f), SdfPose{}).union_();
+    const WorldDesc without = build_ok(plain);
+    const std::string v2 = yaml_ok(without);
+    EXPECT_TRUE(contains(v2, "world_version: 2\n")) << v2;
+    EXPECT_FALSE(contains(v2, "node_layers")) << v2;
+    WorldDesc zeros = without;
+    zeros.sdf.node_layers = {0, 0, 0};
+    EXPECT_EQ(yaml_ok(zeros), v2) << "an all-zero node_layers writes no key and does not raise the version";
+
+    WorldBuilder labelled = base_builder();
+    labelled.box(glm::vec3(1.0f), SdfPose{}).label_for_last_node(5).union_();
+    const WorldDesc v4_world = build_ok(labelled);
+    const std::string v4 = yaml_ok(v4_world);
+    ASSERT_TRUE(contains(v4, "world_version: 4\n")) << v4;
+    WorldDesc v4_zeros = v4_world;
+    v4_zeros.sdf.node_layers = {0, 0, 0};
+    EXPECT_EQ(yaml_ok(v4_zeros), v4);
+
+    WorldDesc v3_world = without;
+    v3_world.anchor = spade::geo::Geodetic{47.0, 8.0, 400.0};
+    const std::string v3 = yaml_ok(v3_world);
+    ASSERT_TRUE(contains(v3, "world_version: 3\n")) << v3;
+    WorldDesc v3_zeros = v3_world;
+    v3_zeros.sdf.node_layers = {0, 0, 0};
+    EXPECT_EQ(yaml_ok(v3_zeros), v3);
+}
+
+TEST(WorldFileV5, ANodeLayersKeyInAnOlderDocumentIsRefusedNamingIt) {
+    const std::string v5 = yaml_ok(three_node_world({0, 2, 0}));
+    for (const int older : {4, 3, 2}) {
+        const std::string message = load_error(replace_once(v5, "world_version: 5\n", "world_version: " + std::to_string(older) + "\n"));
+        EXPECT_TRUE(contains(message, "node_layers")) << "version " << older << ": " << message;
+        EXPECT_TRUE(contains(message, "schema v" + std::to_string(older))) << "version " << older << ": " << message;
+    }
+}
+
+TEST(WorldFileV5, ALayeredOperandOfANonUnionIsRefusedNamingTheNodeAndTheOperator) {
+    const std::string text = yaml_ok(three_node_world({0, 4, 0}));
+    const std::string union_line = "{op: union, transform: 0, params: [0, 0, 0, 0]}";
+    struct Case {
+        std::string replacement;
+        std::string op;
+    };
+    const Case cases[] = {
+        {"{op: subtract, transform: 0, params: [0, 0, 0, 0]}", "a subtract"},
+        {"{op: intersect, transform: 0, params: [0, 0, 0, 0]}", "an intersect"},
+        {"{op: smooth_union, transform: 0, params: [0.5, 0, 0, 0]}", "a smooth_union"},
+    };
+    for (const Case& c : cases) {
+        const std::string message = load_error(replace_once(text, union_line, c.replacement));
+        EXPECT_TRUE(contains(message, "sdf.node_layers[1]: node 1 is an operand of " + c.op + "; only a union operand can be hidden")) << message;
+    }
+    // The first operand is refused as well, by its own number.
+    const std::string first = load_error(replace_once(yaml_ok(three_node_world({4, 0, 0})), union_line, cases[0].replacement));
+    EXPECT_TRUE(contains(first, "sdf.node_layers[0]: node 0 is an operand of a subtract; only a union operand can be hidden")) << first;
+    // A layered ROOT is fine whatever it is: the subtract itself on layer 6 hides the whole object, cuts and all.
+    const spade::Result<WorldDesc> root = spade::world_from_yaml(replace_once(yaml_ok(three_node_world({0, 0, 6})), union_line, cases[0].replacement));
+    ASSERT_TRUE(root.has_value()) << root.error().context;
+    EXPECT_EQ(root->sdf.node_layers[2], 6);
+    // The writer refuses the same world built in memory: the rule is the program's, not only the file reader's.
+    WorldBuilder b = base_builder();
+    b.box(glm::vec3(1.0f), SdfPose{}).subtract();
+    WorldDesc w = build_ok(b);
+    w.sdf.node_layers = {0, 2, 0};
+    const spade::Result<std::string> written = spade::world_to_yaml(w);
+    ASSERT_FALSE(written.has_value());
+    EXPECT_TRUE(contains(written.error().context, "node 1 is an operand of a subtract")) << written.error().context;
+}
+
+TEST(WorldFileV5, NodeLayersAreRefusedByLengthRangeAndShape) {
+    const std::string text = yaml_ok(three_node_world({0, 2, 0}));
+    const std::string list = "node_layers: [0, 2, 0]";
+    const std::string short_list = load_error(replace_once(text, list, "node_layers: [0, 2]"));
+    EXPECT_TRUE(contains(short_list, "node_layers")) << short_list;
+    EXPECT_TRUE(contains(short_list, "3")) << "the message names the node count: " << short_list;
+    EXPECT_TRUE(contains(load_error(replace_once(text, list, "node_layers: [0, 2, 0, 0]")), "node_layers"));
+    const std::string over = load_error(replace_once(text, list, "node_layers: [0, 32, 0]"));
+    EXPECT_TRUE(contains(over, "node_layers[1]")) << over;
+    EXPECT_TRUE(contains(over, "31")) << over;
+    EXPECT_TRUE(contains(load_error(replace_once(text, list, "node_layers: [0, 256, 0]")), "node_layers[1]"));
+    EXPECT_TRUE(contains(load_error(replace_once(text, list, "node_layers: [0, -1, 0]")), "node_layers[1]"));
+    EXPECT_TRUE(contains(load_error(replace_once(text, list, "node_layers: 3")), "node_layers must be a sequence"));
+    // The same range refusal for a world built in memory.
+    WorldDesc w = three_node_world({0, 2, 0});
+    w.sdf.node_layers = {0, 32, 0};
+    const spade::Result<std::string> written = spade::world_to_yaml(w);
+    ASSERT_FALSE(written.has_value());
+    EXPECT_TRUE(contains(written.error().context, "node_layers[1]")) << written.error().context;
+}
+
+TEST(WorldFileV5, ALayeredNodeIsDisplayedNotPhysics) {
+    // sdf.node_layers is render-only like node_labels: the world-set config hash, and so every snapshot and digest, does not see it.
+    const WorldDesc plain = five_node_world({});
+    const WorldDesc layered = five_node_world({0, 0, 3, 0, 9});
+    EXPECT_EQ(spade::config_hash(one_world_set(plain)), spade::config_hash(one_world_set(layered)));
+    EXPECT_EQ(plain.sdf.nodes.size(), layered.sdf.nodes.size());
 }

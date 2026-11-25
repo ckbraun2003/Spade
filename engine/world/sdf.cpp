@@ -486,6 +486,18 @@ Result<uint32_t> SdfProgram::validate() const {
             std::to_string(nodes.size()) + "), found " + std::to_string(node_labels.size())));
     }
 
+    if (!node_layers.empty() && node_layers.size() != nodes.size()) {
+        return std::unexpected(invalid(
+            "SDF node_layers must be empty or exactly nodes.size() (" +
+            std::to_string(nodes.size()) + "), found " + std::to_string(node_layers.size())));
+    }
+    for (size_t i = 0; i < node_layers.size(); ++i) {
+        if (node_layers[i] > kMaxNodeLayer) {
+            return std::unexpected(invalid("sdf.node_layers[" + std::to_string(i) + "]: " + std::to_string(node_layers[i]) + " is above " +
+                                           std::to_string(kMaxNodeLayer) + ", the highest layer"));
+        }
+    }
+
     for (size_t i = 0; i < transforms.size(); ++i) {
         const SdfTransform& t = transforms[i];
         if (!finite(t.world_to_local) || !finite(t.scale)) {
@@ -571,6 +583,32 @@ Result<uint32_t> SdfProgram::validate() const {
     if (!nodes.empty() && depth != 1) {
         return std::unexpected(invalid("SDF program must reduce to exactly one value, left " +
                                        std::to_string(depth)));
+    }
+
+    // A layered node must be the root or an operand of a plain union (sdf.hpp, node_layers). The program is well formed here, so replaying the operand stack
+    // gives each node the op it is an operand of; the root is the one node left on the stack and is the operand of nothing.
+    if (!node_layers.empty()) {
+        std::vector<uint32_t> operand_of(nodes.size(), static_cast<uint32_t>(SdfOp::none));
+        std::vector<size_t> stack;
+        stack.reserve(nodes.size());
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (nodes[i].op != static_cast<uint32_t>(SdfOp::none)) {
+                operand_of[stack.back()] = nodes[i].op;
+                stack.pop_back();
+                operand_of[stack.back()] = nodes[i].op;
+                stack.pop_back();
+            }
+            stack.push_back(i);
+        }
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            const uint32_t op = operand_of[i];
+            if (node_layers[i] == 0 || op == static_cast<uint32_t>(SdfOp::none) || op == static_cast<uint32_t>(SdfOp::union_)) continue;
+            const char* name = op == static_cast<uint32_t>(SdfOp::intersect) ? "an intersect"
+                               : op == static_cast<uint32_t>(SdfOp::subtract) ? "a subtract"
+                                                                              : "a smooth_union";
+            return std::unexpected(invalid("sdf.node_layers[" + std::to_string(i) + "]: node " + std::to_string(i) + " is an operand of " + name +
+                                           "; only a union operand can be hidden"));
+        }
     }
     return peak;
 }
