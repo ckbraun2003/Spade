@@ -2816,6 +2816,8 @@ Result<VehicleRef> Simulation::spawn(uint32_t world_index, ModelTypeId model_id,
         if (!compiled) return std::unexpected(Error{compiled.error().code, "spawn(vehicle): model '" + model.name + "': " + compiled.error().context});
         model_shape = *compiled;
     }
+    // K2: the spawn-time motor overrides, checked by the pure function an adapter calls before it stores a descriptor (the same rules, one place).
+    if (Result<void> r = vehicles::validate_vehicle_spawn_overrides(where.overrides, &model); !r) return std::unexpected(r.error());
     if (!finite(where.pos) || !finite(where.vel) || !finite(where.omega_body)) {
         return std::unexpected(invalid("spawn(vehicle): pos/vel/omega must all be finite"));
     }
@@ -3063,7 +3065,11 @@ Result<VehicleRef> Simulation::spawn(uint32_t world_index, ModelTypeId model_id,
     const uint32_t drag_table = table_index(drag_id_);
     const uint32_t imu_table = table_index(imu_id_);
     for (std::size_t i = 0; i < rotors_taken; ++i) {
-        const modules::builtin::RotorSpawn spawn{model.rotors[i], where.rotor_omega};
+        // The overrides replace the model's own time constants on every rotor (per vehicle: one value for all of them).
+        vehicles::RotorDesc rotor_desc = model.rotors[i];
+        if (where.overrides.tau_up.has_value()) rotor_desc.tau = *where.overrides.tau_up;
+        if (where.overrides.tau_down.has_value()) rotor_desc.tau_down = *where.overrides.tau_down;
+        const modules::builtin::RotorSpawn spawn{rotor_desc, where.rotor_omega};
         queue_init_row(rotor_table, world_index, rotor_slots[i], *body_slot, std::as_bytes(std::span(&spawn, 1)));
     }
     for (std::size_t i = 0; i < drags_taken; ++i) {
@@ -3073,7 +3079,7 @@ Result<VehicleRef> Simulation::spawn(uint32_t world_index, ModelTypeId model_id,
         DragElementSpawn spawn;
         spawn.mode = desc.mode;
         spawn.area = desc.area;
-        spawn.coeffs = desc.coeffs;
+        spawn.coeffs = where.overrides.drag_coeffs.has_value() ? *where.overrides.drag_coeffs : desc.coeffs;  // K2 override: the model has exactly one drag body then
         spawn.local_pos = desc.local_pos;
         spawn.local_orient = desc.local_orient;
         queue_init_row(drag_table, world_index, drag_slots[i], *body_slot, std::as_bytes(std::span(&spawn, 1)));
