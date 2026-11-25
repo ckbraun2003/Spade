@@ -334,8 +334,8 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
     if (has_node_layers(world.sdf)) {
         out +=
             "  # Per-node render layer (schema version 5, written only when any is non-zero), parallel to `nodes` above. 0 is \"no layer\" (always drawn); 1..31 puts the\n"
-            "  # node's whole subtree on that layer, drawn when the render call's layer mask has the layer's bit. Only the root or an operand of a plain `union` may be\n"
-            "  # layered: hiding an operand of a subtract, an intersect or a smooth_union would change the shape its sibling is cut or blended against.\n"
+            "  # node's whole subtree on that layer, drawn when the render call's layer mask has the layer's bit. A layered node must be the root or have only plain\n"
+            "  # `union`s above it, all the way up: under a subtract, an intersect or a smooth_union, hiding it would change the shape that survives.\n"
             "  node_layers: [";
         for (std::size_t i = 0; i < world.sdf.node_layers.size(); ++i) {
             if (i != 0) out += ", ";

@@ -79,8 +79,8 @@ namespace spade {
 // VERSION 5 IS VERSION 4 PLUS THREE MORE OPTIONAL KEYS (H1b, O168): a prop's render `layer` (an integer 1..31; unset, the key left out, is a prop on no layer, drawn
 // whatever the render call's layer mask says; 0 is the ground grid's layer and is refused) and a material's `pattern:` mapping (a procedural surface by world position:
 // kind checker | stripes | asphalt | grass, colour_a, colour_b, and the optional scale_m, contrast, seed, axis) and `sdf.node_layers` (one uint8 per SDF node, parallel to `nodes`
-// like node_labels: 0 is no layer, 1..31 puts the node's whole subtree on that layer; only the root or an operand of a plain union may be layered, so a layer never
-// hides an operand of a subtract, an intersect or a smooth_union; render-only, in no hash or digest). All three are written only when set, so the writer's rule keeps
+// like node_labels: 0 is no layer, 1..31 puts the node's whole subtree on that layer; only the root, or a node with nothing but plain unions above it, may be layered, so
+// a layer never hides part of what a subtract, an intersect or a smooth_union works on; render-only, in no hash or digest). All three are written only when set, so the writer's rule keeps
 // every world that has none of them at version 2, 3 or 4, byte for byte, version line included. A version-4 document with any of the keys is refused naming it.
 inline constexpr uint32_t kWorldFileVersion = 5;
 

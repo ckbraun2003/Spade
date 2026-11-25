@@ -23,6 +23,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/vec3.hpp>
@@ -484,7 +485,7 @@ TEST(WorldFileV5, ANodeLayersKeyInAnOlderDocumentIsRefusedNamingIt) {
     }
 }
 
-TEST(WorldFileV5, ALayeredOperandOfANonUnionIsRefusedNamingTheNodeAndTheOperator) {
+TEST(WorldFileV5, ALayeredNodeUnderANonUnionIsRefusedNamingTheFirstOffendingAncestor) {
     const std::string text = yaml_ok(three_node_world({0, 4, 0}));
     const std::string union_line = "{op: union, transform: 0, params: [0, 0, 0, 0]}";
     struct Case {
@@ -498,11 +499,11 @@ TEST(WorldFileV5, ALayeredOperandOfANonUnionIsRefusedNamingTheNodeAndTheOperator
     };
     for (const Case& c : cases) {
         const std::string message = load_error(replace_once(text, union_line, c.replacement));
-        EXPECT_TRUE(contains(message, "sdf.node_layers[1]: node 1 is an operand of " + c.op + "; only a union operand can be hidden")) << message;
+        EXPECT_TRUE(contains(message, "sdf.node_layers[1]: node 1 sits under node 2, " + c.op + "; only a chain of unions can hide a node")) << message;
     }
     // The first operand is refused as well, by its own number.
     const std::string first = load_error(replace_once(yaml_ok(three_node_world({4, 0, 0})), union_line, cases[0].replacement));
-    EXPECT_TRUE(contains(first, "sdf.node_layers[0]: node 0 is an operand of a subtract; only a union operand can be hidden")) << first;
+    EXPECT_TRUE(contains(first, "sdf.node_layers[0]: node 0 sits under node 2, a subtract; only a chain of unions can hide a node")) << first;
     // A layered ROOT is fine whatever it is: the subtract itself on layer 6 hides the whole object, cuts and all.
     const spade::Result<WorldDesc> root = spade::world_from_yaml(replace_once(yaml_ok(three_node_world({0, 0, 6})), union_line, cases[0].replacement));
     ASSERT_TRUE(root.has_value()) << root.error().context;
@@ -514,7 +515,81 @@ TEST(WorldFileV5, ALayeredOperandOfANonUnionIsRefusedNamingTheNodeAndTheOperator
     w.sdf.node_layers = {0, 2, 0};
     const spade::Result<std::string> written = spade::world_to_yaml(w);
     ASSERT_FALSE(written.has_value());
-    EXPECT_TRUE(contains(written.error().context, "node 1 is an operand of a subtract")) << written.error().context;
+    EXPECT_TRUE(contains(written.error().context, "node 1 sits under node 2, a subtract")) << written.error().context;
+}
+
+TEST(WorldFileV5, AHiddenNodeMustHaveOnlyUnionsAboveItNotJustAUnionParent) {
+    // The counter-case: a leaf under a plain union that is itself the B operand of a subtract. The parent is a union, but hiding the leaf removes part of the cutter,
+    // so material appears where the cutter was: the layer would change the surviving shape, not just leave a piece undrawn.
+    // plane 0, box 1, sphere 2, union 3 (box, sphere), subtract 4 (plane minus the union).
+    WorldBuilder b = base_builder();
+    b.box(glm::vec3(1.0f), SdfPose{}).sphere(0.5f, SdfPose{}).union_().subtract();
+    const WorldDesc cutter = build_ok(b);
+    const auto with_layers = [&](std::vector<uint8_t> layers) {
+        WorldDesc w = cutter;
+        w.sdf.node_layers = std::move(layers);
+        return spade::world_to_yaml(w);
+    };
+    const spade::Result<std::string> leaf = with_layers({0, 3, 0, 0, 0});
+    ASSERT_FALSE(leaf.has_value()) << "a leaf under a union under a subtract was accepted";
+    EXPECT_TRUE(contains(leaf.error().context, "sdf.node_layers[1]: node 1 sits under node 4, a subtract (via a union); only a chain of unions can hide a node"))
+        << leaf.error().context;
+    // The union itself is a direct operand of the subtract: the plain wording, no "via".
+    const spade::Result<std::string> the_union = with_layers({0, 0, 0, 3, 0});
+    ASSERT_FALSE(the_union.has_value());
+    EXPECT_TRUE(contains(the_union.error().context, "sdf.node_layers[3]: node 3 sits under node 4, a subtract; only a chain of unions can hide a node"))
+        << the_union.error().context;
+    // The subtract itself (the root) may be layered: hiding the whole object is a picture of nothing, not a different shape.
+    const spade::Result<std::string> root = with_layers({0, 0, 0, 0, 9});
+    ASSERT_TRUE(root.has_value()) << root.error().context;
+    // The same refusal reads from a file: edit the legal text (root layered) so the leaf is the layered node.
+    const std::string file_message = load_error(replace_once(*root, "node_layers: [0, 0, 0, 0, 9]", "node_layers: [0, 3, 0, 0, 0]"));
+    EXPECT_TRUE(contains(file_message, "sdf.node_layers[1]: node 1 sits under node 4, a subtract (via a union); only a chain of unions can hide a node")) << file_message;
+}
+
+TEST(WorldFileV5, TheRefusalCountsTheUnionsBetweenTheNodeAndTheOffendingAncestor) {
+    // plane 0, box 1, union 2, box 3, union 4, box 5, subtract 6: nodes 0 and 1 sit under two unions, node 3 under one, before the subtract.
+    WorldBuilder b = base_builder();
+    b.box(glm::vec3(1.0f), SdfPose{}).union_().box(glm::vec3(1.0f), SdfPose{}).union_().box(glm::vec3(1.0f), SdfPose{}).subtract();
+    const WorldDesc world = build_ok(b);
+    const auto refusal = [&](std::vector<uint8_t> layers) {
+        WorldDesc w = world;
+        w.sdf.node_layers = std::move(layers);
+        const spade::Result<std::string> written = spade::world_to_yaml(w);
+        EXPECT_FALSE(written.has_value());
+        return written.has_value() ? std::string() : written.error().context;
+    };
+    EXPECT_TRUE(contains(refusal({2, 0, 0, 0, 0, 0, 0}), "sdf.node_layers[0]: node 0 sits under node 6, a subtract (via 2 unions); only a chain of unions can hide a node"));
+    EXPECT_TRUE(contains(refusal({0, 2, 0, 0, 0, 0, 0}), "sdf.node_layers[1]: node 1 sits under node 6, a subtract (via 2 unions); only a chain of unions can hide a node"));
+    EXPECT_TRUE(contains(refusal({0, 0, 0, 2, 0, 0, 0}), "sdf.node_layers[3]: node 3 sits under node 6, a subtract (via a union); only a chain of unions can hide a node"));
+    EXPECT_TRUE(contains(refusal({0, 0, 0, 0, 2, 0, 0}), "sdf.node_layers[4]: node 4 sits under node 6, a subtract; only a chain of unions can hide a node"));
+    // The FIRST offending ancestor is named: a smooth_union below the subtract is met before it.
+    // plane 0, box 1, smooth_union 2, box 3, subtract 4, box 5, union 6: node 0 sits under node 2 (a smooth_union), not under the subtract further up.
+    WorldBuilder c = base_builder();
+    c.box(glm::vec3(1.0f), SdfPose{}).smooth_union(0.5f).box(glm::vec3(1.0f), SdfPose{}).subtract().box(glm::vec3(1.0f), SdfPose{}).union_();
+    WorldDesc nested = build_ok(c);
+    nested.sdf.node_layers = {2, 0, 0, 0, 0, 0, 0};
+    const spade::Result<std::string> first = spade::world_to_yaml(nested);
+    ASSERT_FALSE(first.has_value());
+    EXPECT_TRUE(contains(first.error().context, "sdf.node_layers[0]: node 0 sits under node 2, a smooth_union; only a chain of unions can hide a node")) << first.error().context;
+}
+
+TEST(WorldFileV5, ADeepChainOfUnionsMayHideAnyNodeInIt) {
+    // plane 0 then seven (box, union) pairs: a left-leaning chain of eight unions' worth of depth. Every ancestor of every node is a plain union.
+    WorldBuilder b = base_builder();
+    for (int k = 0; k < 7; ++k) b.box(glm::vec3(1.0f), SdfPose{}).union_();
+    WorldDesc world = build_ok(b);
+    ASSERT_EQ(world.sdf.nodes.size(), 15u);
+    world.sdf.node_layers.assign(15, 0);
+    world.sdf.node_layers[0] = 5;    // the deepest leaf: fourteen unions above it, every one plain
+    world.sdf.node_layers[7] = 9;    // a box in the middle of the chain
+    world.sdf.node_layers[10] = 31;  // a union in the middle
+    world.sdf.node_layers[14] = 2;   // the root
+    const std::string text = yaml_ok(world);
+    const spade::Result<WorldDesc> loaded = spade::world_from_yaml(text);
+    ASSERT_TRUE(loaded.has_value()) << loaded.error().context;
+    EXPECT_EQ(loaded->sdf.node_layers, world.sdf.node_layers);
+    EXPECT_EQ(yaml_ok(*loaded), text);
 }
 
 TEST(WorldFileV5, NodeLayersAreRefusedByLengthRangeAndShape) {

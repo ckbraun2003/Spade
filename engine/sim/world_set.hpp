@@ -353,8 +353,8 @@ struct WorldSetLayout {
 //     instance-id channel (sdf_hit_label), no pass and no snapshot sees it, so two descs differing only in labels replay a restored blob identically.
 //     (The camera capacities, by contrast, ARE folded, only when used: they size what the world allocates.)
 //   * SdfProgram::node_layers (schema v5, H1b). RENDER-ONLY, the same argument once more: a per-node render layer is read only by a renderer deciding what a layer
-//     mask draws, no pass and no snapshot sees it, so two descs differing only in layers replay a restored blob identically. (A layered node must be the root or an
-//     operand of a plain union, so no layer can change the geometry a pass evaluates.)
+//     mask draws, no pass and no snapshot sees it, so two descs differing only in layers replay a restored blob identically. (A layered node must be the root or have
+//     only plain unions above it, so no layer can change the geometry a pass evaluates.)
 //
 // AND ONE THING IT COVERS THAT THE ENGINE IGNORES, stated so the strictness is
 // not mistaken for a bug: Environment::seed is the world FILE's authoring
