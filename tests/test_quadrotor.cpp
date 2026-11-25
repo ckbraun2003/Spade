@@ -1679,7 +1679,8 @@ TEST(Quadrotor, SetRotorCommandsIsAllOrNothingAndRefusesWhatItCannotMean) {
 // device's row holds the model's tau_down; the same airframe with no fall constant spawns as it always did.
 TEST(GpuQuadrotorTauDown, AVulkanWorldAcceptsAModelWithATauDownAndTheRowHoldsIt) {
     if (const auto why = spade::testing::vulkan_skip_reason()) GTEST_SKIP() << *why;
-    const spade::Result<WorldSetDesc> desc = void_world();
+    // Room for BOTH vehicles (each is four rotors and a drag body): the old refusal left the first spawn out, the accepted one does not.
+    const spade::Result<WorldSetDesc> desc = void_world(8, 16, 4);
     ASSERT_TRUE(desc.has_value());
     spade::Result<Simulation> sim = Simulation::create(*desc, 1'000'000, 1, spade::compute::BackendDesc{.kind = spade::compute::BackendKind::vulkan});
     ASSERT_TRUE(sim.has_value());

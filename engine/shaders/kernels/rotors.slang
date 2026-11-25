@@ -406,8 +406,15 @@ void rotor_forces(uint3 tid : SV_DispatchThreadID) {
         //    substep's shaft speed -- the order spec S6 states, and the
         //    semi-implicit flavour the rest of the engine uses. This is the only
         //    state this pass writes into its own row.
-        const float alpha = rotor_lag_alpha(h, rotor.tau);
-        rotor.omega = rotor.omega + (rotor.omega_cmd - rotor.omega) * alpha;
+        //    A command BELOW the shaft speed lags with tau_down when one is set (> 0), else with tau (rotor.cpp:331, the same two lines).
+        const float tau_lag = (rotor.omega_cmd < rotor.omega && rotor.tau_down > 0.0f) ? rotor.tau_down : rotor.tau;
+        const float alpha = rotor_lag_alpha(h, tau_lag);
+        if (alpha == 1.0f && !(tau_lag > 0.0f)) {
+            // NO LAG (tau <= 0, or NaN): the shaft IS the command, bit for bit (rotor.cpp's branch; `w + (cmd - w) * 1` is not cmd in float).
+            rotor.omega = rotor.omega_cmd;
+        } else {
+            rotor.omega = rotor.omega + (rotor.omega_cmd - rotor.omega) * alpha;
+        }
 
         // 3. THE CURVES (rotor.cpp:338-340). T_static = k_T w^2 and Q = k_Q w^2
         //    share ONE w^2 so the two cannot disagree about the shaft speed by a
