@@ -270,11 +270,28 @@ float rotor_ground_factor(float distance, float radius) noexcept {
 }
 
 float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept {
-    (void)entry;
-    (void)kind;
-    (void)value;
-    (void)armed;
-    return std::numeric_limits<float>::quiet_NaN();  // RED: the stub
+    // A thrust command needs a usable k_T; an idle floor does too (its speed is sqrt(idle_thrust / k_T)).
+    const bool kt_ok = std::isfinite(entry.thrust_coeff) && entry.thrust_coeff > 0.0f;
+
+    // 1. The target. A negative, NaN or infinite command asks for nothing.
+    float w = 0.0f;
+    if (std::isfinite(value) && value > 0.0f) {
+        if (kind == MotorCommandKind::rotor_speed) {
+            w = value;
+        } else if (kt_ok) {
+            w = std::sqrt(value / entry.thrust_coeff);
+        }
+    }
+
+    // 2. ARMED lifts it to the idle speed; a disarmed rotor has no floor.
+    if (armed && kt_ok && entry.idle_thrust_n > 0.0f) {
+        const float w_idle = std::sqrt(entry.idle_thrust_n / entry.thrust_coeff);
+        if (w < w_idle) w = w_idle;
+    }
+
+    // 3. The cap. A non-positive or NaN omega_max is no cap.
+    if (entry.omega_max > 0.0f && w > entry.omega_max) w = entry.omega_max;
+    return w;
 }
 
 float rotor_lag_alpha(float h, float tau) noexcept {
