@@ -51,6 +51,10 @@ Result<void> validate_sprite(const WorldSprite& sprite) {
             case SpriteShapeKind::arc:
                 if (s.r < 0.0f) return refuse(at + "r must be >= 0");
                 break;
+            case SpriteShapeKind::rrect:
+                if (s.x1 < 0.0f || s.y1 < 0.0f) return refuse(at + "a rrect's width and height (x1, y1) must be >= 0");
+                if (s.r < 0.0f) return refuse(at + "a rrect's corner radius r must be >= 0");
+                break;
             case SpriteShapeKind::rect:
                 if (s.x1 < 0.0f || s.y1 < 0.0f) return refuse(at + "a rect's width and height (x1, y1) must be >= 0");
                 break;
@@ -132,12 +136,22 @@ struct ScaledShape {
     bool full = true;
     float span = 360.0f;
 
+    // The signed distance (negative inside) from p to a rounded rectangle: corner (x0, y0), size (x1, y1), corner radius r clamped to half the shorter side. The band a stroke of half-width hw
+    // makes round it is |sd| <= hw: offsetting a rounded rectangle by hw is a rounded rectangle of radius r + hw.
+    [[nodiscard]] float rrect_sd(P2 p) const noexcept {
+        const float hx = 0.5f * x1, hy = 0.5f * y1;
+        const float rad = std::min(r, std::min(hx, hy));
+        return box_sd(P2{p.x - (x0 + hx), p.y - (y0 + hy)}, hx - rad, hy - rad) - rad;
+    }
+
     [[nodiscard]] bool in_fill(P2 p) const noexcept {
         switch (src->kind) {
             case SpriteShapeKind::circle: {
                 const float dx = p.x - x0, dy = p.y - y0;
                 return dx * dx + dy * dy <= r * r;
             }
+            case SpriteShapeKind::rrect:
+                return rrect_sd(p) <= 0.0f;
             case SpriteShapeKind::rect:
                 return p.x >= x0 && p.x <= x0 + x1 && p.y >= y0 && p.y <= y0 + y1;
             case SpriteShapeKind::polygon: {
@@ -165,6 +179,8 @@ struct ScaledShape {
                 const float d = len(P2{p.x - x0, p.y - y0});
                 return absf(d - r) <= hw;
             }
+            case SpriteShapeKind::rrect:
+                return absf(rrect_sd(p)) <= hw;
             case SpriteShapeKind::rect: {
                 const bool outer = p.x >= x0 - hw && p.x <= x0 + x1 + hw && p.y >= y0 - hw && p.y <= y0 + y1 + hw;
                 const bool inner = x1 > 2.0f * hw && y1 > 2.0f * hw && p.x > x0 + hw && p.x < x0 + x1 - hw && p.y > y0 + hw && p.y < y0 + y1 - hw;
@@ -216,6 +232,8 @@ struct ScaledShape {
         switch (src->kind) {
             case SpriteShapeKind::circle:
                 return len(P2{p.x - x0, p.y - y0}) - r;
+            case SpriteShapeKind::rrect:
+                return rrect_sd(p);
             case SpriteShapeKind::rect:
                 return box_sd(P2{p.x - (x0 + 0.5f * x1), p.y - (y0 + 0.5f * y1)}, 0.5f * x1, 0.5f * y1);
             case SpriteShapeKind::polygon: {
@@ -233,6 +251,8 @@ struct ScaledShape {
         switch (src->kind) {
             case SpriteShapeKind::circle:
                 return absf(len(P2{p.x - x0, p.y - y0}) - r) - hw;
+            case SpriteShapeKind::rrect:
+                return absf(rrect_sd(p)) - hw;
             case SpriteShapeKind::rect: {
                 const P2 q{p.x - (x0 + 0.5f * x1), p.y - (y0 + 0.5f * y1)};
                 const float hx = 0.5f * x1, hy = 0.5f * y1;
@@ -293,6 +313,7 @@ void scale_shape(const SpriteShape& sh, float s, ScaledShape& o) {
         case SpriteShapeKind::arc:
             o.bx0 = o.x0 - o.r - pad, o.bx1 = o.x0 + o.r + pad, o.by0 = o.y0 - o.r - pad, o.by1 = o.y0 + o.r + pad;
             break;
+        case SpriteShapeKind::rrect:  // a rounded rect lies inside its rect
         case SpriteShapeKind::rect:
             o.bx0 = o.x0 - pad, o.bx1 = o.x0 + o.x1 + pad, o.by0 = o.y0 - pad, o.by1 = o.y0 + o.y1 + pad;
             break;

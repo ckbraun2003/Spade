@@ -70,6 +70,7 @@
 #include "render/field_layer.hpp"  // FieldLayer, RenderScene::field_layers
 #include "render/flow_render.hpp"  // FlowLayer, RenderScene::flow_layers
 #include "render/sprites.hpp"      // WorldSprite, RenderScene::sprites
+#include "render/hud.hpp"          // HudElement, RenderScene::hud
 #include "render/flow_lines.hpp"   // FlowPolyline, FlowPoints, RenderScene::flow_polylines
 #include "render/flow_field.hpp"   // FlowSurfaceColouring, RenderScene::flow_surface_colouring
 #include "render/planar_texture.hpp"  // PlanarTexture, RenderScene::planar_texture
@@ -660,6 +661,7 @@ struct RenderScene {
     // World-anchored constant-pixel sprites (render/sprites.hpp; D182 S3): drawn after the flow polylines, in submission order, clipped to the
     // frame; the ray-march mode does not draw them. Empty unless a caller adds them.
     std::vector<WorldSprite> sprites;
+    std::vector<HudElement> hud;  // H1: the screen-space draw list (hud.hpp), after the world overlays
     FlowPoints flow_points;
     // How the polylines are drawn: the one-pixel line unless a width is set (render/flow_lines.hpp's
     // FlowLineStyle). Off by default, so no pinned frame changes.

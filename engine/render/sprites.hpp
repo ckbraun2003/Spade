@@ -28,7 +28,7 @@
 
 namespace spade::render {
 
-enum class SpriteShapeKind : uint8_t { circle, rect, line, polygon, arc };
+enum class SpriteShapeKind : uint8_t { circle, rect, line, polygon, arc, rrect };
 // The ends of a line or an arc. square = Qt's default pen: the stroke runs half its width past the end (the crash X relies on it).
 enum class SpriteCap : uint8_t { square, flat, round };
 

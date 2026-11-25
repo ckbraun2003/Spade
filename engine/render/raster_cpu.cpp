@@ -1656,6 +1656,19 @@ void for_each_projected_sprite(const ViewContext& vc, const RenderScene& scene, 
     }
 }
 
+// H1: whether an element is drawn by this render: its slot is in the element's mask and its layer is in the options' layer mask.
+[[nodiscard]] bool hud_element_drawn(const HudElement& e, const RenderOptions& options) {
+    return ((e.slots >> options.slot) & 1u) != 0u && ((options.layer_mask >> e.layer) & 1u) != 0u;
+}
+
+void draw_hud(FrameBuffers& fb, const RenderScene& scene, const RenderOptions& options) {
+    for (const HudElement& e : scene.hud) {
+        if (!hud_element_drawn(e, options)) continue;
+        const glm::dvec2 at = hud_anchor_point(e.anchor, e.offset, fb.width, fb.height, options.ui_scale);
+        draw_sprite_shapes(fb.pixels, fb.width, fb.height, at.x, at.y, options.ui_scale, e.shapes);
+    }
+}
+
 void draw_sprites(FrameBuffers& fb, const ViewContext& vc, const RenderScene& scene, uint32_t slot, float ui_scale) {
     for_each_projected_sprite(vc, scene, slot, [&](double x, double y, const std::vector<SpriteShape>& shapes) {
         draw_sprite_shapes(fb.pixels, fb.width, fb.height, x, y, ui_scale, shapes);
@@ -2272,7 +2285,7 @@ OverlayGeometry overlay_geometry(const RenderScene& scene, const RenderOptions& 
     if (!options.overlays) {
         return out;
     }
-    append_ground_grid(out, scene);
+    if ((options.layer_mask & 1u) != 0u) append_ground_grid(out, scene);  // H1: layer 0 is the ground grid
     append_world_bounds(out, scene);
     // F3: authoring-only -- see RenderOptions::spawn_markers. Gated HERE
     // rather than inside append_spawn_markers so the builder keeps taking
@@ -2303,9 +2316,9 @@ namespace {
 Result<void> sensor_mode_refusal(const RenderScene& scene, const RenderOptions& options) {
     const std::string mode(sensor_mode_name(options.mode));
     if (!scene.flow_layers.empty() || !scene.field_layers.empty() || !scene.flow_polylines.empty() ||
-        !scene.flow_points.positions.empty() || scene.flow_surface_colouring.has_value() || !scene.sprites.empty()) {
+        !scene.flow_points.positions.empty() || scene.flow_surface_colouring.has_value() || !scene.sprites.empty() || !scene.hud.empty()) {
         return std::unexpected(Error{Code::invalid_argument, mode + " draws the geometry as data, so it takes no flow "
-                                                                   "or field layers, lines, points, sprites or surface colouring"});
+                                                                   "or field layers, lines, points, sprites, hud elements or surface colouring"});
     }
     if (options.mode == DrawMode::depth) {
         return validate_depth_range(options.depth);
@@ -2316,6 +2329,27 @@ Result<void> sensor_mode_refusal(const RenderScene& scene, const RenderOptions& 
     return {};
 }
 
+namespace {
+
+// One element's shapes at a frame-px anchor, rasterised into a tile appended to `out` (nothing when they are wholly outside the frame).
+void append_sprite_tile(SpriteTiles& out, double x, double y, const std::vector<SpriteShape>& shapes, const RenderOptions& options, uint32_t width, uint32_t height) {
+    SpriteRect box;
+    if (!sprite_pixel_box(shapes, x, y, options.ui_scale, width, height, box)) return;
+    SpriteTile tile;
+    tile.x = box.x0;
+    tile.y = box.y0;
+    tile.w = static_cast<uint32_t>(box.x1 - box.x0);
+    tile.h = static_cast<uint32_t>(box.y1 - box.y0);
+    tile.offset = static_cast<uint32_t>(out.pixels.size() / 4u);
+    const size_t bytes = static_cast<size_t>(tile.w) * tile.h * 4u;
+    out.pixels.resize(out.pixels.size() + bytes, 0u);
+    const std::span<uint8_t> dst(out.pixels.data() + static_cast<size_t>(tile.offset) * 4u, bytes);
+    draw_sprite_shapes(dst, tile.w, tile.h, x - static_cast<double>(tile.x), y - static_cast<double>(tile.y), options.ui_scale, shapes, SpriteTarget::overlay_rgba);
+    out.tiles.push_back(tile);
+}
+
+}  // namespace
+
 size_t rasterize_sprite_tiles(const RenderScene& scene, const Camera& camera, const RenderOptions& options, uint32_t width, uint32_t height,
                               SpriteTiles& out) {
     out.tiles.clear();
@@ -2323,21 +2357,20 @@ size_t rasterize_sprite_tiles(const RenderScene& scene, const Camera& camera, co
     if (scene.sprites.empty() || width == 0u || height == 0u) return 0u;
     const ViewContext vc = build_view_context(camera, width, height);
     for_each_projected_sprite(vc, scene, options.slot, [&](double x, double y, const std::vector<SpriteShape>& shapes) {
-        SpriteRect box;
-        if (!sprite_pixel_box(shapes, x, y, options.ui_scale, width, height, box)) return;
-        SpriteTile tile;
-        tile.x = box.x0;
-        tile.y = box.y0;
-        tile.w = static_cast<uint32_t>(box.x1 - box.x0);
-        tile.h = static_cast<uint32_t>(box.y1 - box.y0);
-        tile.offset = static_cast<uint32_t>(out.pixels.size() / 4u);
-        const size_t bytes = static_cast<size_t>(tile.w) * tile.h * 4u;
-        out.pixels.resize(out.pixels.size() + bytes, 0u);
-        const std::span<uint8_t> dst(out.pixels.data() + static_cast<size_t>(tile.offset) * 4u, bytes);
-        draw_sprite_shapes(dst, tile.w, tile.h, x - static_cast<double>(tile.x), y - static_cast<double>(tile.y), options.ui_scale, shapes,
-                           SpriteTarget::overlay_rgba);
-        out.tiles.push_back(tile);
+        append_sprite_tile(out, x, y, shapes, options, width, height);
     });
+    return out.tiles.size();
+}
+
+size_t rasterize_hud_tiles(const RenderScene& scene, const RenderOptions& options, uint32_t width, uint32_t height, SpriteTiles& out) {
+    out.tiles.clear();
+    out.pixels.clear();
+    if (scene.hud.empty() || width == 0u || height == 0u) return 0u;
+    for (const HudElement& e : scene.hud) {
+        if (!hud_element_drawn(e, options)) continue;
+        const glm::dvec2 at = hud_anchor_point(e.anchor, e.offset, width, height, options.ui_scale);
+        append_sprite_tile(out, at.x, at.y, e.shapes, options, width, height);
+    }
     return out.tiles.size();
 }
 
@@ -2392,6 +2425,9 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
         }
     }
     if (Result<void> valid = validate_sprite_budget(scene.sprites); !valid) {
+        return std::unexpected(Error{valid.error().code, "render: " + valid.error().context});
+    }
+    if (Result<void> valid = validate_hud(scene.hud); !valid) {
         return std::unexpected(Error{valid.error().code, "render: " + valid.error().context});
     }
     if (const std::string why = flow_lines_gl_only_reason(scene.flow_polylines, scene.flow_line_style); !why.empty()) {
@@ -2638,6 +2674,9 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
                                 tri.rgb[2], kOverlayDepthBias);
         }
     }
+
+    // H1: the screen-space draw list, last: over the scene, the sprites and the world overlays, in list order.
+    draw_hud(fb, scene, options);
 
     // Hands the (possibly newly-grown) depth buffer back to the caller for
     // reuse next frame (I3's own scratch-buffer mechanism) -- only reached
