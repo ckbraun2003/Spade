@@ -1422,3 +1422,39 @@ TEST(RotorTauDown, NoLagOnTheRiseStillMeansNoLag) {
     // tau <= 0 is instant tracking and a non-zero tau_down with it is a model error validate() refuses; the pass itself stays total
     EXPECT_EQ(TauDownStep(0.0f, kOmega, 0.0f, 0.0f, 0.01f), kOmega);
 }
+
+// ---------------------------------------------------------------------------
+// K2 slice 1: no lag means THE COMMAND, bit for bit.
+//
+// `w += (w_cmd - w) * 1` is not `w_cmd` in float: the difference rounds, and so does the sum. With w = 1000 and
+// w_cmd = 1e-5 the difference is -999.99999, which rounds to -1000 (an ulp there is 6e-5), and the sum is 0, not 1e-5.
+// KAT's rate-thrust plant (and every airframe with no motor lag) hands the host an exact target, so a rotor that
+// follows instantly must land on it exactly or the two hosts differ by one rounding at every command change.
+// A tau > 0 row takes the same expression as before (the control test below), so no digest of a lagged rotor moves.
+// ---------------------------------------------------------------------------
+TEST(RotorNoLag, TauZeroAssignsTheCommandBitForBit) {
+    const float shaft[] = {0.0f, 3.0f, 400.0f, 1000.0f, 2400.0f};
+    const float command[] = {0.0f, 1e-8f, 1e-5f, 0.37f, 400.1f, 1000.0f, 2500.7f};
+    for (const float w0 : shaft) {
+        for (const float cmd : command) {
+            for (const float tau : {0.0f, -1.0f}) {
+                const float got = TauDownStep(w0, cmd, tau, 0.0f, 0.01f);
+                EXPECT_EQ(std::memcmp(&got, &cmd, sizeof(float)), 0)
+                    << "tau " << tau << ", from " << w0 << " to " << cmd << " gave " << got;
+            }
+        }
+    }
+}
+
+TEST(RotorNoLag, ALaggedRowTakesTheSameExpressionAsBefore) {
+    // The control: for tau > 0 the pass is still omega + (cmd - omega) * rotor_lag_alpha(h, tau), bit for bit,
+    // on both sides of the shaft speed (tau_down 0 here, so a fall uses tau).
+    for (const float w0 : {0.0f, 3.0f, 1000.0f}) {
+        for (const float cmd : {0.0f, 1e-5f, 400.1f, 2500.7f}) {
+            const float alpha = spade::vehicles::rotor_lag_alpha(0.004f, 0.05f);
+            const float want = w0 + (cmd - w0) * alpha;
+            const float got = TauDownStep(w0, cmd, 0.05f, 0.0f, 0.004f);
+            EXPECT_EQ(std::memcmp(&got, &want, sizeof(float)), 0) << "from " << w0 << " to " << cmd;
+        }
+    }
+}
