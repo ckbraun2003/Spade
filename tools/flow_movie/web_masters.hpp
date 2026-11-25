@@ -183,13 +183,14 @@ inline constexpr float kD1WebSgsCs = 0.17f;
     return "--particles is not for a --window run without --stream (a --window run that streams, or a --window --web-still redraw from a run's kept frames, is)";
 }
 
-// --q-surfaces and --vorticity-cloud (L106i, O113): S2 and S8 only; a --window run is for the cloud and only when it streams (as --particles is), or is a --web-still redraw
+// --q-surfaces and --vorticity-cloud (L106i, O113): S2 and S8 only; a --window run is for the cloud (or, O158, the --pressure-colour tubes) and only when it streams (as --particles is), or is a --web-still redraw
 // of kept frames (either look); the particle looks are a different look. Empty when the flags are fine, else the refusal's words.
-[[nodiscard]] inline std::string nasa_refusal(bool s2_or_s8, bool window, bool still_redraw, bool stream, bool particles, bool particles_preview, bool cloud) {
+[[nodiscard]] inline std::string nasa_refusal(bool s2_or_s8, bool window, bool still_redraw, bool stream, bool particles, bool particles_preview, bool cloud, bool tubes = false) {
     if (!s2_or_s8) return "--q-surfaces is for S2 and S8";
-    if (window && !still_redraw && !(stream && cloud)) {
-        return cloud ? "--vorticity-cloud is not for a --window run without --stream (a --window run that streams, or a --window --web-still redraw from a run's kept frames, is)"
-                     : "--q-surfaces is not for a --window run (a --window --web-still redraw from a run's kept frames is; --vorticity-cloud streams a --window run)";
+    if (window && !still_redraw && !(stream && (cloud || tubes))) {
+        if (cloud) return "--vorticity-cloud is not for a --window run without --stream (a --window run that streams, or a --window --web-still redraw from a run's kept frames, is)";
+        if (tubes) return "--pressure-colour (the tubes) is not for a --window run without --stream (a --window run that streams, or a --window --web-still redraw from a run's kept frames, is)";
+        return "--q-surfaces is not for a --window run (a --window --web-still redraw from a run's kept frames is; --vorticity-cloud or --pressure-colour streams a --window run)";
     }
     if (particles || particles_preview) return "--q-surfaces and the particle looks are different looks: use one";
     return {};

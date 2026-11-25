@@ -2800,7 +2800,7 @@ struct WebFilming {
     }
     if (opt.nasa) {
         if (const std::string why = web::nasa_refusal(clip->id == "S2" || clip->id == "S8", opt.window_to > 0.0, opt.web_still_only || opt.from_cache, opt.stream,
-                                                      opt.particles, opt.particles_preview, opt.nasa_cloud);
+                                                      opt.particles, opt.particles_preview, opt.nasa_cloud, opt.pressure_colour);
             !why.empty()) {
             std::fprintf(stderr, "flow_movie: %s\n", why.c_str());
             return 2;
