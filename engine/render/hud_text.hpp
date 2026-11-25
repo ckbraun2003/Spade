@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -107,6 +108,10 @@ struct HudTextOptions {
     run.height = static_cast<float>(line + 1u) * font->line_height * s;
     return run;
 }
+
+// Bakes ASCII 32 to 126 of the host-supplied TrueType bytes at `pixel_height` atlas px into a 512-wide coverage atlas (hud_text_stb.cpp, through the vendored stb_truetype). The result is a pure function of
+// the bytes and the size. Refused by name (message starts "hud text"): no bytes, bytes that are not a TrueType font, a size outside 4 to 128 px (or not a number), or glyphs that do not fit 512 x 512.
+[[nodiscard]] Result<std::shared_ptr<const HudFont>> bake_hud_font(std::span<const uint8_t> ttf, float pixel_height);
 
 [[nodiscard]] inline const HudGlyph* HudFont::find(uint32_t code) const noexcept {
     for (const HudGlyph& g : glyphs) {

@@ -627,6 +627,7 @@ add_library(spade_render STATIC
     render/segmentation.cpp
     render/flow_field.cpp
     render/terrain.cpp
+    render/hud_text_stb.cpp
 )
 add_library(spade::render ALIAS spade_render)
 set_target_properties(spade_render PROPERTIES EXPORT_NAME render)
