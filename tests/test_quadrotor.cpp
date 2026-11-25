@@ -1673,9 +1673,11 @@ TEST(Quadrotor, SetRotorCommandsIsAllOrNothingAndRefusesWhatItCannotMean) {
     EXPECT_GT((*row)->omega, 30.0f);
 }
 
-// A VULKAN WORLD REFUSES A ROTOR'S tau_down (the GPU rotor pass carries no fall time constant; O144). The refusal names the call, the field, the model and
-// the rotor; a model whose tau_down is 0 spawns as it always did.
-TEST(GpuQuadrotorTauDown, AVulkanWorldRefusesAModelWithATauDownNamingTheModelAndTheRotor) {
+// A VULKAN WORLD ACCEPTS A ROTOR'S tau_down (K2 slice 1). Until then the GPU rotor pass carried no fall time constant and spawn refused a model
+// with one (O144: "the GPU rotor pass has no fall time constant", Code::unavailable, naming the model and the rotor). The kernel now reads it, as the host
+// pass does, so the refusal is gone: KAT's per-episode tau_down (a spawn-time override) has to work on both backends. The spawn is accepted AND the
+// device's row holds the model's tau_down; the same airframe with no fall constant spawns as it always did.
+TEST(GpuQuadrotorTauDown, AVulkanWorldAcceptsAModelWithATauDownAndTheRowHoldsIt) {
     if (const auto why = spade::testing::vulkan_skip_reason()) GTEST_SKIP() << *why;
     const spade::Result<WorldSetDesc> desc = void_world();
     ASSERT_TRUE(desc.has_value());
@@ -1688,14 +1690,16 @@ TEST(GpuQuadrotorTauDown, AVulkanWorldRefusesAModelWithATauDownNamingTheModelAnd
     lagged->rotors[2].tau_down = 0.025f;
     const spade::Result<ModelTypeId> lagged_id = sim->register_model(*lagged);
     ASSERT_TRUE(lagged_id.has_value());
-    const spade::Result<VehicleRef> refused = sim->spawn(0, *lagged_id, VehicleSpawn{});
-    ASSERT_FALSE(refused.has_value()) << "a tau_down was accepted on a Vulkan world";
-    EXPECT_EQ(refused.error().code, spade::Code::unavailable);
-    EXPECT_NE(refused.error().context.find("tau_down"), std::string::npos) << refused.error().context;
-    EXPECT_NE(refused.error().context.find("test_quad"), std::string::npos) << refused.error().context;
-    EXPECT_NE(refused.error().context.find("rotor 2"), std::string::npos) << refused.error().context;
+    const spade::Result<VehicleRef> accepted = sim->spawn(0, *lagged_id, VehicleSpawn{});
+    ASSERT_TRUE(accepted.has_value()) << (accepted ? "" : accepted.error().context);
+    ASSERT_TRUE(sim->flush_structural().has_value());
+    float tau_down_of_rotor_2 = -1.0f;
+    sim->arenas().registry().for_each_array([&](const spade::RegisteredArray& array) {
+        if (array.name != "rotors" || array.byte_size() < 3 * sizeof(spade::vehicles::RotorRow)) return;
+        std::memcpy(&tau_down_of_rotor_2, array.data + 2 * sizeof(spade::vehicles::RotorRow) + offsetof(spade::vehicles::RotorRow, tau_down), sizeof(float));
+    });
+    EXPECT_EQ(tau_down_of_rotor_2, 0.025f);
 
-    // The same airframe with no fall constant is the Vulkan spawn it always was.
     spade::Result<ModelType> plain = spade::vehicles::make_quadrotor(params);
     ASSERT_TRUE(plain.has_value());
     plain->name = "test_quad_plain";

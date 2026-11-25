@@ -6,6 +6,7 @@
 // rotors, has tau > 0 and stays VERBATIM: it proves a lagged rotor's bits do not move; this file proves the tau-0 kernel branch.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -32,7 +33,7 @@ using spade::vehicles::QuadrotorParams;
 using spade::vehicles::RotorParams;
 using spade::vehicles::kQuadrotorRotorCount;
 
-[[nodiscard]] QuadrotorParams NoLagQuad() {
+[[nodiscard]] QuadrotorParams LagQuad(float tau) {
     QuadrotorParams params;
     params.name = "nolag_quad";
     params.param_schema_id = 7;
@@ -44,7 +45,7 @@ using spade::vehicles::kQuadrotorRotorCount;
     params.proxy_radius = 0.18f;
     for (std::size_t i = 0; i < kQuadrotorRotorCount; ++i) {
         RotorParams& rotor = params.rotors[i];
-        rotor.tau = 0.0f;  // NO LAG: the point of the file
+        rotor.tau = tau;  // 0: NO LAG, the point of the first two tests
         rotor.radius = 0.1f;
         rotor.thrust_coeff = 1.0e-5f;
         rotor.torque_coeff = 1.0e-7f;
@@ -87,19 +88,22 @@ using spade::vehicles::kQuadrotorRotorCount;
 }
 
 // Runs the command script on one backend and returns the four rotors' shaft speeds after each step (script length x 4).
-[[nodiscard]] std::vector<float> RunScript(spade::compute::BackendKind kind, std::span<const float> script) {
+[[nodiscard]] std::vector<float> RunScript(spade::compute::BackendKind kind, std::span<const float> script, float tau = 0.0f,
+                                           float tau_down = 0.0f, float start = 3.0f) {
     std::vector<float> seen;
     auto sim = spade::Simulation::create(OneVoidWorld(), 1'000'000, 1, spade::compute::BackendDesc{.kind = kind});
     EXPECT_TRUE(sim.has_value()) << (sim ? "" : sim.error().context);
     if (!sim) return seen;
-    const auto model = spade::vehicles::make_quadrotor(NoLagQuad());
+    auto model = spade::vehicles::make_quadrotor(LagQuad(tau));
     EXPECT_TRUE(model.has_value());
+    if (!model) return seen;
+    for (auto& rotor : model->rotors) rotor.tau_down = tau_down;
     const auto id = sim->register_model(*model);
     EXPECT_TRUE(id.has_value());
-    if (!model || !id) return seen;
+    if (!id) return seen;
     spade::VehicleSpawn where;
     where.pos = glm::vec3(0.0f, 50.0f, 0.0f);
-    where.rotor_omega = 3.0f;
+    where.rotor_omega = start;
     const auto vehicle = sim->spawn(0, *id, where);
     EXPECT_TRUE(vehicle.has_value());
     if (!vehicle) return seen;
@@ -140,4 +144,24 @@ TEST(GpuRotorNoLag, TheShaftTakesTheCommandBitForBitOnTheDeviceAsOnTheHost) {
             EXPECT_EQ(std::memcmp(&got, &cpu[k * kQuadrotorRotorCount + i], sizeof(float)), 0) << "device against host, step " << k;
         }
     }
+}
+
+// tau_down on the device (K2 slice 1): the kernel reads the fall time constant as the host pass does (a command below the shaft speed lags with
+// tau_down when it is positive, else with tau). A rise to 1500, a fall to 0, a rise to 400, a fall to 200 rad/s, one step each at 1 ms, tau 12.5 ms
+// up and 25 ms down. The BAND is the lag rows' own, parity.hpp's kRotorOmega = kFloor (abs 5e-10, rel 5e-7: four float ulps, the few ulps the
+// exponential can differ by between the legs); the tau-0 rows above stay bit-exact.
+TEST(GpuRotorNoLag, ARotorWithAFallConstantMatchesTheHostWithinTheLagRowsBand) {
+    if (const auto why = spade::testing::vulkan_skip_reason()) GTEST_SKIP() << *why;
+    constexpr float kLagScript[] = {1500.0f, 0.0f, 400.0f, 200.0f};
+    const std::vector<float> cpu = RunScript(spade::compute::BackendKind::cpu, kLagScript, 0.0125f, 0.025f, 1000.0f);
+    const std::vector<float> gpu = RunScript(spade::compute::BackendKind::vulkan, kLagScript, 0.0125f, 0.025f, 1000.0f);
+    ASSERT_EQ(cpu.size(), 4u * std::size(kLagScript));
+    ASSERT_EQ(gpu.size(), cpu.size());
+    for (std::size_t k = 0; k < cpu.size(); ++k) {
+        const double band = 5.0e-10 + 5.0e-7 * std::fabs(static_cast<double>(cpu[k]));
+        EXPECT_NEAR(gpu[k], cpu[k], band) << "sample " << k;
+    }
+    // and the fall IS the slow one: the step down from the shaft speed after the first rise follows tau_down (25 ms), not tau (12.5 ms).
+    const double after_rise = static_cast<double>(cpu[0]);
+    EXPECT_NEAR(cpu[1 * kQuadrotorRotorCount], after_rise * std::exp(-0.001 / 0.025), 1e-3);
 }
