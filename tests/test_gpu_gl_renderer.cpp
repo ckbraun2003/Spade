@@ -5596,7 +5596,9 @@ TEST_F(GpuGlRenderer, APatternedQuadSeenObliquelyMatchesTheCpuWithinItsBandForEa
         // Measured on the RTX 3060 Ti: checker 4 and stripes 6 pixels over 2 levels (worst 212: the edge pixels), asphalt 15 and grass 16 (worst 4). A whole row of a 160 x 120 frame is over 100 pixels,
         // so a pattern shifted by a pixel would not pass.
         EXPECT_LE(band.over_two, 48u) << names[i] << ": a square's edge pixels, or a noise pixel a level past the band";
-        if (patterns[i].kind == PatternKind::asphalt || patterns[i].kind == PatternKind::grass) EXPECT_LE(band.worst, 6) << names[i] << " " << renderer_->renderer_name();
+        if (patterns[i].kind == PatternKind::asphalt || patterns[i].kind == PatternKind::grass) {
+            EXPECT_LE(band.worst, 6) << names[i] << " " << renderer_->renderer_name();
+        }
     }
 }
 
