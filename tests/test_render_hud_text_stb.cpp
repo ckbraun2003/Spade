@@ -67,8 +67,8 @@ void pad4(Bytes& b) {
     return g;
 }
 
-// A font of three glyphs: 0 the empty .notdef (advance 500), 1 a square (100,0)-(700,600), 2 a triangle (100,0),(400,600),(700,0), both advancing 800. Code points 32 to 126 map to the square but B (66),
-// which maps to the triangle.
+// A font of three glyphs: 0 the empty .notdef (advance 500), 1 a square (100,0)-(700,600), 2 a triangle (100,0),(400,600),(700,0), both advancing 800. Code points 33 to 126 map to the square but B (66), which
+// maps to the triangle; the space (32) maps to .notdef.
 [[nodiscard]] Bytes test_font() {
     const Bytes square = simple_glyph({{100, 0}, {100, 600}, {700, 600}, {700, 0}});
     const Bytes triangle = simple_glyph({{100, 0}, {400, 600}, {700, 0}});
@@ -130,7 +130,7 @@ void pad4(Bytes& b) {
     be16(cmap, 0u);
     be16(cmap, 32u);                   // first code
     be16(cmap, 95u);                   // 32 to 126
-    for (uint32_t c = 32; c <= 126; ++c) be16(cmap, c == 66u ? 2u : 1u);
+    for (uint32_t c = 32; c <= 126; ++c) be16(cmap, c == 32u ? 0u : (c == 66u ? 2u : 1u));
 
     struct Table {
         const char* tag;
@@ -237,7 +237,7 @@ TEST(RenderHudTextStb, TheBakedAtlasOfTheBuiltInFontHasTheDigestEveryLegMustRepr
     ASSERT_TRUE(baked.has_value()) << baked.error().context;
     // Recorded from the MSVC release build; the Docker gcc leg must give the same digest. A difference means the wrapper's libm replacement or the rasteriser's float arithmetic is not portable,
     // and the fallback is to bake once on the host and ship the atlas bytes (the design note's determinism section).
-    EXPECT_EQ(digest_of(**baked), "recorded-after-the-first-green-run");
+    EXPECT_EQ(digest_of(**baked), "5f0afc7700891030e0b659f2cbc006fa23415d7db221030c822b78155075f927");
 }
 
 TEST(RenderHudTextStb, ABakeIsRefusedByNameForBadBytesASizeOutOfRangeOrAnAtlasThatDoesNotFit) {
