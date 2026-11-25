@@ -73,6 +73,7 @@
 #include "render/hud.hpp"          // HudElement, RenderScene::hud
 #include "render/flow_lines.hpp"   // FlowPolyline, FlowPoints, RenderScene::flow_polylines
 #include "render/flow_field.hpp"   // FlowSurfaceColouring, RenderScene::flow_surface_colouring
+#include "render/surface_pattern.hpp"  // Material::pattern (O168)
 #include "render/planar_texture.hpp"  // PlanarTexture, RenderScene::planar_texture
 #include "render/shadow.hpp"   // ShadowMap (S7a Task R7) -- forward-declares RenderScene itself, no cycle
 #include "render/target.hpp"   // Aabb, kNoMaterial, kNoMesh (Task 0) -- do not redeclare
@@ -126,6 +127,9 @@ namespace spade::render {
 struct Material {
     glm::vec4 base_color{0.72f, 0.72f, 0.74f, 1.0f};
     uint32_t shading = 0;   // 0 = lambert, 1 = unlit, 2 = emissive
+    // O168: a procedural pattern (render/surface_pattern.hpp). A LAMBERT material that carries one is lit as a white material and takes its albedo from the pattern at each pixel's world point;
+    // unlit and emissive materials are left as they are. STUB until the rasters read it.
+    std::optional<SurfacePattern> pattern{};  // a default member initializer, so a designated Material{.base_color = ..., .shading = ...} is not a gcc missing-initializer error
 };
 
 struct Lighting {

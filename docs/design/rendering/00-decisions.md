@@ -12,7 +12,7 @@
 | `RS3` | **Three geometry paths: tessellated unions, CSG subtrees ray-marched per pixel within their bounds, and glTF, plus ray-march truth. The CSG mesh is kept, at fixed resolution, for wireframe and shadow casting only.** Replaces the 2026-09-17 wording, "Three geometry paths (tessellated unions, CSG meshed at load, glTF) plus ray-march truth; fixed resolution tables" (B2) | 2026-09-17; replacement signed 2026-10-05 (user, via lead) | live: the CPU raster marches CSG since `d895c32`, GL since `fa3a8f3`; the mesh stays at B1's resolution (Q2, `0740b34`) | 03 §3; `plans/2026-10-04-b2-raymarched-csg-plan.md` |
 | `RS4` | The ray-marched image is the collision field; raster silhouettes must agree within measured, pinned bands | 2026-09-17 | live; no bands on Spade's own worlds yet | 03 §4 |
 | `RS5` | World schema v2 adds `materials`, `lighting`, `props` (render-only) | 2026-09-17 | live; **split**: Core owns the format, Rendering owns the meaning | 03 §5 |
-| `RS6` | Material = RGBA + {lambert, unlit, emissive}; one sun, ambient, sky gradient; no textures, PBR or post-processing | 2026-09-17 | live; the camera sensor may texture, see `RND-13` | 03 §6 |
+| `RS6` | Material = RGBA + {lambert, unlit, emissive}; one sun, ambient, sky gradient; no textures, PBR or post-processing | 2026-09-17 | live; the camera sensor may texture, see `RND-13`. **Amended 2026-11-24 (Cameron's O168, "Patterns, after pressure fixes"): procedural patterns (checker, stripes, asphalt, grass: functions of position, `render/surface_pattern.hpp`) are allowed in the viewport and both rasters; image textures are not** | 03 §6 |
 | `RS6a` | One orthographic sun shadow map, fitted to the scene bounds, baked at load | 2026-09-17 | live | 03 §6 |
 | `RS7` | glTF meshes are render-only; the caller resolves asset IDs; a miss draws a fallback marker and warns once | 2026-09-17 | live (the resolver itself is KAT-side) | 03 §7 |
 | `RS8` | Kit-of-parts content in three lanes (SDF prefabs, procedural glTF, authored with provenance) | 2026-09-17 | live, KAT-side; Spade's own content is `../backlog.md` | 03 §8 |
@@ -25,7 +25,7 @@
 | `RS12` | Visualisation checkpoints CK-1 to CK-4 | 2026-09-17 | historical; CK-4's "v1 deleted" is dead text | 03 §11 |
 | `RS13` | Verification: byte-exact frame goldens, `RS4`, cadence invariance, tessellation and CSG goldens, bench | 2026-09-17 | live (`03-verification.md`); cadence invariance not tested in this repo | 03 §12 |
 | `RS14` | The register of amendments the program owes | 2026-09-17 | historical | 03 §13 |
-| `RS15` | Out of scope: Vulkan render backend, ImGui HUD and builder, camera sensors, textures/PBR/post-processing, mesh colliders, movers, editor placement, LOD | 2026-09-17 | partly superseded by the engine model (techniques, cameras as sensors); **the post-processing exclusion stands**; textures for the camera sensor: `RND-13` | 03 §14 |
+| `RS15` | Out of scope: Vulkan render backend, ImGui HUD and builder, camera sensors, textures/PBR/post-processing, mesh colliders, movers, editor placement, LOD | 2026-09-17 | partly superseded by the engine model (techniques, cameras as sensors); **the post-processing exclusion stands**; textures for the camera sensor: `RND-13`; procedural surface patterns in the rasters: `RS6` (2026-11-24) | 03 §14 |
 
 ## `SR` — rulings of the S7a render program
 

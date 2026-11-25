@@ -291,6 +291,8 @@ add_executable(spade_tests
     test_render_see_through.cpp
     test_shadow_focus_fit.cpp
     test_render_terrain.cpp
+    test_render_surface_pattern.cpp
+    test_render_pattern_cpu.cpp
     test_render_planar_texture.cpp
     test_render_flow_feed.cpp
     test_render_flow_field.cpp
@@ -778,6 +780,11 @@ if(SPADE_RENDER_GL AND TARGET glfw)
     target_sources(spade_tests PRIVATE test_gpu_gl_renderer.cpp test_gpu_csg_upload_cost.cpp test_gpu_blowup_field.cpp)
     target_link_libraries(spade_tests PRIVATE spade::render_gl glfw glad)
     target_compile_definitions(spade_tests PRIVATE GLFW_INCLUDE_NONE)
+endif()
+
+# O168 stage 3: the surface pattern's GLSL held to the CPU module by a compute pass on the same GL context rules (suite GpuPatternGlsl, label gpu).
+if(SPADE_RENDER_GL AND TARGET glfw)
+    target_sources(spade_tests PRIVATE test_gpu_pattern_glsl.cpp)
 endif()
 
 # spade_fp_strict (plain link, not BUILD_LOCAL_INTERFACE -- spade_tests is an

@@ -18,7 +18,7 @@ struct SurfacePattern {
     float scale_m = 1.0f;           // the feature size: a checker square, a stripe's width, a noise cell
     float contrast = 1.0f;          // 0..1: how far the mix goes from colour_a toward colour_b (noise kinds)
     uint32_t seed = 0;              // the pattern's own hash seed: the same seed, the same surface
-    uint8_t axis = 0;               // stripes only: 0 x, 1 y, 2 z, the axis the stripes run ALONG
+    uint8_t axis = 0;               // 0 x, 1 y, 2 z. stripes: the axis the colour ALTERNATES along (the first draft said "run along" and "across": ALTERNATES ALONG is the one that is unambiguous). grass: the axis the blades are stretched along
 };
 // The albedo of a surface point: `position` is the point in the pattern's own space (see "Space"), `footprint_m` the world size of one pixel there (0: no filtering).
 [[nodiscard]] glm::vec3 pattern_albedo(const SurfacePattern& p, const glm::vec3& position, float footprint_m);
@@ -28,7 +28,8 @@ struct SurfacePattern {
 - **stripes**: the parity of `floor(c/s)`, c the coordinate across `axis`; kerb red and white is one stripes pattern.
 - **asphalt**: value noise at three octaves (cell `s`, `s/2`, `s/4`) on an integer lattice, plus a speckle of 1 mm grains: all hashed from `seed` and the lattice cell, `colour_a` the dark base, `colour_b` the light aggregate, `contrast` the mix depth.
 - **grass**: the same noise, stretched 4:1 along one direction at the finest octave, on greens.
-- **Hash and noise**: one 32-bit integer hash (PCG-style, no multiplication overflow dependence beyond unsigned wrap), the lattice corners' values in fixed point, interpolated with an integer smoothstep. A float enters only as `floor(position/s)` and a fraction in `[0, 1)`; both are the same operations on both sides.
+- **Hash and noise**: one 32-bit integer hash (PCG-style, no multiplication overflow dependence beyond unsigned wrap), the lattice corners' values in fixed point, interpolated with an integer smoothstep. A float enters only as `floor(position * (1/s))` and the exact fraction `u - floor(u)` (times 4096, truncated: a 12-bit `t`); both are the same operations on both sides. The reciprocal `1/s` is computed once and multiplied, never divided per pixel, because GLSL does not promise an exactly rounded divide.
+  - **Smoothstep, as built (2026-11-24):** `u = t (3T - 2t) / T`, then `smooth = u t / T`, with `T = 4096` and integer shifts (`>> 12`), all unsigned. The first form here, `(t*t >> 12) * (3T - 2t) >> 12`, truncated `t*t` before the multiply and was NOT monotone (the test found 1004 after 1005 at neighbouring `t`); the new form is nondecreasing by construction (`u` is, and so is its product with `t`), and has the same values at the key points (0, 1024 -> 640, 2048, 3072 -> 3456, 4096). The lerp is `(a (T - s) + b s) >> 12` on unsigned 16-bit values, so no signed shift is involved on either side.
 - **Filtering (the aliasing a plane to the horizon would show)**: when a feature is smaller than the pixel footprint, the pattern blends toward its own mean colour, linearly from `feature = footprint` (full pattern) to `feature = footprint / 2` (the mean), per octave. That is the analytic version of a mip chain, needs no storage, and is a function of the footprint alone: the rasters compute the footprint from depth and the projection and hand it in.
 
 ## Space (what "position" is)

@@ -5759,6 +5759,76 @@ TEST_F(GpuGlRenderer, ATexturedTerrainDrawsItsImageNorthUpOnGl) {
     EXPECT_TRUE(se[0] > 120 && se[1] > 120 && se[2] < 40) << "south-east: yellow";
 }
 
+// Procedural surface patterns (O168 stage 3), on GL as on the CPU (tests/test_render_pattern_cpu.cpp is the CPU's, tests/test_gpu_pattern_glsl.cpp holds the GLSL to the module): a lambert
+// material that carries a pattern is lit as a white material and takes its albedo from the pattern at each pixel's world point, the pixel's world size the footprint.
+namespace pattern_gl {
+
+[[nodiscard]] RenderScene quad(const std::optional<spade::render::SurfacePattern>& pattern, uint32_t shading = 0u) {
+    RenderScene scene = planar::quad_scene(100.0f, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), false);
+    scene.materials[0].pattern = pattern;
+    scene.materials[0].shading = shading;
+    return scene;
+}
+
+}  // namespace pattern_gl
+
+TEST_F(GpuGlRenderer, APatternedQuadSeenObliquelyMatchesTheCpuWithinItsBandForEachKind) {
+    using spade::render::PatternKind;
+    using spade::render::SurfacePattern;
+    const std::vector<SurfacePattern> patterns = {
+        SurfacePattern{.kind = PatternKind::checker, .colour_a = {0.9f, 0.8f, 0.1f}, .colour_b = {0.1f, 0.2f, 0.7f}, .scale_m = 4.0f},
+        SurfacePattern{.kind = PatternKind::stripes, .colour_a = {0.1f, 0.1f, 0.1f}, .colour_b = {0.9f, 0.85f, 0.8f}, .scale_m = 2.5f, .axis = 0},
+        SurfacePattern{.kind = PatternKind::asphalt, .colour_a = {0.1f, 0.1f, 0.11f}, .colour_b = {0.5f, 0.48f, 0.45f}, .scale_m = 1.5f, .contrast = 0.8f, .seed = 7u},
+        SurfacePattern{.kind = PatternKind::grass, .colour_a = {0.1f, 0.3f, 0.05f}, .colour_b = {0.5f, 0.75f, 0.2f}, .scale_m = 2.0f, .contrast = 0.9f, .seed = 3u, .axis = 2},
+    };
+    const char* names[] = {"checker", "stripes", "asphalt", "grass"};
+    const RenderScene plain = pattern_gl::quad(std::nullopt);
+    const std::vector<uint8_t> plain_cpu = cpu_rgba(plain, planar::oblique(), comparable_options());
+    for (size_t i = 0; i < patterns.size(); ++i) {
+        const RenderScene scene = pattern_gl::quad(patterns[i]);
+        const std::vector<uint8_t> gl = draw_and_read(scene, comparable_options(), planar::oblique());
+        const std::vector<uint8_t> cpu = cpu_rgba(scene, planar::oblique(), comparable_options());
+        ASSERT_EQ(gl.size(), kPixels * 4u) << names[i];
+        EXPECT_GT(channel_diff(cpu, plain_cpu).differing, kPixels / 10u) << names[i] << ": the pattern is in the CPU frame at all";
+        EXPECT_GT(channel_diff(gl, draw_and_read(plain, comparable_options(), planar::oblique())).differing, kPixels / 10u) << names[i] << ": and in the GL frame";
+        const ChannelDiff band = channel_diff(cpu, gl);
+        GTEST_LOG_(INFO) << names[i] << " on " << renderer_->renderer_name() << ": worst " << band.worst << " levels, " << band.differing << " pixels differ, " << band.over_two << " by more than 2";
+        // The shader's pattern is the CPU's to the level (tests/test_gpu_pattern_glsl.cpp); here the two rasterisers hand it a world point that differs in the last float places (the GPU interpolates
+        // the position in its own order). A checker or stripe edge pixel can fall either side of an edge: one whole contrast step, so only the count of such pixels is bounded. The noise kinds are
+        // smooth, so their worst is a few levels.
+        // Measured on the RTX 3060 Ti: checker 4 and stripes 6 pixels over 2 levels (worst 212: the edge pixels), asphalt 15 and grass 16 (worst 4). A whole row of a 160 x 120 frame is over 100 pixels,
+        // so a pattern shifted by a pixel would not pass.
+        EXPECT_LE(band.over_two, 48u) << names[i] << ": a square's edge pixels, or a noise pixel a level past the band";
+        if (patterns[i].kind == PatternKind::asphalt || patterns[i].kind == PatternKind::grass) {
+            EXPECT_LE(band.worst, 6) << names[i] << " " << renderer_->renderer_name();
+        }
+    }
+}
+
+TEST_F(GpuGlRenderer, ANoPatternAKindNoneAndAnUnlitOrEmissiveMaterialDrawTheSameFrameOnGl) {
+    using spade::render::PatternKind;
+    using spade::render::SurfacePattern;
+    const SurfacePattern checker{.kind = PatternKind::checker, .colour_a = {0.9f, 0.8f, 0.1f}, .colour_b = {0.1f, 0.2f, 0.7f}, .scale_m = 4.0f};
+    const std::vector<uint8_t> plain = draw_and_read(pattern_gl::quad(std::nullopt), comparable_options(), planar::oblique());
+    EXPECT_EQ(count_differing(plain, draw_and_read(pattern_gl::quad(SurfacePattern{.kind = PatternKind::none}), comparable_options(), planar::oblique())), 0u) << "kind none";
+    for (const uint32_t shading : {1u, 2u}) {
+        EXPECT_EQ(count_differing(draw_and_read(pattern_gl::quad(std::nullopt, shading), comparable_options(), planar::oblique()),
+                                  draw_and_read(pattern_gl::quad(checker, shading), comparable_options(), planar::oblique())),
+                  0u)
+            << "shading " << shading << ": unlit and emissive materials keep their colour";
+    }
+}
+
+TEST_F(GpuGlRenderer, APatternThatCannotBeDrawnIsRefusedByNameAtUploadOnGl) {
+    using spade::render::PatternKind;
+    using spade::render::SurfacePattern;
+    const RenderScene scene = pattern_gl::quad(SurfacePattern{.kind = PatternKind::checker, .scale_m = 0.0f});
+    const auto uploaded = renderer_->upload_scene(scene);
+    ASSERT_FALSE(uploaded.has_value());
+    EXPECT_NE(uploaded.error().context.find("surface pattern"), std::string::npos) << uploaded.error().context;
+    EXPECT_NE(uploaded.error().context.find("scale_m"), std::string::npos) << uploaded.error().context;
+}
+
 // A flat-coloured terrain with a slope under it (heights vary, so the shading does), used by both pins below. `set_flat` asks for the flat colour wherever the spec has the flag (a spec before the
 // planar texture has none and is flat already), so the same text pins the frame before and after the texture was added.
 namespace flat_pin {
