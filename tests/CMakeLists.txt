@@ -151,6 +151,7 @@ add_executable(spade_tests
     test_gpu_airflow_d1_acceptance.cpp
     test_dryden.cpp
     test_rotor.cpp
+    test_spawn_overrides.cpp
     test_rotor_wake.cpp
     test_motor.cpp
     test_blowup_viz.cpp
