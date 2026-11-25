@@ -152,6 +152,7 @@ add_executable(spade_tests
     test_rotor.cpp
     test_rotor_wake.cpp
     test_motor.cpp
+    test_blowup_viz.cpp
     test_rotor_frequencies.cpp
     test_battery.cpp
     test_propeller.cpp
