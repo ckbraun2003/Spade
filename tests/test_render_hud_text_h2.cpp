@@ -371,7 +371,8 @@ TEST(RenderHudText, ARunThatCannotBeDrawnIsRefusedByNameBeforeAnyPixelIsWritten)
     }
     {  // too many glyphs
         GlyphRun run = layout_hud_text(test_font(), "A");
-        run.quads.assign(spade::render::kMaxGlyphsPerRun + 1u, run.quads[0]);
+        const spade::render::GlyphQuad one = run.quads[0];  // a copy: assign(n, run.quads[0]) would hand the vector a reference into itself, which the standard leaves undefined and MSVC's debug checks stop on
+        run.quads.assign(spade::render::kMaxGlyphsPerRun + 1u, one);
         const std::string why = refusal(with_shape(text_shape(run)));
         EXPECT_NE(why.find("glyph"), std::string::npos) << why;
     }
