@@ -83,11 +83,26 @@ TEST(SpawnOverrides, EveryFieldAtItsLimitsIsAccepted) {
     o.tau_down = 0.0f;
     o.drag_coeffs = glm::vec3(0.0f);
     EXPECT_TRUE(validate_vehicle_spawn_overrides(o).has_value());
-    o.command_delay_ticks = spade::vehicles::kMaxCommandDelayTicks;
+    o.command_delay_ticks = 0u;  // the delay ring is not built yet (slice 1b): only 0 is accepted, see the test below
     o.tau_up = spade::vehicles::kMaxRotorTauS;
     o.tau_down = spade::vehicles::kMaxRotorTauS;
     o.drag_coeffs = glm::vec3(1000.0f);
     EXPECT_TRUE(validate_vehicle_spawn_overrides(o).has_value());
+}
+
+// SLICE 1a: the delay ring does not exist yet, so a delay above 0 is refused by name rather than accepted and ignored. Unset and 0 are accepted.
+// Slice 1b builds the ring and turns this into the ring's own bound (kMaxCommandDelayTicks).
+TEST(SpawnOverrides, ADelayAboveZeroIsRefusedByNameUntilTheRingLands) {
+    for (const uint32_t ticks : {1u, 10u, spade::vehicles::kMaxCommandDelayTicks}) {
+        VehicleSpawnOverrides o;
+        o.command_delay_ticks = ticks;
+        const auto r = validate_vehicle_spawn_overrides(o);
+        EXPECT_EQ(RefusedField(r), "command_delay_ticks") << ticks;
+        if (!r) EXPECT_NE(r.error().context.find("not supported until the delay ring lands"), std::string::npos) << r.error().context;
+    }
+    VehicleSpawnOverrides zero;
+    zero.command_delay_ticks = 0u;
+    EXPECT_TRUE(validate_vehicle_spawn_overrides(zero).has_value());
 }
 
 TEST(SpawnOverrides, ADelayBeyondTheRingIsRefusedByName) {
