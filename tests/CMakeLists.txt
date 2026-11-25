@@ -355,6 +355,17 @@ add_executable(spade_tests
     test_installed_layout.cpp
     test_sensor_profiles.cpp
     test_openframe5f_build_table.cpp
+    test_flow_movie_blowup.cpp
+    test_flow_movie_blowup_adapter.cpp
+    test_flow_movie_blowup_clock.cpp
+    test_flow_movie_blowup_frames.cpp
+    test_flow_movie_blowup_paths.cpp
+    test_flow_movie_blowup_view.cpp
+    test_flow_movie_blowup_card.cpp
+    test_flow_movie_blowup_captions.cpp
+    test_flow_movie_blowup_alias.cpp
+    test_flow_movie_blowup_look.cpp
+    test_flow_movie_blowup_chunks.cpp
     test_flow_movie_particles.cpp
     test_flow_movie_stream.cpp
     test_flow_movie_box_down.cpp
@@ -759,7 +770,7 @@ endif()
 # <GL/gl.h> beside it. glad is linked here, not through render_gl: the test
 # calls GL itself, and render_gl keeps its own private function table.
 if(SPADE_RENDER_GL AND TARGET glfw)
-    target_sources(spade_tests PRIVATE test_gpu_gl_renderer.cpp test_gpu_csg_upload_cost.cpp)
+    target_sources(spade_tests PRIVATE test_gpu_gl_renderer.cpp test_gpu_csg_upload_cost.cpp test_gpu_blowup_field.cpp)
     target_link_libraries(spade_tests PRIVATE spade::render_gl glfw glad)
     target_compile_definitions(spade_tests PRIVATE GLFW_INCLUDE_NONE)
 endif()

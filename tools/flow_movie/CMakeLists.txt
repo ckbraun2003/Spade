@@ -55,6 +55,29 @@ if(TARGET spade_airflow_runner)
     target_compile_definitions(flow_movie PRIVATE SPADE_FLOW_MOVIE_GPU=1)
 endif()
 
+# spade_blowup_film (O186): the blow-up scaling illustration's film. It shares the recorder (the GL stage and the burnt-in captions) and the views, and draws the field of
+# tools/blowup_viz one frame at a time; it solves nothing and reads no cache.
+add_executable(spade_blowup_film
+    blowup_film_main.cpp
+    blowup_adapter.hpp
+    blowup_card.hpp
+    blowup_captions.hpp
+    blowup_clock.hpp
+    blowup_field.hpp
+    blowup_frames.hpp
+    blowup_gpu.hpp
+    recorder.hpp
+    recorder.cpp
+    views.hpp
+    views.cpp)
+target_compile_features(spade_blowup_film PRIVATE cxx_std_23)
+target_link_libraries(spade_blowup_film PRIVATE
+    spade::core spade::render spade::render_gl glfw glad)
+target_compile_definitions(spade_blowup_film PRIVATE GLFW_INCLUDE_NONE)
+if(WIN32)
+    target_compile_definitions(spade_blowup_film PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
 # The smoke test: two frames of a small case through GL, ffmpeg and the
 # captions, at 640x360. A box with no display or no ffmpeg skips (77).
 add_test(NAME GpuFlowMovie.SmokeRendersTwoFrames

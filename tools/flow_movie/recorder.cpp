@@ -133,6 +133,7 @@ void record_glfw_error(int code, const char* description) {
            "MarginL, MarginR, MarginV, Encoding\n"
            "Style: Body,Segoe UI,30,&H00F0F0F0,&H00F0F0F0,&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,2,1,7,40,40,"
            "30,1\n"
+           "Style: Card,Segoe UI,48,&H00F0F0F0,&H00F0F0F0,&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,2,1,7,40,40,30,1\n"
            "Style: Title,Segoe UI Semibold,42,&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,2,"
            "1,7,40,40,30,1\n\n[Events]\n"
            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
@@ -151,6 +152,7 @@ void record_glfw_error(int code, const char* description) {
         const int x = 40;
         const int y = row >= 0 ? 30 + (row == 0 ? 0 : 62 + 42 * (row - 1))
                                : kCanvasHeight - 30 - 42 * (-row - 1);
+        const int card_y = 40 + 66 * row;  // a large (card) row
         const char* anchor = row >= 0 ? "\\an7" : "\\an1";
         std::size_t k = 0;
         while (k < frames.size()) {
@@ -159,13 +161,13 @@ void record_glfw_error(int code, const char* description) {
             while (end < frames.size()) {
                 const Caption* d = text_at(end, row);
                 const bool same = (c == nullptr && d == nullptr) ||
-                                  (c != nullptr && d != nullptr && c->text == d->text && c->title == d->title);
+                                  (c != nullptr && d != nullptr && c->text == d->text && c->title == d->title && c->large == d->large);
                 if (!same) break;
                 ++end;
             }
             if (c != nullptr && !c->text.empty()) {
                 out << "Dialogue: 0," << ass_time(cs(k)) << ',' << ass_time(cs(end)) << ','
-                    << (c->title ? "Title" : "Body") << ",,0,0,0,,{" << anchor << "\\pos(" << x << ',' << y << ")}"
+                    << (c->large ? "Card" : c->title ? "Title" : "Body") << ",,0,0,0,,{" << anchor << "\\pos(" << x << ',' << (c->large ? card_y : y) << ")}"
                     << ass_text(c->text) << '\n';
             }
             k = end;
