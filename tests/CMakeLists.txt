@@ -761,6 +761,11 @@ if(SPADE_RENDER_GL AND TARGET glfw)
     target_compile_definitions(spade_tests PRIVATE GLFW_INCLUDE_NONE)
 endif()
 
+# O168 stage 3: the surface pattern's GLSL held to the CPU module by a compute pass on the same GL context rules (suite GpuPatternGlsl, label gpu).
+if(SPADE_RENDER_GL AND TARGET glfw)
+    target_sources(spade_tests PRIVATE test_gpu_pattern_glsl.cpp)
+endif()
+
 # spade_fp_strict (plain link, not BUILD_LOCAL_INTERFACE -- spade_tests is an
 # executable, not an installed/exported target, so there is no export-set
 # concern to guard against): test TUs re-derive reference arithmetic of their
