@@ -287,6 +287,7 @@ add_executable(spade_tests
     test_render_sprites_s3.cpp
     test_render_hud_h1.cpp
     test_render_layers_h4.cpp
+    test_render_hud_h3.cpp
     test_render_hud_text_h2.cpp
     test_vendor_stb_truetype.cpp
     test_render_hud_text_stb.cpp
