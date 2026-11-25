@@ -7,6 +7,7 @@
 #include <string>
 
 #include "core/fp32_math.hpp"
+#include "render/layer_gate.hpp"
 
 namespace spade::render {
 namespace {
@@ -22,6 +23,7 @@ using Code = spade::Code;
 }  // namespace
 
 Result<void> validate_sprite(const WorldSprite& sprite) {
+    if (const std::string why = layer_refusal(sprite.layer); !why.empty()) return refuse("layer: " + why);  // H4: the context after "sprites[i]."
     if (!std::isfinite(sprite.anchor.x) || !std::isfinite(sprite.anchor.y) || !std::isfinite(sprite.anchor.z)) {
         return refuse("anchor is not finite");
     }

@@ -63,6 +63,9 @@ struct WorldSprite {
     // proj(anchor)) < visible_max_span_px; if either point does not project it does not draw. KAT's drone disc: 0.162 m and 12 px.
     float visible_half_m = 0.0f;
     float visible_max_span_px = 0.0f;        // 0 = always
+    // H4: the layer gate, the same rule as FlowPolyline::layer (unset always draws; 1 to 31 draws iff that bit of RenderOptions::layer_mask is set; 0 and 32 or more are refused by name).
+    // STUB (RED): nothing reads it yet.
+    std::optional<uint8_t> layer{};
 };
 
 inline constexpr size_t kMaxSprites = 65536;           // per scene

@@ -75,6 +75,7 @@ typedef void(APIENTRYP SpadePfnGlMaxShaderCompilerThreads)(GLuint count);
 #include "core/error.hpp"
 #include "render/raster_cpu.hpp"  // overlay_geometry(), kOverlayDepthBias
 #include "render/segmentation.hpp"  // segment_colour(), item_segment_colour()
+#include "render/layer_gate.hpp"  // layer_drawn (H4)
 #include "render/raymarch.hpp"    // kRaymarchMaxSteps, kRaymarchSurfaceEpsilon
 #include "render/shadow.hpp"      // kNoOccluder, kShadowDepthBias
 #include "world/sdf.hpp"          // SdfNode, SdfTransform, kMaxSdfDepth
@@ -3265,6 +3266,9 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     if (Result<void> valid = render::validate_flow_line_budget(scene.flow_polylines); !valid) {
         return std::unexpected(Error{valid.error().code, "GlRenderer::draw: " + valid.error().context});
     }
+    if (Result<void> valid = render::validate_flow_polyline_layers(scene.flow_polylines); !valid) {
+        return std::unexpected(Error{valid.error().code, "GlRenderer::draw: " + valid.error().context});
+    }
     for (size_t i = 0; i < scene.flow_polylines.size(); ++i) {
         if (Result<void> valid = render::validate_flow_line_draw(scene.flow_polylines[i], scene.flow_line_style, options.ui_scale); !valid) {
             return std::unexpected(Error{valid.error().code, "GlRenderer::draw: flow polyline " + std::to_string(i) +
@@ -4250,7 +4254,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
         bool any_untested = false;
         for (const render::FlowPolyline& line : scene.flow_polylines) {
             if (!styled(line)) continue;
-            if (((line.slots >> options.slot) & 1u) == 0u) continue;  // not drawn in this slot
+            if (((line.slots >> options.slot) & 1u) == 0u || !render::layer_drawn(line.layer, options.layer_mask)) continue;  // not drawn in this slot, or its layer is masked (H4)
             const float line_width = render::effective_width_px(line, scene.flow_line_style) * options.ui_scale;
             const size_t n = line.points.size();
             const bool flat_cap = line.cap == render::LineCap::flat;
@@ -4339,7 +4343,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
         };
         for (const render::FlowPolyline& line : scene.flow_polylines) {
             if (styled(line)) continue;
-            if (((line.slots >> options.slot) & 1u) == 0u) continue;
+            if (((line.slots >> options.slot) & 1u) == 0u || !render::layer_drawn(line.layer, options.layer_mask)) continue;
             for (size_t i = 0; i + 1u < line.points.size(); ++i) {
                 const glm::vec3 c = 0.5f * (line.colours[i] + line.colours[i + 1u]);
                 push(line.points[i], c);

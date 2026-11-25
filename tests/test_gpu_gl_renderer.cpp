@@ -4991,6 +4991,59 @@ TEST_F(GpuGlRenderer, ASpriteThatCannotBeDrawnIsRefusedByName) {
 // overlays, so the two agree up to the ground underneath and one level of rounding where a translucent shape covers a pixel. A translucent rounded plate with a
 // hairline, a circle, ticks along a segment and around an arc, a polyline, at four anchors and a ui_scale of 1.5; then the layer mask: an element on a layer the
 // mask clears draws nothing, byte for byte the frame without the list; and an element that cannot be drawn is refused by name.
+// H4: the layer gate on world polylines and sprites, on GL as on the CPU (tests/test_render_layers_h4.cpp is the CPU's). One scene with polylines and sprites on layers 1 to 4 and some
+// unset, drawn with layers 2 and 4 hidden: each renderer's frame is its frame of the scene without the hidden items (byte for byte, the gate itself), and GL's matches the CPU's
+// inside the same band the ground alone has (no new band).
+TEST_F(GpuGlRenderer, TheLayerMaskGatesWorldPolylinesAndSpritesOnGlAsOnTheCpu) {
+    using namespace spade::render;
+    const SpriteColour crash{0xE2, 0x6E, 0x73, 255}, lap{0x5B, 0xBB, 0x86, 255}, limit{0xE8, 0xA3, 0x3D, 255};
+    const auto line = [](float y, glm::vec3 colour, std::optional<uint8_t> layer) {
+        FlowPolyline p;
+        for (int i = 0; i <= 20; ++i) {
+            p.points.push_back(glm::vec3(-1.5f + 0.15f * static_cast<float>(i), y, -0.4f));
+            p.colours.push_back(colour);
+        }
+        p.layer = layer;
+        return p;
+    };
+    const auto mark = [&](MarkKind kind, double x, SpriteColour colour, std::optional<uint8_t> layer) {
+        WorldSprite w = make_mark(kind, glm::dvec3(x, 0.9, -0.4), colour);
+        w.layer = layer;
+        return w;
+    };
+    RenderScene scene = make_ground_scene();
+    scene.flow_polylines = {line(0.3f, glm::vec3(1.0f, 0.2f, 0.2f), uint8_t{1}), line(0.45f, glm::vec3(0.2f, 1.0f, 0.2f), uint8_t{2}), line(0.6f, glm::vec3(0.3f, 0.5f, 1.0f), uint8_t{4}),
+                            line(0.75f, glm::vec3(1.0f, 1.0f, 0.2f), std::nullopt)};
+    scene.sprites = {mark(MarkKind::crash, -1.2, crash, uint8_t{1}), mark(MarkKind::lap, -0.4, lap, uint8_t{2}), mark(MarkKind::time_limit, 0.4, limit, uint8_t{4}),
+                     mark(MarkKind::crash, 1.2, crash, std::nullopt)};
+    RenderScene kept = scene;  // the same scene without the items on the hidden layers 2 and 4
+    kept.flow_polylines = {scene.flow_polylines[0], scene.flow_polylines[3]};
+    kept.sprites = {scene.sprites[0], scene.sprites[3]};
+    RenderOptions options = comparable_options();
+    options.layer_mask = 0xFFFFFFFFu & ~(1u << 2u) & ~(1u << 4u);
+    RenderOptions all = comparable_options();
+    const Camera camera = camera_over_ground();
+    const std::vector<uint8_t> cpu_masked = cpu_rgba(scene, camera, options);
+    const std::vector<uint8_t> cpu_kept = cpu_rgba(kept, camera, all);
+    const std::vector<uint8_t> cpu_full = cpu_rgba(scene, camera, all);
+    const std::vector<uint8_t> gl_masked = draw_and_read(scene, options, camera);
+    const std::vector<uint8_t> gl_kept = draw_and_read(kept, all, camera);
+    const std::vector<uint8_t> gl_full = draw_and_read(scene, all, camera);
+    ASSERT_EQ(gl_masked.size(), kPixels * 4u);
+    ASSERT_GT(count_differing(cpu_full, cpu_kept), 100u) << "the hidden items reach the frame (CPU)";
+    ASSERT_GT(count_differing(gl_full, gl_kept), 100u) << "and GL's";
+    EXPECT_EQ(count_differing(cpu_masked, cpu_kept), 0u) << "CPU: the masked frame is the frame without the hidden items";
+    EXPECT_EQ(count_differing(gl_masked, gl_kept), 0u) << "GL: the masked frame is the frame without the hidden items";
+    const ChannelDiff base = channel_diff(cpu_kept, gl_kept);
+    const ChannelDiff d = channel_diff(cpu_masked, gl_masked);
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    GTEST_LOG_(INFO) << "layered scene, layers 2 and 4 hidden: worst " << d.worst << " levels (the same scene without them " << base.worst << "), " << d.over_two << " over two (" << base.over_two << "), "
+                     << d.differing << " pixels differ (" << base.differing << ") on " << device;
+    EXPECT_LE(d.worst, base.worst) << device;
+    EXPECT_LE(d.over_two, base.over_two) << device;
+    EXPECT_LE(d.differing, base.differing) << device;
+}
+
 TEST_F(GpuGlRenderer, HudMatchesTheCpuReferenceWithinOneLevelOfRoundingAndTheLayerMaskHidesIt) {
     using namespace spade::render;
     RenderScene scene = make_ground_scene();

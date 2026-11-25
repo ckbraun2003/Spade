@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -168,6 +169,9 @@ struct FlowPolyline {
     // The slots this polyline is drawn in: it draws iff (slots >> RenderOptions::slot) & 1. Every slot by default. One scene can then hold lines for
     // several cameras (a view's own overlays) and each render picks its own. Applies to the one-pixel line too.
     uint32_t slots = 0xFFFFFFFFu;
+    // H4: the layer gate. Unset: always drawn, whatever RenderOptions::layer_mask is. Set (1 to 31): drawn iff bit `layer` of the mask is set (bit 0 is the ground grid's, so
+    // 0 is refused, and so is 32 or more, by name). An item draws iff its slot bit AND this rule pass. STUB (RED): nothing reads it yet.
+    std::optional<uint8_t> layer{};
 };
 
 struct FlowPoints {
@@ -226,6 +230,10 @@ struct FlowLineStyle {
 // One scene's polylines together: at most kMaxFlowLineVertices points, else invalid_argument,
 // "flow lines: <n> vertices exceed the 262144 one scene draws; draw fewer or shorter lines".
 [[nodiscard]] Result<void> validate_flow_line_budget(std::span<const FlowPolyline> lines);
+
+// H4: every polyline's layer, hidden or not (a mask changes what draws, never what is accepted), the first bad one named by its index:
+// invalid_argument, "flow_polylines[i].layer: 0 is the ground grid's; use 1 to 31 or leave it unset" (or "32 is above 31; ..."). The same words from both renderers.
+[[nodiscard]] Result<void> validate_flow_polyline_layers(std::span<const FlowPolyline> lines);
 
 // Why the CPU renderer cannot draw these lines: additive blending is GL's alone (per-point alpha is drawn by both since D182 S1). "" when it can.
 [[nodiscard]] std::string flow_lines_gl_only_reason(std::span<const FlowPolyline> lines, const FlowLineStyle& style);

@@ -7,6 +7,7 @@
 
 #include "core/fp32_math.hpp"
 #include "render/flow_sample.hpp"
+#include "render/layer_gate.hpp"
 
 namespace spade::render {
 namespace {
@@ -377,6 +378,14 @@ std::string flow_lines_gl_only_reason(std::span<const FlowPolyline> lines, const
         return "flow lines: additive blending is drawn by the GL backend only; the CPU renderer refuses it";
     }
     (void)lines;  // per-point alpha is drawn by both backends now (D182 S1)
+    return {};
+}
+
+Result<void> validate_flow_polyline_layers(std::span<const FlowPolyline> lines) {
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::string why = layer_refusal(lines[i].layer);
+        if (!why.empty()) return std::unexpected(Error{Code::invalid_argument, "flow_polylines[" + std::to_string(i) + "].layer: " + why});
+    }
     return {};
 }
 
