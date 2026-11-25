@@ -23,6 +23,11 @@ Result<void> validate_vehicle_spawn_overrides(const VehicleSpawnOverrides& overr
     if (overrides.command_delay_ticks.has_value() && *overrides.command_delay_ticks > kMaxCommandDelayTicks) {
         return std::unexpected(refused("command_delay_ticks", "ticks must be at most " + std::to_string(kMaxCommandDelayTicks)));
     }
+    // SLICE 1a: the delay ring is not built yet, so a delay above 0 would be accepted and ignored. Refuse it by name until slice 1b lands the ring
+    // (the validator is what spawn and an adapter's amend both call, so both refuse alike).
+    if (overrides.command_delay_ticks.has_value() && *overrides.command_delay_ticks > 0u) {
+        return std::unexpected(refused("command_delay_ticks", "not supported until the delay ring lands"));
+    }
     if (overrides.tau_up.has_value() && !time_constant_ok(*overrides.tau_up)) {
         return std::unexpected(refused("tau_up", "must be finite and in [0, 10] s"));
     }
