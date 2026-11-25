@@ -260,10 +260,10 @@ TEST(FlowMovieBlowupCard, APageStaysOnScreenForItsWordsAtThreeAndASecondPlusTwoR
 
 TEST(FlowMovieBlowupCard, TheRecordsCardIsSplitByParagraphAndEveryPageIsHeldForItsWordsUnderTheSixtySecondCap) {
     EXPECT_EQ(flow_movie::kBlowupCardMaxHoldSeconds, 60.0);
-    // the old single card: the record's two sections together (173 words) just fit under the cap by the rule (60 s), and with the stretch label they do not: refused by name
+    // the old single card: the record's two sections together are now 187 words (the record qualified "pure swirl outside", 173 before), 65 s by the rule, over the cap: refused by name, as the stretched card is
     const std::string whole = flow_movie::blowup_card(0.005);
-    EXPECT_EQ(flow_movie::blowup_card_hold_seconds(whole), 60.0) << "173 words: the rule alone says 60 s for one card, which is what the split replaces";
-    EXPECT_EQ(flow_movie::blowup_card_page_refusal(whole), "");
+    EXPECT_EQ(flow_movie::blowup_card_hold_seconds(whole), 65.0) << "187 words: the rule alone says 65 s for one card, which is what the split replaces";
+    EXPECT_NE(flow_movie::blowup_card_page_refusal(whole).find("split it into pages"), std::string::npos);
     const std::string stretched = flow_movie::blowup_card(0.3);
     const std::string why = flow_movie::blowup_card_page_refusal(stretched);
     EXPECT_NE(why.find("split it into pages"), std::string::npos) << why;
@@ -287,7 +287,7 @@ TEST(FlowMovieBlowupCard, TheRecordsCardIsSplitByParagraphAndEveryPageIsHeldForI
         for (std::size_t i = 0; i < flow_movie::blowup_record_pages(h).size(); ++i) record += (record.empty() ? "" : "\n") + pages[i];
         EXPECT_EQ(record, flow_movie::blowup_card(h)) << "the record's words are the film's first pages, unchanged";
     }
-    EXPECT_EQ(total, 30.0 + 32.0 + 16.0 + 21.0) << "83 + 90 words and the two parameters pages: the card sequence's seconds at h = 0.005 (the join's frame check is these times the fps)";
+    EXPECT_EQ(total, 30.0 + 37.0 + 16.0 + 21.0) << "83 + 104 words and the two parameters pages: the card sequence's seconds at h = 0.005 (the join's frame check is these times the fps)";
 }
 
 TEST(FlowMovieBlowupCard, TheJoinedFilmOpensWithTheParametersPagesByDefaultAndWithTheRecordsPagesToo) {
@@ -299,9 +299,9 @@ TEST(FlowMovieBlowupCard, TheJoinedFilmOpensWithTheParametersPagesByDefaultAndWi
     EXPECT_EQ(flow_movie::blowup_pages_to_open(0.005, true), (Indices{0, 1, 2, 3}));
     EXPECT_EQ(flow_movie::blowup_pages_to_open(0.3, false), (Indices{3, 4})) << "above the bound the stretch label is a third record page";
     EXPECT_EQ(flow_movie::blowup_pages_to_open(0.3, true), (Indices{0, 1, 2, 3, 4}));
-    // the frames the opening takes: the parameters pages (16 s + 21 s) by default; all four (30 + 32 + 16 + 21 s) with the record's
+    // the frames the opening takes: the parameters pages (16 s + 21 s) by default; all four (30 + 37 + 16 + 21 s) with the record's
     EXPECT_EQ(flow_movie::blowup_open_frames(0.005, facts, false, 30), (16u + 21u) * 30u);
-    EXPECT_EQ(flow_movie::blowup_open_frames(0.005, facts, true, 30), (30u + 32u + 16u + 21u) * 30u);
+    EXPECT_EQ(flow_movie::blowup_open_frames(0.005, facts, true, 30), (30u + 37u + 16u + 21u) * 30u);
     EXPECT_EQ(flow_movie::blowup_open_frames(0.005, facts, false, 30) + 600u, 1710u) << "the full film's frame check: 600 frames + 37 s of pages at 30 fps";
     // and the held seconds of every selected page are the rule's, not a constant
     const std::vector<std::string> pages = flow_movie::blowup_opening_pages(0.005, facts);

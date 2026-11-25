@@ -75,8 +75,8 @@ inline constexpr double kBlowupCardSettleSeconds = 2.0;
 [[nodiscard]] inline double blowup_card_hold_seconds(std::string_view page) {
     return std::ceil(static_cast<double>(blowup_word_count(page)) / kBlowupCardWordsPerSecond + kBlowupCardSettleSeconds);
 }
-// A page that would have to stay up longer than this is too long to be one card: it is refused and must be split (the record's two sections together, 173 words, sit just under it; with the stretch
-// label they do not).
+// A page that would have to stay up longer than this is too long to be one card: it is refused and must be split (the record's two sections together are 187 words, 65 s, over it, as they are with the stretch
+// label).
 inline constexpr double kBlowupCardMaxHoldSeconds = 60.0;
 [[nodiscard]] inline std::string blowup_card_page_refusal(std::string_view page) {
     const double hold = blowup_card_hold_seconds(page);
@@ -87,7 +87,7 @@ inline constexpr double kBlowupCardMaxHoldSeconds = 60.0;
     return {};
 }
 
-// THE OPENING PAGES, in order: the record's "What it is" paragraph, its "How to cite it" quotation, the stretch label above the bound (each its own page: together they were 173 words held 9 s, which no
+// THE OPENING PAGES, in order: the record's "What it is" paragraph, its "How to cite it" quotation, the stretch label above the bound (each its own page: together they are 187 words, 65 s by the rule, over the cap, which no
 // phone reader can read), then the parameters pages. The record's words are unchanged: the first pages joined by a newline are blowup_card(h).
 [[nodiscard]] inline std::vector<std::string> blowup_record_pages(double h) {
     std::vector<std::string> pages{std::string(kBlowupWhatItIs), std::string(kBlowupHowToCiteIt)};
