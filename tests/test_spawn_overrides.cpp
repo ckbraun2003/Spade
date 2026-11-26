@@ -98,7 +98,9 @@ TEST(SpawnOverrides, ADelayAboveZeroIsRefusedByNameUntilTheRingLands) {
         o.command_delay_ticks = ticks;
         const auto r = validate_vehicle_spawn_overrides(o);
         EXPECT_EQ(RefusedField(r), "command_delay_ticks") << ticks;
-        if (!r) EXPECT_NE(r.error().context.find("not supported until the delay ring lands"), std::string::npos) << r.error().context;
+        if (!r) {
+            EXPECT_NE(r.error().context.find("not supported until the delay ring lands"), std::string::npos) << r.error().context;
+        }
     }
     VehicleSpawnOverrides zero;
     zero.command_delay_ticks = 0u;
