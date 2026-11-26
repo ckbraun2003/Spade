@@ -36,6 +36,7 @@
 #include "state/state_view.hpp"
 #include "vehicles/model_type.hpp"
 #include "vehicles/rotor.hpp"
+#include "vehicles/spawn_overrides.hpp"
 
 // VulkanBackend (S6 Task 5) -- forward-declared, deliberately never fully
 // #included here. Simulation holds one behind a unique_ptr (private member,
@@ -348,6 +349,7 @@ struct VehicleSpawn {
     glm::vec3 vel{0.0f};                       // world frame, m/s
     glm::vec3 omega_body{0.0f};                // body frame, rad/s
     float rotor_omega = 0.0f;                  // rad/s, >= 0; see above
+    vehicles::VehicleSpawnOverrides overrides;  // K2: per-vehicle motor overrides, unset = the model's own (vehicles/spawn_overrides.hpp)
 };
 
 // ---------------------------------------------------------------------------

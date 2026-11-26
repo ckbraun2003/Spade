@@ -151,6 +151,7 @@ add_executable(spade_tests
     test_gpu_airflow_d1_acceptance.cpp
     test_dryden.cpp
     test_rotor.cpp
+    test_spawn_overrides.cpp
     test_rotor_wake.cpp
     test_motor.cpp
     test_blowup_viz.cpp
@@ -573,6 +574,7 @@ if(SPADE_VULKAN)
         test_gpu_rebuild.cpp
         test_gpu_point_samples.cpp
         test_gpu_world_wind.cpp
+        test_gpu_rotor_nolag.cpp
         test_gpu_rigid_contact.cpp
         test_gpu_grid_kernels.cpp
         test_gpu_airflow_projection.cpp

@@ -269,6 +269,31 @@ float rotor_ground_factor(float distance, float radius) noexcept {
     return 1.0f / denom;
 }
 
+float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept {
+    // A thrust command needs a usable k_T; an idle floor does too (its speed is sqrt(idle_thrust / k_T)).
+    const bool kt_ok = std::isfinite(entry.thrust_coeff) && entry.thrust_coeff > 0.0f;
+
+    // 1. The target. A negative, NaN or infinite command asks for nothing.
+    float w = 0.0f;
+    if (std::isfinite(value) && value > 0.0f) {
+        if (kind == MotorCommandKind::rotor_speed) {
+            w = value;
+        } else if (kt_ok) {
+            w = std::sqrt(value / entry.thrust_coeff);
+        }
+    }
+
+    // 2. ARMED lifts it to the idle speed; a disarmed rotor has no floor.
+    if (armed && kt_ok && entry.idle_thrust_n > 0.0f) {
+        const float w_idle = std::sqrt(entry.idle_thrust_n / entry.thrust_coeff);
+        if (w < w_idle) w = w_idle;
+    }
+
+    // 3. The cap. A non-positive or NaN omega_max is no cap.
+    if (entry.omega_max > 0.0f && w > entry.omega_max) w = entry.omega_max;
+    return w;
+}
+
 float rotor_lag_alpha(float h, float tau) noexcept {
     // No time passes: nothing changes. Also the NaN/negative-h exit.
     if (!(h > 0.0f)) {
@@ -331,7 +356,15 @@ void apply_rotors(std::span<BodyState> bodies, std::span<RotorRow> rotors, const
         //    it spins down. tau_down == 0 takes the very same branch as before it existed, so no existing row moves a bit.
         const float tau_lag = (rotor.omega_cmd < rotor.omega && rotor.tau_down > 0.0f) ? rotor.tau_down : rotor.tau;
         const float alpha = rotor_lag_alpha(h, tau_lag);
-        rotor.omega += (rotor.omega_cmd - rotor.omega) * alpha;
+        if (alpha == 1.0f && !(tau_lag > 0.0f)) {
+            //    NO LAG (tau <= 0, or NaN): the shaft IS the command. `w += (w_cmd - w) * 1` is not w_cmd in float (the difference and the
+            //    sum each round: from 3 to 1e-8 it gives 0), and a host whose motors follow instantly (KAT's rate-thrust plant, every
+            //    airframe with no motor lag) hands over an exact target. Only the no-lag rows take this branch: a tau > 0 row, even one
+            //    whose alpha has rounded to 1, keeps the expression below, so no lagged rotor's digest moves.
+            rotor.omega = rotor.omega_cmd;
+        } else {
+            rotor.omega += (rotor.omega_cmd - rotor.omega) * alpha;
+        }
 
         // -------------------------------------------------------------------
         // 3. THE CURVES. T_static = k_T w^2 and Q = k_Q w^2, sharing one w^2

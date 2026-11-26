@@ -983,6 +983,7 @@ add_library(spade_vehicles STATIC
     vehicles/model_type.cpp
     vehicles/model_part.cpp
     vehicles/model_identity.cpp
+    vehicles/spawn_overrides.cpp
     vehicles/part_pose.cpp
     vehicles/quadrotor.cpp
     vehicles/motor.cpp
