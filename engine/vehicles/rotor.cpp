@@ -269,6 +269,12 @@ float rotor_ground_factor(float distance, float radius) noexcept {
     return 1.0f / denom;
 }
 
+float throttle_to_thrust(std::span<const ThrottlePoint> table, float throttle) noexcept {
+    (void)table;
+    (void)throttle;
+    return std::numeric_limits<float>::quiet_NaN();  // RED: the stub
+}
+
 float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept {
     // A thrust command needs a usable k_T; an idle floor does too (its speed is sqrt(idle_thrust / k_T)).
     const bool kt_ok = std::isfinite(entry.thrust_coeff) && entry.thrust_coeff > 0.0f;

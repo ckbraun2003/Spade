@@ -656,12 +656,25 @@ static_assert(sizeof(RotorRow::body_slot) + sizeof(RotorRow::enabled) + sizeof(R
 // NaN or infinite command asks for nothing (0, so an armed rotor idles). `thrust_coeff` <= 0 or NaN makes a thrust command
 // meaningless and gives 0 (a rotor_speed command does not use it).
 // ---------------------------------------------------------------------------
-enum class MotorCommandKind : uint32_t { rotor_speed = 0, thrust_n = 1 };
+enum class MotorCommandKind : uint32_t { rotor_speed = 0, thrust_n = 1, throttle = 2 };
+
+// THE THROTTLE TABLE (K2 1b): one per vehicle, the same for all its motors (KAT's airframes have one curve): the thrust one motor makes at a
+// normalised throttle. Piecewise linear through the points, SATURATING at both ends (a throttle below the first point gives the first point's
+// thrust, above the last gives the last's). The points' throttles are strictly increasing in [0, 1]; the model validates that (the function below
+// does not re-check it, so a table that is not increasing gives an unspecified but finite answer). An empty table gives 0.
+struct ThrottlePoint {
+    float throttle = 0.0f;   // normalised, in [0, 1]
+    float thrust_n = 0.0f;   // N per motor, >= 0
+};
+
+// The table's thrust at `throttle`. A NaN throttle is read as 0 (the first point); an infinite one saturates.
+[[nodiscard]] float throttle_to_thrust(std::span<const ThrottlePoint> table, float throttle) noexcept;
 
 struct MotorEntry {
     float thrust_coeff = 0.0f;   // k_T, N s^2: as RotorRow::thrust_coeff
     float idle_thrust_n = 0.0f;  // thrust of the armed idle floor, N; 0 = no floor
     float omega_max = 0.0f;      // rad/s; <= 0 = no cap
+    std::span<const ThrottlePoint> throttle_table;  // the throttle kind reads it (K2 1b); empty = a throttle command asks for nothing
 };
 
 [[nodiscard]] float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept;
