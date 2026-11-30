@@ -3183,17 +3183,103 @@ Result<void> Simulation::set_rotor_commands(const VehicleRef& ref, std::span<con
     return {};
 }
 
+namespace {
+
+// The motor entry's two-pass precondition, as set_rotor_commands states it: every named rotor row is enabled (its spawn is flushed) and still
+// belongs to this body. Nothing is written until every row passes, so a refusal changes nothing.
+Result<void> motor_rows_writable(std::span<vehicles::RotorRow> rows, const VehicleRef& ref, uint32_t local_body, const char* who) {
+    for (uint32_t i = 0; i < ref.rotor_count; ++i) {
+        const uint32_t slot = ref.rotor_slots[i];
+        if (slot >= rows.size()) {
+            return std::unexpected(internal(std::string(who) + ": rotor slot is outside the array"));
+        }
+        if (rows[slot].enabled == 0u) {
+            return std::unexpected(missing(std::string(who) + ": the vehicle is spawned but not yet flushed (call step() or flush_structural() first)"));
+        }
+        if (rows[slot].body_slot != local_body) {
+            return std::unexpected(missing(std::string(who) + ": rotor slot no longer belongs to this vehicle (stale VehicleRef)"));
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
 Result<void> Simulation::set_motor_commands(const VehicleRef& ref, vehicles::MotorCommandKind kind, std::span<const float> values) {
-    (void)ref;
-    (void)kind;
-    (void)values;
-    return std::unexpected(invalid("set_motor_commands: not implemented"));  // RED: the stub
+    if (Result<void> valid = validate_ref(ref.body); !valid) {
+        return valid;
+    }
+    if (values.size() != ref.rotor_count) {
+        return std::unexpected(invalid("set_motor_commands: expected " + std::to_string(ref.rotor_count) + " values, got " +
+                                       std::to_string(values.size())));
+    }
+    if (static_cast<uint32_t>(kind) > static_cast<uint32_t>(vehicles::MotorCommandKind::throttle)) {
+        return std::unexpected(invalid("set_motor_commands: unknown command kind " + std::to_string(static_cast<uint32_t>(kind))));
+    }
+    for (const float v : values) {
+        if (!(v >= 0.0f) || !finite(v)) {  // spelled so a NaN refuses; a throttle above 1 is fine (it saturates)
+            return std::unexpected(invalid("set_motor_commands: every value must be finite and >= 0"));
+        }
+    }
+    const Result<const vehicles::ModelType*> model_result = model(ref.model);
+    if (!model_result) return std::unexpected(model_result.error());
+    const vehicles::ModelType& type = **model_result;
+    if (type.rotors.size() < ref.rotor_count) {
+        return std::unexpected(internal("set_motor_commands: the model has fewer rotors than the ref names"));
+    }
+
+    Result<std::span<vehicles::RotorRow>> rows = arenas_.array(rotors_id_);
+    if (!rows) return std::unexpected(rows.error());
+    const uint32_t local_body = ref.body.slot - ref.body.world_index * layout_.body_capacity;
+    if (Result<void> writable = motor_rows_writable(*rows, ref, local_body, "set_motor_commands"); !writable) return writable;
+
+    for (uint32_t i = 0; i < ref.rotor_count; ++i) {
+        vehicles::RotorRow& row = (*rows)[ref.rotor_slots[i]];
+        const vehicles::RotorDesc& desc = type.rotors[i];
+        const vehicles::MotorEntry entry{row.thrust_coeff, desc.idle_thrust_n, desc.omega_max, std::span<const vehicles::ThrottlePoint>(type.throttle_table)};
+        row.omega_cmd = vehicles::motor_target_omega(entry, kind, values[i], row.armed != 0u);
+    }
+    mark_vulkan_dirty();  // the device mirror is stale, as for set_rotor_commands
+    return {};
 }
 
 Result<void> Simulation::set_armed(const VehicleRef& ref, bool armed) {
-    (void)ref;
-    (void)armed;
-    return std::unexpected(invalid("set_armed: not implemented"));  // RED: the stub
+    if (Result<void> valid = validate_ref(ref.body); !valid) {
+        return valid;
+    }
+    if (ref.rotor_count == 0) {
+        return std::unexpected(invalid("set_armed: the vehicle has no rotors (the armed flag lives on the rotor rows)"));
+    }
+    const Result<const vehicles::ModelType*> model_result = model(ref.model);
+    if (!model_result) return std::unexpected(model_result.error());
+    const vehicles::ModelType& type = **model_result;
+    if (type.rotors.size() < ref.rotor_count) {
+        return std::unexpected(internal("set_armed: the model has fewer rotors than the ref names"));
+    }
+
+    Result<std::span<vehicles::RotorRow>> rows = arenas_.array(rotors_id_);
+    if (!rows) return std::unexpected(rows.error());
+    const uint32_t local_body = ref.body.slot - ref.body.world_index * layout_.body_capacity;
+    if (Result<void> writable = motor_rows_writable(*rows, ref, local_body, "set_armed"); !writable) return writable;
+
+    const uint32_t want = armed ? 1u : 0u;
+    bool already = true;
+    for (uint32_t i = 0; i < ref.rotor_count; ++i) already = already && (*rows)[ref.rotor_slots[i]].armed == want;
+    if (already) return {};  // the state it already has: nothing is written, not even a floor
+
+    for (uint32_t i = 0; i < ref.rotor_count; ++i) {
+        vehicles::RotorRow& row = (*rows)[ref.rotor_slots[i]];
+        const vehicles::RotorDesc& desc = type.rotors[i];
+        row.armed = want;
+        if (armed) {
+            const vehicles::MotorEntry entry{row.thrust_coeff, desc.idle_thrust_n, desc.omega_max, {}};
+            row.omega_cmd = vehicles::motor_target_omega(entry, vehicles::MotorCommandKind::rotor_speed, row.omega_cmd, true);
+        } else {
+            row.omega_cmd = 0.0f;
+        }
+    }
+    mark_vulkan_dirty();
+    return {};
 }
 
 Result<void> Simulation::apply_wrench(BodyRef ref, glm::vec3 world_force, glm::vec3 body_torque) {
