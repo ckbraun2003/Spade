@@ -23,8 +23,9 @@
     tree, a daemon that never answered, or a start or stop failure other than "no image" (px4-sitl.ps1 exit 3, 4, 5, 6 or an unnamed one);
     2 not green without a failure (no image, a test skipped, or the container gone when the tests ended).
 
-    Queue it, never run it bare (JOBS.md): `--class test --floor-gb 4`, a ticket with `-fc-` in it, and a `--limit-s` of at least 300 s plus the run, because
-    docker-up.ps1 waits up to 300 s for a cold daemon.
+    Queue it, never run it bare (JOBS.md): `--class docker --lock px4-sitl --floor-gb 4`, a ticket with `-fc-` in it, and a `--limit-s` of at least 300 s plus
+    the run, because docker-up.ps1 waits up to 300 s for a cold daemon. The lock keeps a second PX4 run from starting beside this one: both would share UDP
+    14580, TCP 4560 and the container name spade-px4-<run id>.
 
 .PARAMETER RunId
     Names the container and the run folder. Default: fc-<UTC date and time>.
