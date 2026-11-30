@@ -177,7 +177,7 @@ TEST(LibraryC, TheGoldenFilesCoverTheSlice) {
     for (const char* code :
          {"invalid_request", "unknown_op", "unsupported_format", "not_implemented", "relative_path", "duplicate_root", "open_failed", "root_unavailable",
           "root_not_loaded", "bare_id", "entry_not_found", "store_file_missing", "hash_mismatch", "adjust_out_of_range", "scene_invalid", "world_hash_mismatch",
-          "compose_refused", "world_file_missing", "world_path_escapes"}) {
+          "compose_refused", "world_file_missing", "world_path_escapes", "capacity_exceeded"}) {
         EXPECT_TRUE(codes.count(code) != 0) << "no golden exchange raises " << code;
     }
 }
@@ -467,6 +467,38 @@ TEST(LibraryC, ComposeIsPureAndRepeatable) {
     const Json six = load_golden(fixtures() / "compose_06_repeat_is_byte_identical.json");
     EXPECT_EQ(one.at("request"), six.at("request"));
     EXPECT_EQ(one.at("response"), six.at("response"));
+}
+
+// C3, the threads half. Covered: two or more threads composing on one handle get byte-identical answers (the read-op rule, contract line 31).
+TEST(LibraryC, ComposeRunsConcurrentlyOnOneHandle) {
+    const std::string open_text = Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}}.dump();
+    spade_lib* handle = nullptr;
+    char* opened = nullptr;
+    ASSERT_EQ(spade_lib_open(open_text.c_str(), &handle, &opened), 0) << (opened != nullptr ? opened : "");
+    spade_lib_free(opened);
+    const std::string request = compose_request(scene_text("flat")).dump();
+    std::vector<std::string> answers(4);
+    std::vector<int> codes(4, -1);
+    std::vector<std::thread> threads;
+    for (std::size_t t = 0; t < answers.size(); ++t) {
+        threads.emplace_back([&, t] {
+            for (int i = 0; i < 10; ++i) {
+                char* response = nullptr;
+                codes[t] = spade_lib_call(handle, "compose", request.c_str(), &response);
+                if (response != nullptr) {
+                    answers[t] = response;
+                    spade_lib_free(response);
+                }
+            }
+        });
+    }
+    for (std::thread& t : threads) t.join();
+    spade_lib_close(handle);
+    for (std::size_t t = 0; t < answers.size(); ++t) {
+        EXPECT_EQ(codes[t], 0) << t;
+        EXPECT_EQ(answers[t], answers[0]) << "thread " << t << " answered other bytes";
+    }
+    EXPECT_FALSE(answers[0].empty());
 }
 
 // C12. Covered: an absolute world path (the scene reader refuses it), a base_dir that is not absolute, and a missing key each refuse by name; a path that climbs out with .. is compose_07.
