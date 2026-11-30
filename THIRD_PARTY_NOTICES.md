@@ -2,7 +2,7 @@
 
 Spade itself is licensed under the Apache License 2.0 (`LICENSE`). Each component below keeps its own licence.
 
-Spade uses the components below. All but one are fetched by CMake at configure time, at the pins in `vendor/CMakeLists.txt`, and are not committed to this repository. The exception is the Inter font, vendored in `assets/fonts/` by Interface's UI-1. Each licence was read from the component's own upstream at its pinned version on 2026-10-05: from the fetched source's licence file, or from the upstream repository at that tag.
+Spade uses the components below. All but two are fetched by CMake at configure time, at the pins in `vendor/CMakeLists.txt`, and are not committed to this repository. The exceptions are vendored: the Inter font in `assets/fonts/` (Interface's UI-1) and `stb_truetype.h` in `vendor/stb_truetype/` (Rendering's H2). Each licence was read from the component's own upstream at its pinned version on 2026-10-05: from the fetched source's licence file, or from the upstream repository at that tag. stb_truetype's was read on 2026-11-24 from the header's own text at its pinned commit.
 
 | Component | Version or pin | Licence | Upstream | Used by |
 |---|---|---|---|---|
@@ -20,11 +20,13 @@ Spade uses the components below. All but one are fetched by CMake at configure t
 | miniz | `3.1.2` release archive (`miniz-3.1.2.zip`, the one-file amalgamation, pinned by SHA-256 in `vendor/CMakeLists.txt`) | MIT (the archive's `LICENSE`; RAD Game Tools/Valve and Rich Geldreich copyright). Parts of the amalgamation also carry an Unlicense public-domain dedication (`miniz.h`'s header, `miniz.c`) and a public-domain PNG writer; the MIT notice is the one a distribution carries | <https://github.com/richgel999/miniz> | the 3MF reader's ZIP and the PNG decoder's inflate (`decode_png`), compiled into `spade_mesh_import`; tests (their 3MF fixtures and PNG builder) |
 | pugixml | `v1.16` (commit `c8033ce9d039e7f9d134877c363397b3cfe20816`) | MIT | <https://github.com/zeux/pugixml> | the 3MF reader's XML, compiled into `spade_mesh_import` |
 | Inter | `4.1` (`Inter-Regular.ttf`, `Inter-SemiBold.ttf`, unchanged from the release's `extras/ttf/`) | SIL Open Font License 1.1, copyright 2016 The Inter Project Authors. The licence is `assets/fonts/OFL.txt`, which stays beside the font files wherever they are copied | <https://github.com/rsms/inter> | the sandbox and editor UI font (vendored by Interface's UI-1) |
+| stb_truetype | `v1.28` (the header's own first line), upstream commit `9f755b604db3492df2cbeb39bf84b81e3e3932e3`; one header, vendored byte for byte in `vendor/stb_truetype/` (sha256 and fetch record in its `README.md`) | public domain (Unlicense) or MIT, at the user's choice; both texts are at the end of the header, which keeps them whole | <https://github.com/nothings/stb> | the HUD text bake (`engine/render/hud_text_stb.cpp`), compiled into `spade_render`, which is installed; `tests/test_vendor_stb_truetype.cpp` |
 
 ## Notes
 
 - **What ends up in Spade's installed libraries:**
   - volk's source is compiled into `spade_compute`, and miniz's and pugixml's into `spade_mesh_import`; both are installed.
+  - stb_truetype's code is compiled into `spade_render` (`engine/render/hud_text_stb.cpp` includes the vendored header), which is installed.
   - Header code is compiled into Spade's own objects: GLM, nlohmann/json, Vulkan-Headers and yaml-cpp's headers, and glad's header for the GL types (`spade_render_gl`, which links no loader).
   - A binary distribution of Spade must therefore carry those licence notices.
   - GLFW, Dear ImGui and Inter are in the sandbox, which is built but not installed. GoogleTest, Google Benchmark and the glad loader are used by tests and benchmarks only.
