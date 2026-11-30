@@ -3183,6 +3183,19 @@ Result<void> Simulation::set_rotor_commands(const VehicleRef& ref, std::span<con
     return {};
 }
 
+Result<void> Simulation::set_motor_commands(const VehicleRef& ref, vehicles::MotorCommandKind kind, std::span<const float> values) {
+    (void)ref;
+    (void)kind;
+    (void)values;
+    return std::unexpected(invalid("set_motor_commands: not implemented"));  // RED: the stub
+}
+
+Result<void> Simulation::set_armed(const VehicleRef& ref, bool armed) {
+    (void)ref;
+    (void)armed;
+    return std::unexpected(invalid("set_armed: not implemented"));  // RED: the stub
+}
+
 Result<void> Simulation::apply_wrench(BodyRef ref, glm::vec3 world_force, glm::vec3 body_torque) {
     if (Result<void> valid = validate_ref(ref); !valid) {
         return valid;

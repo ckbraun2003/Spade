@@ -282,7 +282,7 @@ struct RotorRow {
     float  tau_down;      // fall time constant, s; 0 = tau (the kernel reads it as the host pass does, K2 slice 1)
     float  _r1;
     float  _r2;
-    float  _r3;
+    uint   armed;         // STATE, host-side: 1 = armed, 0 = disarmed (the kernel never reads it)
 };
 
 // ---------------------------------------------------------------------------
