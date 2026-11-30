@@ -270,9 +270,21 @@ float rotor_ground_factor(float distance, float radius) noexcept {
 }
 
 float throttle_to_thrust(std::span<const ThrottlePoint> table, float throttle) noexcept {
-    (void)table;
-    (void)throttle;
-    return std::numeric_limits<float>::quiet_NaN();  // RED: the stub
+    if (table.empty()) return 0.0f;
+    const float x = std::isnan(throttle) ? 0.0f : throttle;
+    if (x <= table.front().throttle) return table.front().thrust_n;
+    if (x >= table.back().throttle) return table.back().thrust_n;
+    for (std::size_t i = 1; i < table.size(); ++i) {
+        if (x == table[i].throttle) return table[i].thrust_n;  // exact at a point, not t0 + (t1 - t0) rounded
+        if (x < table[i].throttle) {
+            const ThrottlePoint& lo = table[i - 1];
+            const ThrottlePoint& hi = table[i];
+            const float span_x = hi.throttle - lo.throttle;
+            if (!(span_x > 0.0f)) return hi.thrust_n;  // a malformed (non-increasing) table: finite, not NaN
+            return lo.thrust_n + ((x - lo.throttle) / span_x) * (hi.thrust_n - lo.thrust_n);
+        }
+    }
+    return table.back().thrust_n;
 }
 
 float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept {
@@ -281,7 +293,12 @@ float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float v
 
     // 1. The target. A negative, NaN or infinite command asks for nothing.
     float w = 0.0f;
-    if (std::isfinite(value) && value > 0.0f) {
+    if (kind == MotorCommandKind::throttle) {
+        // A throttle of 0 is a command (the table's first point may be above 0); only a negative, NaN or infinite one asks for nothing.
+        if (std::isfinite(value) && value >= 0.0f && kt_ok) {
+            w = std::sqrt(throttle_to_thrust(entry.throttle_table, value) / entry.thrust_coeff);
+        }
+    } else if (std::isfinite(value) && value > 0.0f) {
         if (kind == MotorCommandKind::rotor_speed) {
             w = value;
         } else if (kt_ok) {
