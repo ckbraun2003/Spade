@@ -5,7 +5,7 @@
 //                                             real library. KAT's test double replays the same files. `message` is ignored (it is for people
 //                                             and may change); `$FIXTURES` is this folder, so the files carry no machine's path
 //   LibraryC.TheGoldenFilesCoverTheSlice      every op the slice answers has a golden, and so does each refusal code it can raise
-//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.0"
+//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.1"
 //   LibraryC.MisuseAnswersTwo                 a null handle, op or request answers 2, with the refusal when there is somewhere to put it
 //   LibraryC.AResponseIsFreedWithTheLibrarysFree   free(nullptr) and close(nullptr) are fine
 //   LibraryC.ReadsRunConcurrentlyOnOneHandle  four threads find the same entry and get the same answer
@@ -469,7 +469,7 @@ TEST(LibraryC, ComposeIsPureAndRepeatable) {
     EXPECT_EQ(one.at("response"), six.at("response"));
 }
 
-// C12. Covered: an absolute world path, a base_dir that is not absolute, and a missing key each refuse by name.
+// C12. Covered: an absolute world path (the scene reader refuses it), a base_dir that is not absolute, and a missing key each refuse by name; a path that climbs out with .. is compose_07.
 TEST(LibraryC, ComposeReadsOnlyUnderTheBaseDir) {
     std::string text = scene_text("gate");
     const std::string from = "file: \"gate.world.yaml\"";
@@ -478,8 +478,7 @@ TEST(LibraryC, ComposeReadsOnlyUnderTheBaseDir) {
     absolute.replace(absolute.find(from), from.size(), "file: \"" + generic(scenes_dir() / "gate.world.yaml") + "\"");
     const Exchange abs = compose_call(absolute);
     EXPECT_EQ(abs.rc, 1);
-    EXPECT_EQ(abs.response.at("refusal").at("code"), "world_path_escapes");
-    EXPECT_EQ(abs.response.at("refusal").at("field"), "world.file");
+    EXPECT_EQ(abs.response.at("refusal").at("code"), "scene_invalid") << "the scene reader's own refusal of an absolute world path";
     Json relative = compose_request(text);
     relative["base_dir"] = "scenes";
     const Exchange rel = run(Json{{"roots", Json::array()}}, "compose", relative);

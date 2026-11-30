@@ -20,7 +20,7 @@ Every response carries `"format": "spade.library/1"` and `"minor": <int>`. The m
 The C ABI (`spade_library.dll`, `.so`; C linkage; DynLib-loadable; no struct crosses):
 
 ```c
-const char* spade_lib_version(void);   // static string, "spade.library/1.0"
+const char* spade_lib_version(void);   // static string, "spade.library/1.1"
 int  spade_lib_open (const char* request_json, spade_lib** out, char** response_json);
 int  spade_lib_call (spade_lib* h, const char* op, const char* request_json, char** response_json);
 void spade_lib_close(spade_lib* h);
@@ -34,11 +34,11 @@ void spade_lib_free (char* response_json);   // frees any response_json, from op
 The response envelope:
 
 ```json
-{ "format": "spade.library/1", "minor": 0, "op": "find", "ok": true,
+{ "format": "spade.library/1", "minor": 1, "op": "find", "ok": true,
   "result": { },
   "warnings": [ <refusal-shaped objects, severity "warning"> ] }
 ```
-and on refusal `{ "format": ..., "minor": 0, "op": "find", "ok": false, "refusal": <refusal object> }`.
+and on refusal `{ "format": ..., "minor": 1, "op": "find", "ok": false, "refusal": <refusal object> }`.
 
 ## 2. The refusal object (and warnings)
 
@@ -206,6 +206,14 @@ Every request is a JSON object; the keys below are all of them (others are refus
 Each validates the whole result first (`invalid_entry` with `issues`, nothing written), refuses `read_only_root`, `hash_mismatch` (update and remove, so two writers cannot overwrite each other), `still_required` (remove), and returns `{ "id": "user:drone.my_quad", "hash": "sha256:...", "entry": <entry> }`.
 **Atomic (G3a).** One write covers the entry's file, its companions and its index line: the files are written to a temp folder inside the root, then renamed into place, and the index is replaced last (temp file and rename). A crash leaves either the old state or the new one: a leftover temp folder or a journal line is rolled forward or back by the next `open` or `reload`, and a reader on a live handle sees before or after only. This call is the only writer of an index.
 
+### compose [slice]
+
+`{ "scene": "<scene file text>", "base_dir": "<absolute path>" }`: composes a scene (`scene::compose`) over the world file it names, found under `base_dir`. Pure and all or nothing, and the only path read is under `base_dir` (plus a mesh part's sidecar, named by the scene itself): a world path that climbs out with `..` is refused (`world_path_escapes`, field `world.file`; an absolute one is `scene_invalid`, the scene reader's own refusal), a world file that is not there is `world_file_missing` (`world.file`), a `base_dir` that is not absolute is `relative_path` (`base_dir`).
+
+`result`: `{ "world_yaml": "<canonical text of the composed world>", "manifest": { "placed": [ { "name", "kind": "asset" | "vehicle", "id": null, "pose": {pos, quat, scale}, "label", "layer": null } ... ] } }`, the assets then the vehicles, in scene order. `pose` is the FINAL world pose (quat `[w, x, y, z]`, `w >= 0`; a vehicle's is its start in the design frame, scale 1); `id` is the library id the asset was placed from (null until a scene records one); `label` is the name the render and pick path reports for it; `layer` is the render layer (null = unset). A scene of version 6 or lower carries no `groups` and no `views` keys at all. Warnings, if any, are the envelope's.
+
+Refusals: `scene_invalid` (the scene does not read or validate; the message carries the path, line and column), `world_hash_mismatch` (`world.hash`: the world file is not the one the scene names, SCN-001), `world_invalid`, `compose_refused` (an unknown material, a reused name, a composed world that does not validate), `capacity_exceeded`, plus the path refusals above. Golden exchanges: `compose_01..08`.
+
 ### compose_placement [shape]
 ```json
 { "items": [ { "key": "motor_fl",
@@ -278,7 +286,7 @@ A drone entry's `parts_map` is a list, in slot order, in the index (`library_ver
 
 ## 6. What the slice builds, and examples
 
-[slice]: v3 index and entry layout (S1); N roots, `open`, the refusals, aliases at open (S2); `list` and `find` with the peek fields, the hash and a drone's parts map (S3); `validate` text for model, object, world, the four part kinds and `index` (S3); the C ABI over those (S4). [slice if cheap]: `reload`, `resolve`, `mesh_file_info`. [shape]: `add_entry`, `update_entry`, `remove_entry`, `compose_placement`, `compile` (the drone-id form is built; the `spec` form is not), `evaluate`, `validate as drone`. In the slice an op that is [shape] answers `not_implemented`.
+[slice]: `compose` (minor 1); v3 index and entry layout (S1); N roots, `open`, the refusals, aliases at open (S2); `list` and `find` with the peek fields, the hash and a drone's parts map (S3); `validate` text for model, object, world, the four part kinds and `index` (S3); the C ABI over those (S4). [slice if cheap]: `reload`, `resolve`, `mesh_file_info`. [shape]: `add_entry`, `update_entry`, `remove_entry`, `compose_placement`, `compile` (the drone-id form is built; the `spec` form is not), `evaluate`, `validate as drone`. In the slice an op that is [shape] answers `not_implemented`.
 
 Golden exchanges: S4 commits `tests/data/library_contract/*.json`, a request and its exact response per call (every refusal code the slice can raise), as data. Spade's tests replay them against the real library, and KAT's test-double replays the same files, so the two cannot drift.
 

@@ -55,7 +55,7 @@ models:
 assets:
   - name: "post"
     pose: {position: [3, 0, 0], orientation: [1, 0, 0, 0], scale: 1}
-    collider: {sdf: {transforms: [{scale: 1, world_to_local: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}], nodes: [{prim: sphere, transform: 0, params: [1, 0, 0, 0]}]}}
+    collider: {sdf: {node_materials: ["paint"], transforms: [{scale: 1, world_to_local: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}], nodes: [{prim: sphere, transform: 0, params: [1, 0, 0, 0]}]}}
     visual: {mesh_ref: "post", material: "paint"}
 
 # Vehicles, in scene order. A start is in its model's design frame.

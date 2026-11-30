@@ -34,7 +34,7 @@ extern "C" {
 
 typedef struct spade_lib spade_lib;
 
-/* A static string, "spade.library/1.0": the format's major and the minor this build speaks. */
+/* A static string, "spade.library/1.1": the format's major and the minor this build speaks. */
 SPADE_LIBRARY_API const char* spade_lib_version(void);
 
 /* Opens the roots the request names; on 0, *out is the handle. On 1 or 2, *out is null. */

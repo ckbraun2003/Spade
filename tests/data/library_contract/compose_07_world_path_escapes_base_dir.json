@@ -15,5 +15,20 @@
   "base_dir": "$FIXTURES/scenes"
  },
  "rc": 1,
- "response": null
+ "response": {
+  "format": "spade.library/1",
+  "minor": 1,
+  "op": "compose",
+  "ok": false,
+  "refusal": {
+   "code": "world_path_escapes",
+   "field": "world.file",
+   "id": null,
+   "issues": [],
+   "message": "the world file '../scenes/gate.world.yaml' must be a path inside the base directory",
+   "path": null,
+   "root": null,
+   "severity": "error"
+  }
+ }
 }

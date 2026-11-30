@@ -15,5 +15,20 @@
   "base_dir": "$FIXTURES/scenes"
  },
  "rc": 1,
- "response": null
+ "response": {
+  "format": "spade.library/1",
+  "minor": 1,
+  "op": "compose",
+  "ok": false,
+  "refusal": {
+   "code": "world_hash_mismatch",
+   "field": "world.hash",
+   "id": null,
+   "issues": [],
+   "message": "the world file is not the world this scene names (its hash differs)",
+   "path": null,
+   "root": null,
+   "severity": "error"
+  }
+ }
 }
