@@ -268,6 +268,7 @@ add_executable(spade_tests
     test_render_shading.cpp
     test_render_gltf.cpp
     test_render_parts.cpp
+    test_editing_stanza.cpp
     test_render_csg.cpp
     test_render_csg_raster.cpp
     test_render_transfer_function.cpp
@@ -845,6 +846,8 @@ target_link_libraries(spade_tests PRIVATE
     spade::analysis
     # A model's parts drawn (RND-9): test_render_parts.cpp.
     spade::render_parts
+    # The editor's logic, header-only (test_editing_stanza.cpp).
+    spade::editing
     # The CAD mesh readers (CORE-6, Task B6): test_mesh_import.cpp.
     spade::mesh_import
 )
