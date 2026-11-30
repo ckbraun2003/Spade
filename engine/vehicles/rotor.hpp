@@ -9,6 +9,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "state/layout.hpp"
+#include "vehicles/throttle_point.hpp"
 #include "world/medium.hpp"
 #include "world/sdf.hpp"
 
@@ -662,11 +663,6 @@ enum class MotorCommandKind : uint32_t { rotor_speed = 0, thrust_n = 1, throttle
 // normalised throttle. Piecewise linear through the points, SATURATING at both ends (a throttle below the first point gives the first point's
 // thrust, above the last gives the last's). The points' throttles are strictly increasing in [0, 1]; the model validates that (the function below
 // does not re-check it, so a table that is not increasing gives an unspecified but finite answer). An empty table gives 0.
-struct ThrottlePoint {
-    float throttle = 0.0f;   // normalised, in [0, 1]
-    float thrust_n = 0.0f;   // N per motor, >= 0
-};
-
 // The table's thrust at `throttle`. A NaN throttle is read as 0 (the first point); an infinite one saturates.
 [[nodiscard]] float throttle_to_thrust(std::span<const ThrottlePoint> table, float throttle) noexcept;
 

@@ -14,6 +14,7 @@
 #include "physics/rigid_contact.hpp"  // ShapeDesc -- a model's contact shape (L68)
 #include "vehicles/model_part.hpp"  // PartDesc -- a model's solid geometry, part by part (CORE-7)
 #include "vehicles/propulsion_steady.hpp"  // PropulsionChain -- a model's host-side propulsion (N5a)
+#include "vehicles/throttle_point.hpp"  // ThrottlePoint -- a model's throttle table (the manual-flight slice)
 
 // ===========================================================================
 // ModelType -- the MODEL-TYPE LAYER (engine design spec S6 "Vehicles -- the
@@ -162,6 +163,10 @@ struct RotorDesc {
     float radius = 0.0f;                             // disc radius R, m; MUST be > 0 (see above)
     float thrust_coeff = 0.0f;                       // k_T in T_static = k_T w^2, N s^2; > 0
     float torque_coeff = 0.0f;                       // k_Q in Q = k_Q w^2, N m s^2; >= 0
+    // THE MOTOR ENTRY's two per-motor constants (K2; read at COMMAND time on the host by Simulation::set_motor_commands / set_armed, never by a
+    // kernel). 0 = unset: no armed idle floor / no speed cap, and the model's identity is what it was before they existed.
+    float idle_thrust_n = 0.0f;                      // the thrust of the ARMED idle floor, N; w_idle = sqrt(idle_thrust_n / k_T); >= 0
+    float omega_max = 0.0f;                          // shaft-speed cap on every command, rad/s; >= 0
 };
 
 // One drag element, as a description. Mirrors sim/simulation.hpp's
@@ -261,6 +266,12 @@ struct ModelType {
     // every refusal names. NEVER folded into model_identity(); their identity
     // is parts_identity() (vehicles/model_identity.hpp). Read by no step today.
     std::vector<PartDesc> parts;
+
+    // THE THROTTLE TABLE (the manual-flight slice): the thrust one motor makes at a normalised throttle 0..1, the same curve for every rotor of
+    // the model. Piecewise linear, saturating (vehicles/rotor.hpp's throttle_to_thrust). Empty by default = a THROTTLE command asks for
+    // nothing. validate(): at most kMaxThrottlePoints points, throttles finite and STRICTLY increasing in [0, 1], thrusts finite and >= 0.
+    // Folded into model_identity() ONLY when non-empty, so no existing model changes its identity.
+    std::vector<ThrottlePoint> throttle_table{};
 
     // The model's HOST-SIDE PROPULSION (N5a; vehicles/propulsion_steady.hpp):
     // its motor, ESC, battery and propeller chain, the input of
