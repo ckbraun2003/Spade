@@ -1,6 +1,7 @@
 #include "vehicles/model_type.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -101,6 +102,25 @@ std::vector<ModelIssue> ModelType::issues() const {
             at + "declares more than " + std::to_string(kMaxModelImuMounts) + " IMU mounts");
     }
 
+    // --- the throttle table ---------------------------------------------------
+    if (throttle_table.size() > kMaxThrottlePoints) {
+        add(E::model, 0, "throttle_table",
+            at + "throttle_table holds more than " + std::to_string(kMaxThrottlePoints) + " points");
+    } else {
+        for (std::size_t k = 0; k < throttle_table.size(); ++k) {
+            const ThrottlePoint& pt = throttle_table[k];
+            const std::string point = at + "throttle_table[" + std::to_string(k) + "]: ";
+            if (!std::isfinite(pt.throttle) || pt.throttle < 0.0f || pt.throttle > 1.0f) {
+                add(E::model, 0, "throttle_table", point + "throttle must be finite and in [0, 1]");
+            } else if (k > 0 && !(pt.throttle > throttle_table[k - 1].throttle)) {
+                add(E::model, 0, "throttle_table", point + "throttles must be strictly increasing");
+            }
+            if (!std::isfinite(pt.thrust_n) || pt.thrust_n < 0.0f) {
+                add(E::model, 0, "throttle_table", point + "thrust_n must be finite and >= 0");
+            }
+        }
+    }
+
     // --- rotors -------------------------------------------------------------
     for (std::size_t i = 0; i < rotors.size(); ++i) {
         const RotorDesc& rotor = rotors[i];
@@ -125,6 +145,13 @@ std::vector<ModelIssue> ModelType::issues() const {
             add(E::rotor, i, "tau_down", where + "tau_down must be finite and >= 0 (0 = the same as tau)");
         } else if (rotor.tau_down > 0.0f && !(rotor.tau > 0.0f)) {
             add(E::rotor, i, "tau_down", where + "tau_down needs tau > 0 (a lagged fall with an instant rise is not a motor)");
+        }
+        // The motor entry's two per-motor constants: 0 = unset (no armed idle floor, no cap).
+        if (!(rotor.idle_thrust_n >= 0.0f) || !finite(rotor.idle_thrust_n)) {
+            add(E::rotor, i, "idle_thrust_n", where + "idle_thrust_n must be finite and >= 0 (0 = no armed idle floor)");
+        }
+        if (!(rotor.omega_max >= 0.0f) || !finite(rotor.omega_max)) {
+            add(E::rotor, i, "omega_max", where + "omega_max must be finite and >= 0 (0 = no cap)");
         }
         // -------------------------------------------------------------------
         // THE ONE THAT FAILS QUIETLY WITHOUT THIS CHECK, and the reason

@@ -94,6 +94,27 @@ uint64_t model_identity(const ModelType& m) noexcept {
         f.f32(i.sigma_ba);
         f.f32(i.sigma_bg);
     }
+    // The motor entry (the manual-flight slice), each ONLY when set, tagged so two different fields with the same value cannot collide, so a
+    // model that sets neither folds exactly what it always folded.
+    bool motor_set = false;
+    for (const RotorDesc& r : m.rotors) motor_set = motor_set || r.idle_thrust_n != 0.0f || r.omega_max != 0.0f;
+    if (motor_set) {
+        f.byte(0xFF);
+        for (const char c : std::string_view("motor")) f.byte(static_cast<uint8_t>(c));
+        for (const RotorDesc& r : m.rotors) {
+            f.f32(r.idle_thrust_n);
+            f.f32(r.omega_max);
+        }
+    }
+    if (!m.throttle_table.empty()) {
+        f.byte(0xFF);
+        for (const char c : std::string_view("throttle")) f.byte(static_cast<uint8_t>(c));
+        f.count(m.throttle_table.size());
+        for (const ThrottlePoint& pt : m.throttle_table) {
+            f.f32(pt.throttle);
+            f.f32(pt.thrust_n);
+        }
+    }
     // The contact shape (L82), only when present, so a model without one folds exactly what it always folded. Its description is
     // everything the shape row is compiled from.
     if (m.shape) {
