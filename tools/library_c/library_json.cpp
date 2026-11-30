@@ -18,9 +18,12 @@
 #include "scene/library_place.hpp"
 #include "scene/library_query.hpp"
 #include "scene/library_set.hpp"
+#include "scene/compose.hpp"
 #include "scene/library_validate.hpp"
 #include "scene/model_file.hpp"
+#include "scene/scene_file.hpp"
 #include "vehicles/airframe_compile.hpp"
+#include "world/world_file.hpp"
 
 namespace spade::libc {
 
@@ -467,6 +470,62 @@ Answer op_compose_placement(const Json& req) {
     return ok_answer("compose_placement", Json{{"items", std::move(out)}});
 }
 
+// compose: a scene's TEXT and the base directory its world file is found in, answered as the world's canonical text and a manifest of what the scene placed
+// (one row per asset, then per vehicle, in scene order). Pure: it reads the world file under `base_dir` and nothing else (a mesh part's sidecar, by the
+// scene's own path). All or nothing: a refusal carries nothing of the scene.
+Json placed_row(const std::string& name, const char* kind, const spade::SdfPose& pose) {
+    glm::quat q = pose.rotation;
+    if (q.w < 0.0f) q = -q;
+    return Json{{"name", name},
+                {"kind", kind},
+                {"id", nullptr},
+                {"pose", Json{{"pos", Json::array({pose.position.x, pose.position.y, pose.position.z})},
+                              {"quat", Json::array({q.w, q.x, q.y, q.z})},
+                              {"scale", pose.scale}}},
+                {"label", name},
+                {"layer", nullptr}};
+}
+
+Answer op_compose(const Json& req) {
+    only_keys(req, {"scene", "base_dir"}, "", true);
+    const std::string text = as_string(need(req, "scene", ""), "scene");
+    const fs::path base = path_of(as_string(need(req, "base_dir", ""), "base_dir"));
+    if (!base.is_absolute()) return refused_answer("compose", refusal("relative_path", "base_dir must be an absolute path", "base_dir"));
+
+    const auto scene = sc::scene_from_yaml(text, base);
+    if (!scene) return refused_answer("compose", refusal("scene_invalid", scene.error().context));
+
+    // The world is found under the base dir and nowhere else: a path that climbs out of it is refused by name (the scene reader already refuses an absolute one).
+    const fs::path world_rel = path_of(scene->world.file).lexically_normal();
+    if (world_rel.empty() || world_rel.is_absolute() || *world_rel.begin() == "..") {
+        return refused_answer("compose", refusal("world_path_escapes", "the world file '" + scene->world.file + "' must be a path inside the base directory", "world.file"));
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(base / world_rel, ec)) {
+        return refused_answer("compose", refusal("world_file_missing", "the world file '" + scene->world.file + "' is not in the base directory", "world.file"));
+    }
+    const auto world = spade::load_world_file(base / world_rel);
+    if (!world) return refused_answer("compose", refusal("world_invalid", world.error().context, "world.file"));
+    const auto hash = sc::world_hash(*world);
+    if (!hash) return refused_answer("compose", refusal("world_invalid", hash.error().context, "world.file"));
+    if (*hash != scene->world.hash) {
+        return refused_answer("compose", refusal("world_hash_mismatch", "the world file is not the world this scene names (its hash differs)", "world.hash"));
+    }
+
+    const auto composed = sc::compose(*scene, *world);
+    if (!composed) {
+        const bool capacity = composed.error().code == spade::Code::capacity_exceeded;
+        return refused_answer("compose", refusal(capacity ? "capacity_exceeded" : "compose_refused", composed.error().context));
+    }
+    const auto world_yaml = spade::world_to_yaml(composed->world);
+    if (!world_yaml) return refused_answer("compose", refusal("compose_refused", world_yaml.error().context));
+
+    Json placed = Json::array();
+    for (const sc::SceneAsset& a : scene->assets) placed.push_back(placed_row(a.name, "asset", a.pose));
+    for (const sc::VehiclePlacement& v : composed->vehicles) placed.push_back(placed_row(v.name, "vehicle", spade::SdfPose{v.start.pos, v.start.orient, 1.0f}));
+    return ok_answer("compose", Json{{"world_yaml", *world_yaml}, {"manifest", Json{{"placed", std::move(placed)}}}});
+}
+
 // mesh_file_info: a file by absolute `path`, or by the `id` of an entry that has one; `unit` names the unit of an STL or OBJ file, which declares none.
 Answer op_mesh_file_info(const Library& lib, const Json& req) {
     only_keys(req, {"path", "id", "unit"}, "", true);
@@ -568,7 +627,7 @@ Answer op_compile(const Library& lib, const Json& req) {
 
 // Ops the contract names and this build does not answer yet ([shape]), and ops it does not name.
 bool is_known_op(std::string_view op) {
-    for (std::string_view s : {"list", "find", "resolve", "hash_text", "validate", "compose_placement", "mesh_file_info", "reload", "create_root",
+    for (std::string_view s : {"list", "find", "resolve", "hash_text", "validate", "compose_placement", "compose", "mesh_file_info", "reload", "create_root",
                                "add_entry", "update_entry", "remove_entry", "compile", "evaluate"}) {
         if (op == s) return true;
     }
@@ -635,6 +694,7 @@ Answer call_library(const Library& lib, std::string_view op, std::string_view re
         if (op == "hash_text") return op_hash_text(req);
         if (op == "validate") return op_validate(req);
         if (op == "compose_placement") return op_compose_placement(req);
+        if (op == "compose") return op_compose(req);
         if (op == "mesh_file_info") return op_mesh_file_info(lib, req);
         if (op == "compile") return op_compile(lib, req);
         return refused_answer(op, refusal("not_implemented", "'" + std::string(op) + "' is not built in this version"));

@@ -150,7 +150,7 @@
  "rc": 0,
  "response": {
   "format": "spade.library/1",
-  "minor": 0,
+  "minor": 1,
   "op": "compose_placement",
   "ok": true,
   "result": {

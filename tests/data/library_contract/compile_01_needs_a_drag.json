@@ -15,7 +15,7 @@
  "rc": 1,
  "response": {
   "format": "spade.library/1",
-  "minor": 0,
+  "minor": 1,
   "op": "compile",
   "ok": false,
   "refusal": {

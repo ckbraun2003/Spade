@@ -5,7 +5,7 @@
 //                                             real library. KAT's test double replays the same files. `message` is ignored (it is for people
 //                                             and may change); `$FIXTURES` is this folder, so the files carry no machine's path
 //   LibraryC.TheGoldenFilesCoverTheSlice      every op the slice answers has a golden, and so does each refusal code it can raise
-//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.0"
+//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.1"
 //   LibraryC.MisuseAnswersTwo                 a null handle, op or request answers 2, with the refusal when there is somewhere to put it
 //   LibraryC.AResponseIsFreedWithTheLibrarysFree   free(nullptr) and close(nullptr) are fine
 //   LibraryC.ReadsRunConcurrentlyOnOneHandle  four threads find the same entry and get the same answer
@@ -30,7 +30,10 @@
 #include <nlohmann/json.hpp>
 
 #include "../tools/library_c/spade_library.h"
+#include "scene/compose.hpp"
 #include "scene/model_file.hpp"
+#include "scene/scene_file.hpp"
+#include "world/world_file.hpp"
 #include "unique_temp.hpp"
 
 namespace {
@@ -168,17 +171,18 @@ TEST(LibraryC, TheGoldenFilesCoverTheSlice) {
             }
         }
     }
-    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile"}) {
+    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile", "compose"}) {
         EXPECT_TRUE(ops.count(op) != 0) << "no golden exchange for op " << op;
     }
     for (const char* code :
          {"invalid_request", "unknown_op", "unsupported_format", "not_implemented", "relative_path", "duplicate_root", "open_failed", "root_unavailable",
-          "root_not_loaded", "bare_id", "entry_not_found", "store_file_missing", "hash_mismatch", "adjust_out_of_range"}) {
+          "root_not_loaded", "bare_id", "entry_not_found", "store_file_missing", "hash_mismatch", "adjust_out_of_range", "scene_invalid", "world_hash_mismatch",
+          "compose_refused", "world_file_missing", "world_path_escapes", "capacity_exceeded"}) {
         EXPECT_TRUE(codes.count(code) != 0) << "no golden exchange raises " << code;
     }
 }
 
-TEST(LibraryC, TheVersionStringIsTheFormat) { EXPECT_STREQ(spade_lib_version(), "spade.library/1.0"); }
+TEST(LibraryC, TheVersionStringIsTheFormat) { EXPECT_STREQ(spade_lib_version(), "spade.library/1.1"); }
 
 TEST(LibraryC, MisuseAnswersTwo) {
     char* response = nullptr;
@@ -384,6 +388,147 @@ TEST(LibraryC, CompileAnswersTheQuadsModelAndInertia) {
     EXPECT_GT(fit.at("thrust_coeff").get<double>(), 0.0);
     EXPECT_EQ(fit.at("provenance").at("mass_and_inertia"), "from_parts");
     EXPECT_EQ(fit.at("provenance").at("drag"), "given");
+}
+
+// ---- compose (bars C1..C6, C10, C12 of Test-Docs' kat-bars; the op takes scene TEXT and a base dir and answers {world_yaml, manifest}) ----------------------------------
+
+fs::path scenes_dir() { return fixtures() / "scenes"; }
+
+// The scene text in tests/data/library_contract/scenes/<stem>.scene.yaml, and the op's request for it.
+std::string scene_text(const std::string& stem) { return slurp(scenes_dir() / (stem + ".scene.yaml")); }
+
+Json compose_request(const std::string& text) { return Json{{"scene", text}, {"base_dir", generic(scenes_dir())}}; }
+
+Exchange compose_call(const std::string& text) {
+    return run(Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}}, "compose", compose_request(text));
+}
+
+// The pose a manifest row shows: position, quaternion [w, x, y, z] with w >= 0, scale.
+Json manifest_pose(const spade::SdfPose& p) {
+    glm::quat q = p.rotation;
+    if (q.w < 0.0f) q = -q;
+    return Json{{"pos", Json::array({p.position.x, p.position.y, p.position.z})}, {"quat", Json::array({q.w, q.x, q.y, q.z})}, {"scale", p.scale}};
+}
+
+// C1, C2. Covered: C1 (same answer as the C++ call), C2 (one row per placed thing, assets then vehicles, scene order).
+TEST(LibraryC, ComposeAnswersWhatTheCppComposeReturns) {
+    for (const char* stem : {"gate", "flat"}) {
+        const std::string text = scene_text(stem);
+        const auto scene = spade::scene::scene_from_yaml(text, scenes_dir());
+        ASSERT_TRUE(scene.has_value()) << scene.error().context;
+        const auto world = spade::load_world_file(scenes_dir() / scene->world.file);
+        ASSERT_TRUE(world.has_value()) << world.error().context;
+        const auto direct = spade::scene::compose(*scene, *world);
+        ASSERT_TRUE(direct.has_value()) << direct.error().context;
+
+        const Exchange ex = compose_call(text);
+        ASSERT_EQ(ex.rc, 0) << stem << ": " << ex.response.dump(2);
+        const Json& result = ex.response.at("result");
+        ASSERT_EQ(result.size(), 2u) << "result is {world_yaml, manifest} and nothing else";
+        EXPECT_EQ(ex.response.at("warnings"), Json::array());
+        // the world text reads back as the world compose() returned: the same hash, and the same canonical text
+        const auto back = spade::world_from_yaml(result.at("world_yaml").get<std::string>());
+        ASSERT_TRUE(back.has_value()) << back.error().context;
+        EXPECT_EQ(spade::scene::world_hash(*back).value(), spade::scene::world_hash(direct->world).value()) << stem;
+        EXPECT_EQ(result.at("world_yaml").get<std::string>(), spade::world_to_yaml(direct->world).value()) << stem;
+        // one row per placed thing: the assets, then the vehicles, in file order
+        const Json& placed = result.at("manifest").at("placed");
+        ASSERT_EQ(placed.size(), scene->assets.size() + direct->vehicles.size()) << stem;
+        std::size_t row = 0;
+        for (const spade::scene::SceneAsset& a : scene->assets) {
+            const Json& r = placed[row++];
+            EXPECT_EQ(r.at("name"), a.name);
+            EXPECT_EQ(r.at("kind"), "asset");
+            EXPECT_TRUE(r.at("id").is_null()) << "a hand-written asset has no library id";
+            EXPECT_EQ(r.at("pose"), manifest_pose(a.pose));
+            EXPECT_EQ(r.at("label"), a.name);
+            EXPECT_TRUE(r.at("layer").is_null());
+        }
+        for (const spade::scene::VehiclePlacement& v : direct->vehicles) {
+            const Json& r = placed[row++];
+            EXPECT_EQ(r.at("name"), v.name);
+            EXPECT_EQ(r.at("kind"), "vehicle");
+            EXPECT_EQ(r.at("pose"), manifest_pose(spade::SdfPose{v.start.pos, v.start.orient, 1.0f}));
+        }
+        // a v6-or-lower scene has no groups and no views keys at all (C5)
+        EXPECT_FALSE(result.at("manifest").contains("groups"));
+        EXPECT_FALSE(result.contains("views"));
+    }
+}
+
+// C3. Covered: the same request twice is the same bytes, and compose_06's request is compose_01's.
+TEST(LibraryC, ComposeIsPureAndRepeatable) {
+    const std::string text = scene_text("flat");
+    const Exchange a = compose_call(text);
+    const Exchange b = compose_call(text);
+    ASSERT_EQ(a.rc, 0);
+    EXPECT_EQ(a.response.dump(), b.response.dump());
+    const Json one = load_golden(fixtures() / "compose_01_flat_scene.json");
+    const Json six = load_golden(fixtures() / "compose_06_repeat_is_byte_identical.json");
+    EXPECT_EQ(one.at("request"), six.at("request"));
+    EXPECT_EQ(one.at("response"), six.at("response"));
+}
+
+// C3, the threads half. Covered: two or more threads composing on one handle get byte-identical answers (the read-op rule, contract line 31).
+TEST(LibraryC, ComposeRunsConcurrentlyOnOneHandle) {
+    const std::string open_text = Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}}.dump();
+    spade_lib* handle = nullptr;
+    char* opened = nullptr;
+    ASSERT_EQ(spade_lib_open(open_text.c_str(), &handle, &opened), 0) << (opened != nullptr ? opened : "");
+    spade_lib_free(opened);
+    const std::string request = compose_request(scene_text("flat")).dump();
+    std::vector<std::string> answers(4);
+    std::vector<int> codes(4, -1);
+    std::vector<std::thread> threads;
+    for (std::size_t t = 0; t < answers.size(); ++t) {
+        threads.emplace_back([&, t] {
+            for (int i = 0; i < 10; ++i) {
+                char* response = nullptr;
+                codes[t] = spade_lib_call(handle, "compose", request.c_str(), &response);
+                if (response != nullptr) {
+                    answers[t] = response;
+                    spade_lib_free(response);
+                }
+            }
+        });
+    }
+    for (std::thread& t : threads) t.join();
+    spade_lib_close(handle);
+    for (std::size_t t = 0; t < answers.size(); ++t) {
+        EXPECT_EQ(codes[t], 0) << t;
+        EXPECT_EQ(answers[t], answers[0]) << "thread " << t << " answered other bytes";
+    }
+    EXPECT_FALSE(answers[0].empty());
+}
+
+// C12. Covered: an absolute world path (the scene reader refuses it), a base_dir that is not absolute, and a missing key each refuse by name; a path that climbs out with .. is compose_07.
+TEST(LibraryC, ComposeReadsOnlyUnderTheBaseDir) {
+    std::string text = scene_text("gate");
+    const std::string from = "file: \"gate.world.yaml\"";
+    ASSERT_NE(text.find(from), std::string::npos);
+    std::string absolute = text;
+    absolute.replace(absolute.find(from), from.size(), "file: \"" + generic(scenes_dir() / "gate.world.yaml") + "\"");
+    const Exchange abs = compose_call(absolute);
+    EXPECT_EQ(abs.rc, 1);
+    EXPECT_EQ(abs.response.at("refusal").at("code"), "scene_invalid") << "the scene reader's own refusal of an absolute world path";
+    Json relative = compose_request(text);
+    relative["base_dir"] = "scenes";
+    const Exchange rel = run(Json{{"roots", Json::array()}}, "compose", relative);
+    EXPECT_EQ(rel.rc, 1);
+    EXPECT_EQ(rel.response.at("refusal").at("code"), "relative_path");
+    EXPECT_EQ(rel.response.at("refusal").at("field"), "base_dir");
+    Json no_scene = compose_request(text);
+    no_scene.erase("scene");
+    const Exchange missing = run(Json{{"roots", Json::array()}}, "compose", no_scene);
+    EXPECT_EQ(missing.response.at("refusal").at("code"), "invalid_request");
+    EXPECT_EQ(missing.response.at("refusal").at("field"), "scene");
+}
+
+// C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).
+TEST(LibraryC, EveryResponseCarriesTheMinorOne) {
+    for (const fs::path& file : golden_files()) {
+        EXPECT_EQ(load_golden(file).at("response").at("minor"), 1) << file.filename().string();
+    }
 }
 
 }  // namespace
