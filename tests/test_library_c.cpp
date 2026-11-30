@@ -30,7 +30,10 @@
 #include <nlohmann/json.hpp>
 
 #include "../tools/library_c/spade_library.h"
+#include "scene/compose.hpp"
 #include "scene/model_file.hpp"
+#include "scene/scene_file.hpp"
+#include "world/world_file.hpp"
 #include "unique_temp.hpp"
 
 namespace {
@@ -168,17 +171,18 @@ TEST(LibraryC, TheGoldenFilesCoverTheSlice) {
             }
         }
     }
-    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile"}) {
+    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile", "compose"}) {
         EXPECT_TRUE(ops.count(op) != 0) << "no golden exchange for op " << op;
     }
     for (const char* code :
          {"invalid_request", "unknown_op", "unsupported_format", "not_implemented", "relative_path", "duplicate_root", "open_failed", "root_unavailable",
-          "root_not_loaded", "bare_id", "entry_not_found", "store_file_missing", "hash_mismatch", "adjust_out_of_range"}) {
+          "root_not_loaded", "bare_id", "entry_not_found", "store_file_missing", "hash_mismatch", "adjust_out_of_range", "scene_invalid", "world_hash_mismatch",
+          "compose_refused", "world_file_missing", "world_path_escapes"}) {
         EXPECT_TRUE(codes.count(code) != 0) << "no golden exchange raises " << code;
     }
 }
 
-TEST(LibraryC, TheVersionStringIsTheFormat) { EXPECT_STREQ(spade_lib_version(), "spade.library/1.0"); }
+TEST(LibraryC, TheVersionStringIsTheFormat) { EXPECT_STREQ(spade_lib_version(), "spade.library/1.1"); }
 
 TEST(LibraryC, MisuseAnswersTwo) {
     char* response = nullptr;
@@ -384,6 +388,116 @@ TEST(LibraryC, CompileAnswersTheQuadsModelAndInertia) {
     EXPECT_GT(fit.at("thrust_coeff").get<double>(), 0.0);
     EXPECT_EQ(fit.at("provenance").at("mass_and_inertia"), "from_parts");
     EXPECT_EQ(fit.at("provenance").at("drag"), "given");
+}
+
+// ---- compose (bars C1..C6, C10, C12 of Test-Docs' kat-bars; the op takes scene TEXT and a base dir and answers {world_yaml, manifest}) ----------------------------------
+
+fs::path scenes_dir() { return fixtures() / "scenes"; }
+
+// The scene text in tests/data/library_contract/scenes/<stem>.scene.yaml, and the op's request for it.
+std::string scene_text(const std::string& stem) { return slurp(scenes_dir() / (stem + ".scene.yaml")); }
+
+Json compose_request(const std::string& text) { return Json{{"scene", text}, {"base_dir", generic(scenes_dir())}}; }
+
+Exchange compose_call(const std::string& text) {
+    return run(Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}}, "compose", compose_request(text));
+}
+
+// The pose a manifest row shows: position, quaternion [w, x, y, z] with w >= 0, scale.
+Json manifest_pose(const spade::SdfPose& p) {
+    glm::quat q = p.rotation;
+    if (q.w < 0.0f) q = -q;
+    return Json{{"pos", Json::array({p.position.x, p.position.y, p.position.z})}, {"quat", Json::array({q.w, q.x, q.y, q.z})}, {"scale", p.scale}};
+}
+
+// C1, C2. Covered: C1 (same answer as the C++ call), C2 (one row per placed thing, assets then vehicles, scene order).
+TEST(LibraryC, ComposeAnswersWhatTheCppComposeReturns) {
+    for (const char* stem : {"gate", "flat"}) {
+        const std::string text = scene_text(stem);
+        const auto scene = spade::scene::scene_from_yaml(text, scenes_dir());
+        ASSERT_TRUE(scene.has_value()) << scene.error().context;
+        const auto world = spade::load_world_file(scenes_dir() / scene->world.file);
+        ASSERT_TRUE(world.has_value()) << world.error().context;
+        const auto direct = spade::scene::compose(*scene, *world);
+        ASSERT_TRUE(direct.has_value()) << direct.error().context;
+
+        const Exchange ex = compose_call(text);
+        ASSERT_EQ(ex.rc, 0) << stem << ": " << ex.response.dump(2);
+        const Json& result = ex.response.at("result");
+        ASSERT_EQ(result.size(), 2u) << "result is {world_yaml, manifest} and nothing else";
+        EXPECT_EQ(ex.response.at("warnings"), Json::array());
+        // the world text reads back as the world compose() returned: the same hash, and the same canonical text
+        const auto back = spade::world_from_yaml(result.at("world_yaml").get<std::string>());
+        ASSERT_TRUE(back.has_value()) << back.error().context;
+        EXPECT_EQ(spade::scene::world_hash(*back).value(), spade::scene::world_hash(direct->world).value()) << stem;
+        EXPECT_EQ(result.at("world_yaml").get<std::string>(), spade::world_to_yaml(direct->world).value()) << stem;
+        // one row per placed thing: the assets, then the vehicles, in file order
+        const Json& placed = result.at("manifest").at("placed");
+        ASSERT_EQ(placed.size(), scene->assets.size() + direct->vehicles.size()) << stem;
+        std::size_t row = 0;
+        for (const spade::scene::SceneAsset& a : scene->assets) {
+            const Json& r = placed[row++];
+            EXPECT_EQ(r.at("name"), a.name);
+            EXPECT_EQ(r.at("kind"), "asset");
+            EXPECT_TRUE(r.at("id").is_null()) << "a hand-written asset has no library id";
+            EXPECT_EQ(r.at("pose"), manifest_pose(a.pose));
+            EXPECT_EQ(r.at("label"), a.name);
+            EXPECT_TRUE(r.at("layer").is_null());
+        }
+        for (const spade::scene::VehiclePlacement& v : direct->vehicles) {
+            const Json& r = placed[row++];
+            EXPECT_EQ(r.at("name"), v.name);
+            EXPECT_EQ(r.at("kind"), "vehicle");
+            EXPECT_EQ(r.at("pose"), manifest_pose(spade::SdfPose{v.start.pos, v.start.orient, 1.0f}));
+        }
+        // a v6-or-lower scene has no groups and no views keys at all (C5)
+        EXPECT_FALSE(result.at("manifest").contains("groups"));
+        EXPECT_FALSE(result.contains("views"));
+    }
+}
+
+// C3. Covered: the same request twice is the same bytes, and compose_06's request is compose_01's.
+TEST(LibraryC, ComposeIsPureAndRepeatable) {
+    const std::string text = scene_text("flat");
+    const Exchange a = compose_call(text);
+    const Exchange b = compose_call(text);
+    ASSERT_EQ(a.rc, 0);
+    EXPECT_EQ(a.response.dump(), b.response.dump());
+    const Json one = load_golden(fixtures() / "compose_01_flat_scene.json");
+    const Json six = load_golden(fixtures() / "compose_06_repeat_is_byte_identical.json");
+    EXPECT_EQ(one.at("request"), six.at("request"));
+    EXPECT_EQ(one.at("response"), six.at("response"));
+}
+
+// C12. Covered: an absolute world path, a base_dir that is not absolute, and a missing key each refuse by name.
+TEST(LibraryC, ComposeReadsOnlyUnderTheBaseDir) {
+    std::string text = scene_text("gate");
+    const std::string from = "file: \"gate.world.yaml\"";
+    ASSERT_NE(text.find(from), std::string::npos);
+    std::string absolute = text;
+    absolute.replace(absolute.find(from), from.size(), "file: \"" + generic(scenes_dir() / "gate.world.yaml") + "\"");
+    const Exchange abs = compose_call(absolute);
+    EXPECT_EQ(abs.rc, 1);
+    EXPECT_EQ(abs.response.at("refusal").at("code"), "world_path_escapes");
+    EXPECT_EQ(abs.response.at("refusal").at("field"), "world.file");
+    Json relative = compose_request(text);
+    relative["base_dir"] = "scenes";
+    const Exchange rel = run(Json{{"roots", Json::array()}}, "compose", relative);
+    EXPECT_EQ(rel.rc, 1);
+    EXPECT_EQ(rel.response.at("refusal").at("code"), "relative_path");
+    EXPECT_EQ(rel.response.at("refusal").at("field"), "base_dir");
+    Json no_scene = compose_request(text);
+    no_scene.erase("scene");
+    const Exchange missing = run(Json{{"roots", Json::array()}}, "compose", no_scene);
+    EXPECT_EQ(missing.response.at("refusal").at("code"), "invalid_request");
+    EXPECT_EQ(missing.response.at("refusal").at("field"), "scene");
+}
+
+// C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).
+TEST(LibraryC, EveryResponseCarriesTheMinorOne) {
+    for (const fs::path& file : golden_files()) {
+        EXPECT_EQ(load_golden(file).at("response").at("minor"), 1) << file.filename().string();
+    }
 }
 
 }  // namespace
