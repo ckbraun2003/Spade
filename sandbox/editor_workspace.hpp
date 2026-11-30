@@ -158,10 +158,12 @@ class EditorWorkspace {
     // Applies what the panels queued: the edits in order, then the commands.
     void apply_panels() {
         for (const SceneEdit& e : std::exchange(panels_.pending, {})) {
+            if (refuse_while_armed()) continue;  // BLD-502: dropped, not kept for later
             const Serials before = serials();
             settle(before, apply(docs_.scene, e));
         }
         for (const WorldEdit& e : std::exchange(panels_.pending_world, {})) {
+            if (refuse_while_armed()) continue;
             const Serials before = serials();
             settle(before, apply(docs_.world, e));
         }
@@ -197,6 +199,10 @@ class EditorWorkspace {
     // first change is an ordinary edit, and each one after amends it. A
     // refusal shows and keeps the last pose that was accepted.
     void drag(const SceneEdit& e) {
+        if (refuse_while_armed()) {
+            refresh_panels();
+            return;
+        }
         const Serials before = serials();
         if (!drag_step_) {
             drag_step_ = settle(before, apply(docs_.scene, e));
@@ -214,12 +220,14 @@ class EditorWorkspace {
     // Delete and Ctrl+D act on the selected object.
     void key_delete() {
         if (panels_.selection.kind != Selection::Kind::object) return;
+        if (refuse_while_armed()) return;
         const Serials before = serials();
         settle(before, apply(docs_.scene, RemoveObject{panels_.selection.name}));
         refresh_panels();
     }
     void key_duplicate() {
         if (panels_.selection.kind != Selection::Kind::object) return;
+        if (refuse_while_armed()) return;
         const scene::SceneDesc& s = docs_.scene.desc();
         const bool vehicle = find_vehicle(s, panels_.selection.name) != nullptr;
         const Serials before = serials();
@@ -517,6 +525,15 @@ class EditorWorkspace {
         panels_.sources = scene_sources(assets_, builtin ? fs::path() : dir);
     }
 
+    // BLD-502 (decided C6, "disarm first"): while the drone Run flies is ARMED, an edit is refused by name and
+    // changes nothing (the documents, the run, the history). True, with the refusal on the status line, when it is
+    // refused: the caller returns without editing. A disarmed edit goes on as it always did (EDT-007, narrowed).
+    [[nodiscard]] bool refuse_while_armed() {
+        if ((!run_ && !air_) || panels_.pilot.vehicle.empty() || !panels_.pilot.controls.armed) return false;
+        panels_.status = "edit refused: " + panels_.pilot.vehicle + " is armed; disarm first";
+        return true;
+    }
+
     // After an action: a refusal goes to the status line; a change goes onto
     // the history (in the order the documents changed), clears the redo side,
     // and is composed and, while running, carried into the run. True when
@@ -573,6 +590,7 @@ class EditorWorkspace {
     }
 
     void place_armed(glm::vec3 origin, glm::vec3 direction) {
+        if (refuse_while_armed()) return;  // the library item stays armed: disarm the drone, click again
         const LibraryItem item = panels_.library.at(*panels_.armed);
         panels_.armed.reset();
         const float length = glm::length(direction);
@@ -834,6 +852,7 @@ class EditorWorkspace {
     // N15: every mesh of `file` as a part of the selected drone's model (D2),
     // staged (D1), as one undoable edit. A refused edit unstages them.
     void import_parts(const std::filesystem::path& file) {
+        if (refuse_while_armed()) return;  // before anything is written to the staging folder
         const scene::SceneDesc& s = docs_.scene.desc();
         const scene::SceneVehicle* v =
             panels_.selection.kind == Selection::Kind::object ? find_vehicle(s, panels_.selection.name) : nullptr;
@@ -940,6 +959,7 @@ class EditorWorkspace {
     void history(std::deque<Doc>& from, std::deque<Doc>& to, bool back) {
         drag_step_ = false;  // an undo in a drag ends it: nothing may amend the state it went back to
         if (from.empty()) return;
+        if (refuse_while_armed()) return;
         const Doc d = from.back();
         from.pop_back();
         const bool moved = d == Doc::scene ? (back ? docs_.scene.undo() : docs_.scene.redo())

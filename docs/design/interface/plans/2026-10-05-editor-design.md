@@ -135,7 +135,7 @@ Each need is reported to Core through the lead, and nothing widens an include pa
 - **EDT-004** Every committed edit MUST be undoable and redoable, per document, to the history's stated bound.
 - **EDT-005** Saving an unedited scene MUST write its canonical text, so a canonical file MUST come back byte for byte (`SCN-002`).
 - **EDT-006** Save MUST write only a valid scene or world, atomically, through Core's canonical writers.
-- **EDT-007** An edit while running MUST rebuild debounced and carry each surviving vehicle's state by name; a refused rebuild MUST keep the running simulation and show the reason (`INT-2`).
+- **EDT-007** An edit while running MUST rebuild debounced and carry each surviving vehicle's state by name; a refused rebuild MUST keep the running simulation and show the reason (`INT-2`). **Narrowed 2026-11-30 (BLD-502, decided C6 "disarm first"):** this holds for a DISARMED edit; while the drone Run flies is armed, an edit is refused by name in the status line (`edit refused: <vehicle> is armed; disarm first`) and changes nothing, and the same edit applies after Disarm.
 - **EDT-008** Objects MUST be addressed by name; order MUST be shown and edited as configuration (`SCN-005`).
 - **EDT-009** Vehicle starts MUST stay in the design frame end to end (`DBE-013`).
 - **EDT-010** The editor MUST use only installed headers and `spade::` targets (`SL2b`); a missing capability is a need for Core.

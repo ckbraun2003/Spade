@@ -9,7 +9,8 @@
 // this run exactly as it was and returns compose()'s or instantiate()'s error
 // verbatim (EDT-009).
 //
-// THE CARRY (EDT-007) is by name. Each vehicle that keeps its name starts the
+// THE CARRY (EDT-007, narrowed by BLD-502 to the DISARMED case: the workspace refuses an edit while the piloted
+// drone is armed, so rebuild() only ever runs on a disarmed edit) is by name. Each vehicle that keeps its name starts the
 // new run where it was: its design-frame pose, velocity and rates
 // (vehicle_state(), DBE-013), and its rotors' mean speed, which is also the
 // command they hold (VehicleSpawn::rotor_omega is one scalar; per-rotor speeds
