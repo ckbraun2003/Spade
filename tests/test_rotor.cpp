@@ -1533,3 +1533,58 @@ TEST(RotorMotorEntry, NonsenseAsksForNothingAndIsNeverNegativeOrNaN) {
     broken.thrust_coeff = nan;
     EXPECT_EQ(motor_target_omega(broken, MotorCommandKind::thrust_n, 4.0f, false), 0.0f);
 }
+
+// ---------------------------------------------------------------------------
+// K2 1b: the throttle table and the throttle command kind.
+// ---------------------------------------------------------------------------
+namespace {
+
+using spade::vehicles::ThrottlePoint;
+using spade::vehicles::throttle_to_thrust;
+
+constexpr ThrottlePoint kCurve[] = {{0.0f, 0.0f}, {0.5f, 2.0f}, {1.0f, 8.0f}};
+
+}  // namespace
+
+TEST(RotorThrottleTable, IsPiecewiseLinearAndExactAtItsPoints) {
+    EXPECT_EQ(throttle_to_thrust(kCurve, 0.0f), 0.0f);
+    EXPECT_EQ(throttle_to_thrust(kCurve, 0.5f), 2.0f);
+    EXPECT_EQ(throttle_to_thrust(kCurve, 1.0f), 8.0f);
+    EXPECT_FLOAT_EQ(throttle_to_thrust(kCurve, 0.25f), 1.0f);
+    EXPECT_FLOAT_EQ(throttle_to_thrust(kCurve, 0.75f), 5.0f);
+}
+
+TEST(RotorThrottleTable, SaturatesAtBothEndsAndReadsNaNAsZero) {
+    const float inf = std::numeric_limits<float>::infinity();
+    EXPECT_EQ(throttle_to_thrust(kCurve, -0.5f), 0.0f);
+    EXPECT_EQ(throttle_to_thrust(kCurve, -inf), 0.0f);
+    EXPECT_EQ(throttle_to_thrust(kCurve, 1.5f), 8.0f);
+    EXPECT_EQ(throttle_to_thrust(kCurve, inf), 8.0f);
+    EXPECT_EQ(throttle_to_thrust(kCurve, std::numeric_limits<float>::quiet_NaN()), 0.0f);
+}
+
+TEST(RotorThrottleTable, ASingleAndAnEmptyTableAreTotal) {
+    constexpr ThrottlePoint one[] = {{0.3f, 4.0f}};
+    EXPECT_EQ(throttle_to_thrust(one, 0.0f), 4.0f);
+    EXPECT_EQ(throttle_to_thrust(one, 1.0f), 4.0f);
+    EXPECT_EQ(throttle_to_thrust(std::span<const ThrottlePoint>{}, 0.7f), 0.0f);
+}
+
+TEST(RotorMotorEntry, AThrottleCommandGoesThroughTheTableThenTheThrustToSpeedMap) {
+    MotorEntry e = CompetitionMotor();
+    e.throttle_table = kCurve;
+    const double want = std::sqrt(2.0 / static_cast<double>(e.thrust_coeff));  // throttle 0.5 -> 2 N -> sqrt(t / k_T)
+    EXPECT_NEAR(motor_target_omega(e, MotorCommandKind::throttle, 0.5f, true), want, want * 4e-7);
+    // saturating: a throttle above 1 is the last point's thrust (8 N = T_eff, so omega_max)
+    EXPECT_NEAR(motor_target_omega(e, MotorCommandKind::throttle, 3.0f, true), static_cast<double>(kMotorOmegaMax), 1e-3);
+    // armed lifts it to idle, disarmed has no floor; no table asks for nothing
+    const float idle = std::sqrt(kMotorIdleN / e.thrust_coeff);
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::throttle, 0.0f, false), 0.0f);
+    EXPECT_NEAR(motor_target_omega(e, MotorCommandKind::throttle, 0.0f, true), idle, idle * 4e-7);
+    e.throttle_table = {};
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::throttle, 0.5f, false), 0.0f);
+    // nonsense asks for nothing, as for the other kinds
+    e.throttle_table = kCurve;
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::throttle, std::numeric_limits<float>::quiet_NaN(), false), 0.0f);
+    EXPECT_EQ(motor_target_omega(e, MotorCommandKind::throttle, -1.0f, false), 0.0f);
+}

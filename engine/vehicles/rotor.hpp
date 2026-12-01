@@ -9,6 +9,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "state/layout.hpp"
+#include "vehicles/throttle_point.hpp"
 #include "world/medium.hpp"
 #include "world/sdf.hpp"
 
@@ -511,7 +512,7 @@ inline constexpr float kRotorLagSeriesThreshold = 0.25f;
 //   row 1  local_pos | spin_dir
 //   row 2  local_orient
 //   row 3  omega | omega_cmd | thrust_coeff | torque_coeff
-//   row 4  tau_down | _r1 | _r2 | _r3       (tau_down: the fall time constant, 0 = tau; the rest reserved)
+//   row 4  tau_down | _r1 | _r2 | armed    (tau_down: the fall time constant, 0 = tau; armed: the host-side armed flag, 0/1; _r1 _r2 reserved)
 //
 // `body_slot` indexes the SAME world's `bodies` span apply_rotors() is handed
 // -- local to that per-world slice, not a global arena slot, exactly as
@@ -551,7 +552,7 @@ struct alignas(kStd430StructAlignment) RotorRow {
     float tau_down;  // RPM-lag time constant when the command is BELOW the shaft speed, s; 0 = the same as tau (no asymmetry); needs tau > 0
     float _r1;
     float _r2;
-    float _r3;
+    uint32_t armed;  // STATE (host-side, K2 manual flight): 1 = armed (the motor entry floors every command at the idle speed), 0 = disarmed; the kernels never read it
 };
 
 static_assert(std::is_standard_layout_v<RotorRow>, "RotorRow must be standard-layout for offsetof to be meaningful");
@@ -574,7 +575,7 @@ static_assert(offsetof(RotorRow, torque_coeff) == 60);
 static_assert(offsetof(RotorRow, tau_down) == 64);
 static_assert(offsetof(RotorRow, _r1) == 68);
 static_assert(offsetof(RotorRow, _r2) == 72);
-static_assert(offsetof(RotorRow, _r3) == 76);
+static_assert(offsetof(RotorRow, armed) == 76);
 
 // Every vec3/quat starts a 16-byte row, which is what the field order buys.
 static_assert(offsetof(RotorRow, local_pos) % 16 == 0);
@@ -587,7 +588,7 @@ static_assert(sizeof(RotorRow::body_slot) + sizeof(RotorRow::enabled) + sizeof(R
                   sizeof(RotorRow::radius) + sizeof(RotorRow::local_pos) + sizeof(RotorRow::spin_dir) +
                   sizeof(RotorRow::local_orient) + sizeof(RotorRow::omega) + sizeof(RotorRow::omega_cmd) +
                   sizeof(RotorRow::thrust_coeff) + sizeof(RotorRow::torque_coeff) + sizeof(RotorRow::tau_down) +
-                  sizeof(RotorRow::_r1) + sizeof(RotorRow::_r2) + sizeof(RotorRow::_r3) ==
+                  sizeof(RotorRow::_r1) + sizeof(RotorRow::_r2) + sizeof(RotorRow::armed) ==
               sizeof(RotorRow),
               "RotorRow has implicit padding: every byte must belong to a named field");
 
@@ -656,12 +657,20 @@ static_assert(sizeof(RotorRow::body_slot) + sizeof(RotorRow::enabled) + sizeof(R
 // NaN or infinite command asks for nothing (0, so an armed rotor idles). `thrust_coeff` <= 0 or NaN makes a thrust command
 // meaningless and gives 0 (a rotor_speed command does not use it).
 // ---------------------------------------------------------------------------
-enum class MotorCommandKind : uint32_t { rotor_speed = 0, thrust_n = 1 };
+enum class MotorCommandKind : uint32_t { rotor_speed = 0, thrust_n = 1, throttle = 2 };
+
+// THE THROTTLE TABLE (K2 1b): one per vehicle, the same for all its motors (KAT's airframes have one curve): the thrust one motor makes at a
+// normalised throttle. Piecewise linear through the points, SATURATING at both ends (a throttle below the first point gives the first point's
+// thrust, above the last gives the last's). The points' throttles are strictly increasing in [0, 1]; the model validates that (the function below
+// does not re-check it, so a table that is not increasing gives an unspecified but finite answer). An empty table gives 0.
+// The table's thrust at `throttle`. A NaN throttle is read as 0 (the first point); an infinite one saturates.
+[[nodiscard]] float throttle_to_thrust(std::span<const ThrottlePoint> table, float throttle) noexcept;
 
 struct MotorEntry {
     float thrust_coeff = 0.0f;   // k_T, N s^2: as RotorRow::thrust_coeff
     float idle_thrust_n = 0.0f;  // thrust of the armed idle floor, N; 0 = no floor
     float omega_max = 0.0f;      // rad/s; <= 0 = no cap
+    std::span<const ThrottlePoint> throttle_table;  // the throttle kind reads it (K2 1b); empty = a throttle command asks for nothing
 };
 
 [[nodiscard]] float motor_target_omega(const MotorEntry& entry, MotorCommandKind kind, float value, bool armed) noexcept;

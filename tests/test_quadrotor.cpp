@@ -732,7 +732,7 @@ TEST(Quadrotor, SpawnBuildsTheBodyEveryRotorAndTheSensorAndSeedsTheRotorsInTrim)
         EXPECT_EQ((*row)->tau_down, 0.0f);
         EXPECT_EQ((*row)->_r1, 0.0f);
         EXPECT_EQ((*row)->_r2, 0.0f);
-        EXPECT_EQ((*row)->_r3, 0.0f);
+        EXPECT_EQ((*row)->armed, 0u);
     }
     EXPECT_EQ(code_of(sim->rotor(*vehicle, 4)), code(spade::Code::invalid_argument));
 

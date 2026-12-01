@@ -1332,6 +1332,22 @@ public:
     [[nodiscard]] Result<void> set_rotor_commands(const VehicleRef& ref, std::span<const float> omega_cmd);
 
     // ---------------------------------------------------------------------
+    // The MOTOR ENTRY (K2, the manual-flight slice), host-side at command time, identical on both backends (the kernel only sees omega_cmd).
+    //
+    // set_motor_commands: one value per rotor in `kind` (rotor_speed rad/s, thrust_n N, throttle 0..1 through the model's throttle_table, the
+    // table then the thrust-to-speed map), written as omega_cmd after the armed idle floor and the omega_max cap (vehicles/rotor.hpp's
+    // motor_target_omega). set_rotor_commands stays the raw rotor_speed door (no floor, no cap). Refusals, all-or-nothing, no state change:
+    // wrong count (invalid_argument naming both), unknown kind, a NaN/negative/infinite value ("every value must be finite and >= 0"; a throttle
+    // above 1 is NOT refused, it saturates), and set_rotor_commands' own ref refusals.
+    //
+    // set_armed: the armed flag, one 0/1 lane on every rotor row of the vehicle (registered state: it rides every snapshot). Arming lifts the
+    // current omega_cmd to the idle floor; disarming sets omega_cmd to 0. Asking for the state it already has changes nothing. A vehicle with no
+    // rotors is refused by name (the flag lives on the rotor rows).
+    // ---------------------------------------------------------------------
+    [[nodiscard]] Result<void> set_motor_commands(const VehicleRef& ref, vehicles::MotorCommandKind kind, std::span<const float> values);
+    [[nodiscard]] Result<void> set_armed(const VehicleRef& ref, bool armed);
+
+    // ---------------------------------------------------------------------
     // apply_wrench -- accumulate an external force and torque onto a body.
     //
     // The v1 input door: the replay corpus's "input script" applies forces

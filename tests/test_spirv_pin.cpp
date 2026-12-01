@@ -20,6 +20,9 @@
 // and a command below the shaft speed say so (the host pass's own two lines), and assigns omega = omega_cmd when there is no lag (tau <= 0), since
 // `w + (cmd - w) * 1` is not cmd in float. Old -> new: 32: 0xeabffc38c9ade1b3 -> 0x11e3103f50875e5a; 64: 0x4cd195a3816c6293 -> 0xff991416eb19603a; 128: 0xaabea42d4d5c55d3 -> 0xc4138b243d0493fa.
 // Every other row is unchanged (the run named exactly these three).
+// RE-TAKEN ONCE MORE, the same three `rotors` rows (the manual-flight slice, 2026-11-30): RotorRow's reserved lane `_r3` is named `armed` (uint) in layouts.slang
+// (a host-side flag the kernel never reads; SPIR-V carries member names). Old -> new: 32: 0x11e3103f50875e5a -> 0xf3676ff19419d457; 64: 0xff991416eb19603a -> 0xeac4ba8bc96d9877;
+// 128: 0xc4138b243d0493fa -> 0x0943a21778636db7. Every other row is unchanged (the run named exactly these three).
 #include <gtest/gtest.h>
 
 #include <cstddef>
@@ -280,9 +283,9 @@ const Row kRows[] = {
     {&spade::compute::gen::kSpvVariants_points_positions, "points_positions", 32, 0x0f34ed07b2209ee8ull},
     {&spade::compute::gen::kSpvVariants_points_positions, "points_positions", 64, 0xd345cfee9c44e588ull},
     {&spade::compute::gen::kSpvVariants_points_positions, "points_positions", 128, 0x7e4a8a4a8e723348ull},
-    {&spade::compute::gen::kSpvVariants_rotors, "rotors", 32, 0x11e3103f50875e5aull},
-    {&spade::compute::gen::kSpvVariants_rotors, "rotors", 64, 0xff991416eb19603aull},
-    {&spade::compute::gen::kSpvVariants_rotors, "rotors", 128, 0xc4138b243d0493faull},
+    {&spade::compute::gen::kSpvVariants_rotors, "rotors", 32, 0xf3676ff19419d457ull},
+    {&spade::compute::gen::kSpvVariants_rotors, "rotors", 64, 0xeac4ba8bc96d9877ull},
+    {&spade::compute::gen::kSpvVariants_rotors, "rotors", 128, 0x0943a21778636db7ull},
     // sensor_gnss and sensor_imu RE-RECORDED (physics/sensor-errors, O140 phase 1): layouts.slang renamed three IMU pads, `_reserved0` and one GNSS pad to
     // their new fields (range_a, range_g, adc_bits, turn_on_sigma_a/g, turn_on_bias) at the SAME offsets, and the struct member names are debug names in
     // the SPIR-V, so the six rows below moved while the arithmetic did not: no kernel reads a renamed field. The proof: the whole `-L gpu` (459 run, 0

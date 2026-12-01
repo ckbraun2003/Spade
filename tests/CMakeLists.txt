@@ -576,6 +576,8 @@ if(SPADE_VULKAN)
         test_gpu_point_samples.cpp
         test_gpu_world_wind.cpp
         test_gpu_rotor_nolag.cpp
+        test_gpu_motor_entry.cpp
+        test_motor_entry.cpp
         test_gpu_rigid_contact.cpp
         test_gpu_grid_kernels.cpp
         test_gpu_airflow_projection.cpp

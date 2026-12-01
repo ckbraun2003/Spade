@@ -70,11 +70,14 @@ Result<ModelType> make_quadrotor(const QuadrotorParams& params) {
         rotor.radius = calibration.radius;
         rotor.thrust_coeff = calibration.thrust_coeff;
         rotor.torque_coeff = calibration.torque_coeff;
+        rotor.idle_thrust_n = calibration.idle_thrust_n;
+        rotor.omega_max = calibration.omega_max;
         model.rotors.push_back(rotor);
     }
 
     model.drag_bodies.push_back(params.drag);
     model.imu_mounts.push_back(params.imu);
+    model.throttle_table = params.throttle_table;
 
     // Everything else -- mass, inertia, the four radii and coefficients, the
     // spin layout's entries, the drag mode, the IMU's sigmas -- is checked by

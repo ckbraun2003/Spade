@@ -296,7 +296,7 @@ void init_rotor_row(const RowInit& in) noexcept {
     row.tau_down = rotor.desc.tau_down;
     row._r1 = 0.0f;
     row._r2 = 0.0f;
-    row._r3 = 0.0f;
+    row.armed = 0u;
     // LAST, like body_flags::active in init_body and `kind` in
     // init_imu_row: until `enabled` is set the row is inert to
     // apply_rotors(), so a partially written row can never be stepped.

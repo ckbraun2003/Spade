@@ -146,6 +146,8 @@ struct RotorParams {
     float radius = 0.12f;        // disc radius R, m; MUST be > 0
     float thrust_coeff = 0.0f;   // k_T in T_static = k_T w^2, N s^2; > 0
     float torque_coeff = 0.0f;   // k_Q in Q = k_Q w^2, N m s^2; >= 0
+    float idle_thrust_n = 0.0f;  // the armed idle floor's thrust, N; 0 = none (RotorDesc's)
+    float omega_max = 0.0f;      // shaft-speed cap, rad/s; 0 = none (RotorDesc's)
 };
 
 // ---------------------------------------------------------------------------
@@ -182,6 +184,9 @@ struct QuadrotorParams {
     // The one IMU, at its mount. Defaults to an ideal sensor at the COM
     // sampling every substep (sensors/imu.hpp's default posture).
     ImuMountDesc imu{};
+
+    // The throttle table, copied to ModelType::throttle_table (empty = none).
+    std::vector<ThrottlePoint> throttle_table{};
 };
 
 // ---------------------------------------------------------------------------
