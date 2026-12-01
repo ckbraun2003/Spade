@@ -105,7 +105,7 @@ TEST(RenderPbrLite, PB3TheVisibilityIsKelemenWithItsFloorAndBoundedBy0p3125) {
     using spade::render::pbr_visibility;
     EXPECT_NEAR(pbr_visibility(1.0f), 0.25f, 1.0e-7f);
     EXPECT_NEAR(pbr_visibility(0.9f), 1.0f / (4.0f * 0.81f), 1.0e-6f);
-    EXPECT_NEAR(pbr_visibility(0.8f), 1.0f / (4.0f * 0.64f), 1.0e-6f);
+    EXPECT_NEAR(pbr_visibility(0.95f), 1.0f / (4.0f * 0.9025f), 1.0e-6f);
     EXPECT_NEAR(pbr_visibility(std::sqrt(0.8f)), 0.3125f, 1.0e-6f) << "the floor begins here";
     for (float lh : {0.88f, 0.7f, 0.5f, 0.1f, 0.0f}) EXPECT_NEAR(pbr_visibility(lh), 0.3125f, 1.0e-6f) << "floored: never more than 0.3125, L.H " << lh;
 }

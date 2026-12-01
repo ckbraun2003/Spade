@@ -1,11 +1,34 @@
 #pragma once
 // ---------------------------------------------------------------------------
 // pbr_lite.hpp -- realistic-materials slice B (docs/design/rendering/plans/2026-12-01-realistic-materials.md section 2): the PBR-lite shading model as PURE functions of a metallic, a roughness, a
-// unit normal, a unit direction to the eye and the scene's Lighting. No Material field, no format, no raster hook yet: wiring it to a material (and the per-pixel fill, the ground, the marcher) comes
-// after Core's MaterialDesc::pbr.
+// unit normal, a unit direction to the eye and the scene's Lighting. No Material field, no format, no raster hook yet: wiring it to a material (and the per-pixel fill, the ground, the marcher)
+// comes after Core's MaterialDesc::pbr. fp32; + - * / and sqrt only (no libm: the source scans hold it), the fifth power as multiplies.
 //
-// RED STUB: every function returns zero, so tests/test_render_pbr_lite.cpp builds and fails on its analytic values. The model table and the real bodies arrive with the GREEN commit.
+// THE MODEL, every constant (a test written from this table in double is TD's MB3; tests/test_render_pbr_lite.cpp holds each line to a closed form):
+//
+//   N unit normal, V unit direction to the eye, L = lighting.sun_direction (unit, toward the sun), H = normalize(L + V), N.L, N.V, N.H, L.H dot products (N.L, N.H, L.H clamped to >= 0, N.V to [0, 1]).
+//   metallic m in [0, 1]; roughness r in [0.04, 1] (Core's validator refuses outside it; nothing here clamps). alpha = r * r.
+//   base = the material's base colour (linear RGB).
+//
+//   F0          = base * m + 0.04 * (1 - m)                                    (0.04: a dielectric reflects 4% at normal incidence, whatever its colour)
+//   Schlick     F(c)  = 1 * x5 + F0 * (1 - x5),            x = 1 - c, x5 = x^5   (F0 at c = 1, exactly 1 at c = 0)
+//   damped      Fr(c) = max(1 - r, F0) * x5 + F0 * (1 - x5)                       (the sky reflection's: a rough surface has no rim; per channel)
+//   D (GGX)     D(N.H) = alpha^2 / (pi * ((1 - (N.H)^2) + (N.H)^2 alpha^2)^2)     (= alpha^2 / (pi ((N.H)^2 (alpha^2 - 1) + 1)^2) without the cancellation at the peak; normalised: the
+//                                                                                   integral of D (N.H) over the hemisphere is 1)
+//   V (visib.)  V(L.H) = 1 / (4 * max((L.H)^2, 0.8))                              (Kelemen's 1 / (4 (L.H)^2), floored so it never exceeds 0.3125; see kPbrVisibilityFloorLh2 for why)
+//
+//   diffuse        = base * (1 - m) * (sun_color * sun_intensity * N.L + ambient_color)          (exactly shade_vertex_color's for m = 0)
+//   diffuse_sun    = base * (1 - m) *  sun_color * sun_intensity * N.L
+//   specular_sun   = sun_color * sun_intensity * pi * D(N.H) * V(L.H) * F(L.H) * N.L             when N.L > 0 and N.V > 0, else 0
+//                    (pi because this engine's Lambert has no 1 / pi: radiance = albedo * sun * N.L, so a lobe whose BRDF integrates to F must carry the pi to sit on the same scale)
+//   reflection     = ( sky(R) * (1 - r^2) + ambient_color * r^2 ) * Fr(N.V),     R = 2 (N.V) N - V,  sky() = sky_gradient_color(lighting, R)
+//   combined       = diffuse + specular_sun + reflection;     sun = diffuse_sun + specular_sun       (a shadow removes `sun` and nothing else: the ambient diffuse and the reflection stay)
+//
+// Unlit and emissive materials never reach this (the caller keeps today's path for them). No point lights, no IBL, no clear coat, no anisotropy, no subsurface, no normal maps (RS6).
 // ---------------------------------------------------------------------------
+
+#include <algorithm>
+#include <cmath>
 
 #include <glm/glm.hpp>
 
@@ -22,6 +45,7 @@ inline constexpr float kPbrDielectricF0 = 0.04f;
 // Kelemen's visibility 1 / (4 L.H^2) has L.H^2 floored here, so the visibility never exceeds 1 / (4 x 0.8) = 0.3125: with 1/2 (a right angle between the sun and the eye) a white metal seen at a grazing
 // angle reflected 1.35 of the light it receives at roughness 1 (a numeric sum, in the test); with 0.8 it never reflects more than 0.969, at any eye angle.
 inline constexpr float kPbrVisibilityFloorLh2 = 0.8f;
+inline constexpr float kPbrPi = 3.14159265f;
 
 // What one pixel's shading is made of; the parts a shadow touches are kept apart (a shadow removes diffuse_sun and specular_sun, never the rest).
 struct PbrShaded {
@@ -33,15 +57,67 @@ struct PbrShaded {
     [[nodiscard]] glm::vec3 sun() const { return diffuse_sun + specular_sun; }
 };
 
-[[nodiscard]] inline float pbr_alpha(float roughness) { (void)roughness; return 0.0f; }
-[[nodiscard]] inline float pbr_ggx_d(float n_dot_h, float alpha) { (void)n_dot_h; (void)alpha; return 0.0f; }
-[[nodiscard]] inline float pbr_visibility(float l_dot_h) { (void)l_dot_h; return 0.0f; }
-[[nodiscard]] inline glm::vec3 pbr_f0(const glm::vec3& base, float metallic) { (void)base; (void)metallic; return glm::vec3(0.0f); }
-[[nodiscard]] inline glm::vec3 pbr_fresnel_schlick(const glm::vec3& f0, float cos_theta) { (void)f0; (void)cos_theta; return glm::vec3(0.0f); }
-[[nodiscard]] inline glm::vec3 pbr_fresnel_rough(const glm::vec3& f0, float cos_theta, float roughness) { (void)f0; (void)cos_theta; (void)roughness; return glm::vec3(0.0f); }
+[[nodiscard]] inline float pbr_alpha(float roughness) { return roughness * roughness; }
+
+[[nodiscard]] inline float pbr_ggx_d(float n_dot_h, float alpha) {
+    const float alpha2 = alpha * alpha;
+    const float nh2 = n_dot_h * n_dot_h;
+    const float d = (1.0f - nh2) + nh2 * alpha2;  // (N.H)^2 (alpha^2 - 1) + 1 without the cancellation at the peak
+    return alpha2 / (kPbrPi * d * d);
+}
+
+[[nodiscard]] inline float pbr_visibility(float l_dot_h) { return 1.0f / (4.0f * std::max(l_dot_h * l_dot_h, kPbrVisibilityFloorLh2)); }
+
+[[nodiscard]] inline glm::vec3 pbr_f0(const glm::vec3& base, float metallic) { return base * metallic + glm::vec3(kPbrDielectricF0) * (1.0f - metallic); }
+
+namespace pbr_detail {
+[[nodiscard]] inline float fifth_power_of_complement(float cos_theta) {
+    const float x = 1.0f - std::min(std::max(cos_theta, 0.0f), 1.0f);
+    const float x2 = x * x;
+    return x2 * x2 * x;
+}
+}  // namespace pbr_detail
+
+[[nodiscard]] inline glm::vec3 pbr_fresnel_schlick(const glm::vec3& f0, float cos_theta) {
+    const float x5 = pbr_detail::fifth_power_of_complement(cos_theta);
+    return glm::vec3(x5) + f0 * (1.0f - x5);
+}
+
+[[nodiscard]] inline glm::vec3 pbr_fresnel_rough(const glm::vec3& f0, float cos_theta, float roughness) {
+    const float x5 = pbr_detail::fifth_power_of_complement(cos_theta);
+    return glm::max(glm::vec3(1.0f - roughness), f0) * x5 + f0 * (1.0f - x5);
+}
+
+// `normal` and `to_eye` unit, in world space; `base` the material's colour. Pure and deterministic: the same inputs give the same bytes.
 [[nodiscard]] inline PbrShaded shade_pixel_pbr(const glm::vec3& base, const PbrParams& params, const Lighting& lighting, const glm::vec3& normal, const glm::vec3& to_eye) {
-    (void)base; (void)params; (void)lighting; (void)normal; (void)to_eye;
-    return PbrShaded{};
+    const glm::vec3& l = lighting.sun_direction;
+    const float n_dot_l = std::max(glm::dot(normal, l), 0.0f);
+    const glm::vec3 sun_term = lighting.sun_color * (lighting.sun_intensity * n_dot_l);
+    const glm::vec3 diffuse_base = base * (1.0f - params.metallic);
+    PbrShaded out;
+    out.diffuse = diffuse_base * (sun_term + lighting.ambient_color);
+    out.diffuse_sun = diffuse_base * sun_term;
+
+    const float n_dot_v_signed = glm::dot(normal, to_eye);
+    const float n_dot_v = std::min(std::max(n_dot_v_signed, 0.0f), 1.0f);
+    const glm::vec3 f0 = pbr_f0(base, params.metallic);
+    if (n_dot_l > 0.0f && n_dot_v > 0.0f) {
+        const glm::vec3 sum = l + to_eye;
+        const float length2 = glm::dot(sum, sum);
+        if (length2 > 0.0f) {
+            const glm::vec3 h = sum * (1.0f / std::sqrt(length2));
+            const float n_dot_h = std::max(glm::dot(normal, h), 0.0f);
+            const float l_dot_h = std::max(glm::dot(l, h), 0.0f);
+            const float lobe = kPbrPi * pbr_ggx_d(n_dot_h, pbr_alpha(params.roughness)) * pbr_visibility(l_dot_h) * n_dot_l;
+            out.specular_sun = lighting.sun_color * (lighting.sun_intensity * lobe) * pbr_fresnel_schlick(f0, l_dot_h);
+        }
+    }
+
+    const glm::vec3 mirror = normal * (2.0f * n_dot_v_signed) - to_eye;
+    const float r2 = params.roughness * params.roughness;
+    const glm::vec3 sky = sky_gradient_color(lighting, mirror) * (1.0f - r2) + lighting.ambient_color * r2;
+    out.reflection = sky * pbr_fresnel_rough(f0, n_dot_v, params.roughness);
+    return out;
 }
 
 }  // namespace spade::render
