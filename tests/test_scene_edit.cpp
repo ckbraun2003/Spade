@@ -11,6 +11,8 @@
 //   SceneEdit.RegenerateRefusesEditedMembersAndEqualsAFreshCall     C29, C30c: lists every edited member, scene unchanged, succeeds after reset_member, equals a fresh generator call, back and forth is byte-exact
 //   SceneEdit.EveryOperationRefusesAnUnknownGroupOrMemberByName     C28
 //   SceneEdit.UngroupOfAGroupWithNoSpawnsComposesTheSameWorld       C23: world_to_yaml byte-equal; with a start point it differs by exactly that; an ungroup whose names collide is refused by name
+//   SceneEdit.UngroupingALaterGroupMovesItsMembersAheadOfTheRemainingOnes O167: the composed order is top-level assets, then the groups in order, so the members of an ungrouped
+//                                                                         later group come before the remaining groups' (the physics set is the same)
 //   SceneEdit.SettingThePoseAMemberAlreadyHasChangesNothing         C22: unedited and edited, the text is byte-equal and no source_pose appears
 //   SceneEdit.EveryOperationLeavesTheCapacityToCompose              C28: a scene whose spare is at the limit still edits, and composes to capacity_exceeded after each operation
 #include <gtest/gtest.h>
@@ -591,4 +593,30 @@ TEST(SceneEdit, EveryOperationLeavesTheCapacityToCompose) {
     const auto ungrouped = sc::ungroup(*generated, "gen");
     ASSERT_TRUE(ungrouped.has_value());
     over("ungroup", ungrouped->scene);
+}
+
+TEST(SceneEdit, UngroupingALaterGroupMovesItsMembersAheadOfTheRemainingOnes) {
+    const sc::LibrarySet set = open_default();
+    const spade::WorldDesc world = ground_world();
+    sc::SceneDesc two = with_ring(set, "a", pose({0.0f, 0.0f, 0.0f}));
+    two = sc::add_group(two, set, "default:group.slalom", "b", pose({9.0f, 0.0f, 0.0f})).value();
+    const auto before = sc::compose(two, world);
+    const auto after = sc::compose(sc::ungroup(two, "b").value().scene, world);
+    ASSERT_TRUE(before.has_value() && after.has_value());
+
+    // the order: before, group a's members come first (then b's); after, b's members are top-level assets and come first
+    ASSERT_EQ(before->placed.size(), after->placed.size());
+    EXPECT_EQ(before->placed.front().name.rfind("a/", 0), 0u);
+    EXPECT_EQ(after->placed.front().name.rfind("b/", 0), 0u) << "the ungrouped members moved ahead of the group that stayed";
+    EXPECT_EQ(after->placed.back().name.rfind("a/", 0), 0u);
+    EXPECT_NE(spade::world_to_yaml(before->world).value(), spade::world_to_yaml(after->world).value()) << "so the world text is not byte-equal";
+
+    // the physics set is the same: every member at the same world pose, the same number of SDF nodes
+    EXPECT_EQ(before->world.sdf.nodes.size(), after->world.sdf.nodes.size());
+    for (const sc::PlacedAsset& row : before->placed) {
+        const auto same = std::find_if(after->placed.begin(), after->placed.end(), [&](const sc::PlacedAsset& r) { return r.name == row.name; });
+        ASSERT_NE(same, after->placed.end()) << row.name;
+        EXPECT_EQ(same->pose.position, row.pose.position) << row.name;
+        EXPECT_EQ(same->pose.rotation, row.pose.rotation) << row.name;
+    }
 }
