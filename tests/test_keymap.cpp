@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -163,14 +164,53 @@ TEST(Keymap, TheShippedDefaultLoadsAsLayoutA) {
     EXPECT_EQ(bound(Context::scene, "yaw"), "xinput left_stick_x");
     EXPECT_EQ(bound(Context::scene, "pitch"), "xinput right_stick_y");
     EXPECT_EQ(bound(Context::scene, "roll"), "xinput right_stick_x");
-    const km::Binding* throttle = d.find(Context::scene, "throttle");
-    ASSERT_NE(throttle, nullptr);
-    EXPECT_TRUE(throttle->inputs.at(0).ramp) << "a sprung stick ramps the level";
-    // Space differs by design and lives in the prefixed actions: one action each, and each editor carries the other's.
+    // Space is Spade's own: the editor's arm key, in Spade's namespace, with no keyboard key on the shared `arm`.
     EXPECT_EQ(bound(Context::scene, "spade.arm"), "Space");
-    EXPECT_EQ(bound(Context::scene, "kat.play_pause"), "Space");
     EXPECT_FALSE(d.find(Context::scene, "spade.arm")->foreign);
-    EXPECT_TRUE(d.find(Context::scene, "kat.play_pause")->foreign) << "carried, not checked, not in the clash check";
+}
+
+// Spade's default holds no other host's names: every prefixed action in it is spade.*, so a host's own actions come from
+// the host's own keymap file layered over it.
+TEST(Keymap, TheShippedDefaultNamesOnlySpadeActions) {
+    const km::Keymap d = default_map();
+    std::size_t prefixed = 0;
+    for (const Context c : km::kContexts) {
+        for (const km::Binding& b : d.in(c)) {
+            if (b.action.find('.') == std::string::npos) continue;
+            ++prefixed;
+            EXPECT_EQ(b.action.rfind("spade.", 0), 0u) << b.action;
+        }
+    }
+    EXPECT_GE(prefixed, 1u) << "spade.arm at least";
+    EXPECT_EQ(read_text(kEditing / "default.keymap.json").find("kat"), std::string::npos) << "no KAT name in Spade's file";
+}
+
+// A host defines its own actions in its own namespace and layers its file over the default: the same module, the same
+// merge. KAT's file adds kat.play_pause on Space; under Spade the same layered file carries it, under KAT spade.arm is the
+// carried one, and neither counts the other's in a clash.
+TEST(Keymap, AHostLayersItsOwnNamespaceOverTheDefault) {
+    const Value host_file = user_file("scene", "kat.play_pause", {str("Space")});
+    // The host's own view: its namespace is its own.
+    const Result<km::Keymap> kat_default = km::load(default_tree(), km::LoadMode::complete, "kat");
+    ASSERT_TRUE(kat_default.has_value()) << kat_default.error().context;
+    EXPECT_TRUE(kat_default->find(Context::scene, "spade.arm")->foreign);
+    const Result<km::Keymap> kat_layer = km::load(host_file, km::LoadMode::partial, "kat");
+    ASSERT_TRUE(kat_layer.has_value()) << kat_layer.error().context;
+    EXPECT_FALSE(kat_layer->find(Context::scene, "kat.play_pause")->foreign);
+    const Result<km::Keymap> kat = km::merge(*kat_default, *kat_layer);
+    ASSERT_TRUE(kat.has_value()) << kat.error().context;
+    EXPECT_EQ(km::action_for(*kat, Context::scene, key("Space")), "kat.play_pause") << "KAT's Space; spade.arm is carried, never answers";
+    // Spade reading the same layered file: kat.play_pause is carried.
+    const Result<km::Keymap> spade_layer = km::load(host_file, km::LoadMode::partial, "spade");
+    ASSERT_TRUE(spade_layer.has_value());
+    EXPECT_TRUE(spade_layer->find(Context::scene, "kat.play_pause")->foreign);
+    const Result<km::Keymap> spade = km::merge(default_map(), *spade_layer);
+    ASSERT_TRUE(spade.has_value()) << spade.error().context;
+    EXPECT_EQ(km::action_for(*spade, Context::scene, key("Space")), "spade.arm");
+    // Any namespace: a third host's.
+    const Result<km::Keymap> acme = km::load(user_file("world", "acme.zoom_all", {str("Home")}), km::LoadMode::partial, "acme");
+    ASSERT_TRUE(acme.has_value()) << acme.error().context;
+    EXPECT_FALSE(acme->find(Context::world, "acme.zoom_all")->foreign);
 }
 
 TEST(Keymap, TheDefaultFileIsInTheCanonicalJsonForm) {
@@ -288,9 +328,7 @@ TEST(Keymap, EveryRefusalNamesItsPath) {
         {"no device field", "{" + head + R"("contexts": {"scene": {"arm": [{"invert": true}]}}})", "keymap: scene: arm: input 1: a device input has exactly one of xinput, hid_axis, hid_button"},
         {"unknown input field", "{" + head + R"("contexts": {"scene": {"arm": [{"xinput": "a", "turbo": 1}]}}})", "keymap: scene: arm: input 1: unknown field 'turbo'"},
         {"invert on a button", "{" + head + R"("contexts": {"scene": {"arm": [{"xinput": "a", "invert": true}]}}})", "keymap: scene: arm: input 1: invert is only for an axis"},
-        {"ramp off throttle", "{" + head + R"("contexts": {"scene": {"yaw": [{"xinput": "left_stick_x", "ramp": true}]}}})", "keymap: scene: yaw: input 1: ramp is only for throttle"},
-        {"ramp not a bool", "{" + head + R"("contexts": {"scene": {"throttle": [{"xinput": "left_stick_y", "ramp": 1}]}}})", "keymap: scene: throttle: input 1: ramp must be true or false"},
-        {"ramp on a button", "{" + head + R"("contexts": {"scene": {"throttle": [{"xinput": "a", "ramp": true}]}}})", "keymap: scene: throttle: input 1: ramp is only for an axis"},
+        {"a ramp field (the throttle is always a rate)", "{" + head + R"("contexts": {"scene": {"throttle": [{"xinput": "left_stick_y", "ramp": true}]}}})", "keymap: scene: throttle: input 1: unknown field 'ramp'"},
         {"input twice", "{" + head + R"("contexts": {"scene": {"level": ["R", "R"]}}})", "keymap: scene: level: R listed twice"},
         {"a clash in one context", "{" + head + R"("contexts": {"scene": {"yaw_left": ["A"], "yaw_right": ["A"]}}})", "keymap: scene: A is bound to both yaw_left and yaw_right"},
         {"a clash with global", "{" + head + R"("contexts": {"global": {"view_mode_next": ["Tab"]}, "world": {"tool_move": ["Tab"]}}})", "keymap: world: Tab is bound to both view_mode_next (global) and tool_move"},
@@ -310,8 +348,8 @@ TEST(Keymap, ARefusedFileLoadsNothingFromItselfAndTheDefaultStillLoads) {
 }
 
 TEST(Keymap, AnotherEditorsPrefixedActionsAreCarriedNotChecked) {
-    // kat.* is KAT's: Spade carries it, never counts it in a clash and never answers a key with it; KAT reads the
-    // same file with its own prefix, and then spade.* is the foreign one.
+    // kat.* is another host's: Spade carries it, never counts it in a clash and never answers a key with it; a host
+    // reading the same file with its own prefix sees spade.* as the foreign one.
     const Value tree = parse_json(R"({"keymap_version": 1, "name": "x", "contexts": {"scene": {
         "level": ["R"], "kat.play_pause": ["R"], "spade.arm": ["Space"], "kat.other": ["Space"]}}})");
     const Result<km::Keymap> spade = km::load(tree, km::LoadMode::complete, "spade");
@@ -401,6 +439,89 @@ TEST(Keymap, AnEditedKeymapIsWrittenAndReadBackTheSame) {
     const Result<km::Keymap> back = km::load(parse_json(text), km::LoadMode::partial);
     ASSERT_TRUE(back.has_value()) << back.error().context;
     EXPECT_EQ(*back, *user);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the pilot axes MEAN (Mode 2, the layout KAT's editor already flies; KAT confirmed 2026-12-01). One definition in
+// the shared module, so the two editors cannot drift.
+// ---------------------------------------------------------------------------------------------------------------------
+TEST(Keymap, TheDefaultPutsTheFourAxesOnTheSticksOfMode2WithNoInvert) {
+    const km::Keymap d = default_map();
+    const auto axis_of = [&](std::string_view action) -> const Input& {
+        const km::Binding* b = d.find(Context::scene, action);
+        EXPECT_TRUE(b != nullptr && b->inputs.size() == 1) << action;
+        static const Input none;
+        return b != nullptr && b->inputs.size() == 1 ? b->inputs[0] : none;
+    };
+    EXPECT_EQ(km::describe(axis_of("throttle")), "xinput left_stick_y");
+    EXPECT_EQ(km::describe(axis_of("yaw")), "xinput left_stick_x");
+    EXPECT_EQ(km::describe(axis_of("pitch")), "xinput right_stick_y");
+    EXPECT_EQ(km::describe(axis_of("roll")), "xinput right_stick_x");
+    for (const char* action : {"throttle", "yaw", "pitch", "roll"}) EXPECT_FALSE(axis_of(action).invert) << action;
+}
+
+// Dead zone 0.10 of full deflection per axis, rescaled so the zone's edge is 0 and full deflection is 1.
+TEST(Keymap, TheDeadZoneIsTenPercentRescaledSoItsEdgeIsZero) {
+    EXPECT_EQ(km::kAxisDeadZone, 0.10f);
+    for (const float inside : {0.0f, 0.05f, -0.05f, 0.10f, -0.10f}) EXPECT_EQ(km::axis_value(inside), 0.0f) << inside;
+    EXPECT_NEAR(km::axis_value(0.55f), 0.5f, 1e-6f) << "(0.55 - 0.10) / 0.90";
+    EXPECT_NEAR(km::axis_value(-0.55f), -0.5f, 1e-6f);
+    EXPECT_NEAR(km::axis_value(1.0f), 1.0f, 1e-6f);
+    EXPECT_NEAR(km::axis_value(-1.0f), -1.0f, 1e-6f);
+    EXPECT_NEAR(km::axis_value(0.1001f), 0.0001f / 0.9f, 1e-6f) << "no jump at the edge";
+    EXPECT_NEAR(km::axis_value(1.5f), 1.0f, 1e-6f) << "past full deflection counts as full";
+    EXPECT_EQ(km::axis_value(std::numeric_limits<float>::quiet_NaN()), 0.0f);
+    EXPECT_NEAR(km::axis_value(0.55f, /*invert=*/true), -0.5f, 1e-6f);
+    EXPECT_EQ(km::axis_value(0.05f, /*invert=*/true), 0.0f) << "the dead zone stays 0 inverted";
+}
+
+// left_stick_y: throttle RATE. throttle += stick x 0.6 / s x dt, clamped to 0..1. Centred holds, down ramps down.
+TEST(Keymap, TheThrottleIsARateAndNotTheSticksPosition) {
+    EXPECT_EQ(km::kThrottleRatePerSecond, 0.6f);
+    const auto run = [](float level, float raw_stick, float seconds, int steps) {
+        for (int i = 0; i < steps; ++i) level = km::throttle_step(level, km::axis_value(raw_stick), seconds / static_cast<float>(steps));
+        return level;
+    };
+    EXPECT_NEAR(run(0.0f, 1.0f, 1.0f, 10), 0.6f, 1e-5f) << "full stick for a second: 0.6";
+    EXPECT_NEAR(run(0.0f, 0.55f, 1.0f, 10), 0.3f, 1e-5f) << "half deflection (axis 0.5): 0.3 a second";
+    EXPECT_NEAR(run(0.5f, -1.0f, 0.5f, 5), 0.2f, 1e-5f) << "down ramps down";
+    EXPECT_EQ(run(0.4f, 0.0f, 5.0f, 50), 0.4f) << "centred holds the level, however long";
+    EXPECT_EQ(run(0.4f, 0.08f, 5.0f, 50), 0.4f) << "inside the dead zone holds";
+    EXPECT_EQ(run(0.4f, -0.10f, 5.0f, 50), 0.4f) << "at the dead zone's edge holds";
+    EXPECT_EQ(run(0.0f, 1.0f, 3.0f, 30), 1.0f) << "clamped at 1";
+    EXPECT_EQ(run(0.5f, -1.0f, 3.0f, 30), 0.0f) << "clamped at 0";
+    // The level is where the stick LEFT it, not where the stick is: raise, then centre.
+    float level = run(0.0f, 1.0f, 1.0f, 10);
+    level = run(level, 0.0f, 2.0f, 20);
+    EXPECT_NEAR(level, 0.6f, 1e-5f);
+}
+
+// The ramp integrates SIM time: paused it does not move; per simulated second it is the same however fast it runs.
+TEST(Keymap, ThePausedRampDoesNotMoveAndASimSecondFeelsTheSameAtAnySpeed) {
+    float level = 0.3f;
+    for (int i = 0; i < 1000; ++i) level = km::throttle_step(level, 1.0f, 0.0f);
+    EXPECT_EQ(level, 0.3f) << "paused (0 simulated seconds a tick): no change, bit for bit";
+    EXPECT_EQ(km::throttle_step(0.3f, 1.0f, -0.1f), 0.3f) << "time does not run backwards";
+    // One simulated second as 30 ticks of 1/30 s (real time), as 3 ticks of 1/3 s (a tick covering 10x), as one tick.
+    const auto one_second = [](int ticks) {
+        float v = 0.0f;
+        for (int i = 0; i < ticks; ++i) v = km::throttle_step(v, 1.0f, 1.0f / static_cast<float>(ticks));
+        return v;
+    };
+    EXPECT_NEAR(one_second(30), 0.6f, 1e-5f);
+    EXPECT_NEAR(one_second(3), 0.6f, 1e-5f);
+    EXPECT_NEAR(one_second(1), 0.6f, 1e-6f);
+    EXPECT_NEAR(one_second(30), one_second(3), 1e-5f);
+}
+
+// left_stick_x yaw and right_stick_x roll keep the stick's sign; right_stick_y pitch pushed forward (+y) is pitch +1, and
+// positive pitch is nose DOWN.
+TEST(Keymap, YawAndRollKeepTheSticksSignAndPitchForwardIsPlusOneNoseDown) {
+    EXPECT_GT(km::axis_value(1.0f), 0.0f) << "yaw right is +, roll right is +";
+    EXPECT_LT(km::axis_value(-1.0f), 0.0f) << "yaw left is -, roll left is -";
+    EXPECT_EQ(km::axis_value(1.0f), 1.0f) << "right_stick_y pushed forward (+y): pitch +1, nose DOWN";
+    EXPECT_EQ(km::axis_value(-1.0f), -1.0f) << "pulled back: pitch -1, nose UP";
+    EXPECT_EQ(km::axis_value(1.0f, /*invert=*/true), -1.0f) << "an entry's invert flips it";
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -519,7 +640,6 @@ TEST(Keymap, TheSchemaAndTheValidatorAcceptAndRefuseTheSameExampleFiles) {
         {"a prefixed action of any editor", file(R"({"scene": {"acme.fire": ["F5"], "kat.play_pause": ["Space"]}})"), true, true},
         {"a hid axis, inverted", file(R"({"scene": {"pitch": [{"hid_axis": 3, "invert": true}]}})"), true, true},
         {"a hid button", file(R"({"scene": {"arm": [{"hid_button": 127}]}})"), true, true},
-        {"a ramp on the throttle axis", file(R"({"scene": {"throttle": [{"xinput": "left_trigger", "ramp": false}]}})"), true, true},
         {"a pad trigger, inverted", file(R"({"scene": {"yaw": [{"xinput": "right_trigger", "invert": true}]}})"), true, true},
         // refused by both
         {"a wrong version", R"({"keymap_version": 2, "name": "x", "contexts": {}})", false, false},
@@ -547,9 +667,8 @@ TEST(Keymap, TheSchemaAndTheValidatorAcceptAndRefuseTheSameExampleFiles) {
         {"no device field", file(R"({"scene": {"arm": [{"invert": true}]}})"), false, false},
         {"an unknown input field", file(R"({"scene": {"arm": [{"xinput": "a", "turbo": 1}]}})"), false, false},
         {"invert on a button", file(R"({"scene": {"arm": [{"xinput": "a", "invert": false}]}})"), false, false},
-        {"ramp off the throttle", file(R"({"scene": {"yaw": [{"xinput": "left_stick_x", "ramp": true}]}})"), false, false},
-        {"ramp on a button", file(R"({"scene": {"throttle": [{"xinput": "a", "ramp": true}]}})"), false, false},
-        {"ramp not a bool", file(R"({"scene": {"throttle": [{"xinput": "left_stick_y", "ramp": 1}]}})"), false, false},
+        {"a ramp field", file(R"({"scene": {"throttle": [{"xinput": "left_stick_y", "ramp": true}]}})"), false, false},
+        {"a mode field (not built)", file(R"({"scene": {"throttle": [{"xinput": "left_stick_y", "mode": "absolute"}]}})"), false, false},
         // what a schema cannot say: it accepts, the validator refuses
         {"two actions on one key", file(R"({"scene": {"yaw_left": ["A"], "yaw_right": ["A"]}})"), true, false},
         {"a key in global and in a context", file(R"({"global": {"view_mode_next": ["Tab"]}, "world": {"tool_move": ["Tab"]}})"), true, false},
