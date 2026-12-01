@@ -55,6 +55,8 @@ target_link_libraries(spade_sandbox PRIVATE
     spade::render_parts
     # The live smoke's airflow chapter asks LiveRun for the drone-box run.
     spade::analysis
+    # The editor's gizmo and keymap, header-only and shared with KAT's editor (engine/editing/).
+    spade::editing
     # The editor imports glTF (N15, editor_import.hpp): Core's readers, installed
     # and exported, so the standalone build finds them too. Never the step's:
     # MeshImport.TheStepNeverLinksTheReaders pins spade_sim.
