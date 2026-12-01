@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -25,12 +26,22 @@ namespace spade::render {
 
 enum class HudAnchor : uint8_t { top_left, top_centre, top_right, bottom_left, bottom_centre, bottom_right };
 
+// H3: a clip box in the element's own px, x right, y down, from the anchor point plus the offset, times ui_scale (the same frame as its shapes). Every shape of the element,
+// glyph runs included, draws only where the pixel's centre is inside [x, x + w) x [y, y + h); inside, a pixel is exactly the unclipped element's. Every field is finite,
+// w and h are above 0 and at most kMaxHudClipPx (refused by name, a hidden element too).
+struct HudClip {
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+};
+
+inline constexpr float kMaxHudClipPx = 16384.0f;
+
 struct HudElement {
     HudAnchor anchor = HudAnchor::top_left;
     glm::vec2 offset{0.0f};         // logical px from the anchor, x right, y down, times RenderOptions::ui_scale
     uint32_t layer = 1u;            // 0 to 31; layer 0 is the ground grid's
     uint32_t slots = 1u;            // a mask of RenderOptions::slot values; slot 0 only by default
     std::vector<SpriteShape> shapes;  // 1 to kMaxSpriteShapes, drawn in this order, px offsets from the anchor point
+    std::optional<HudClip> clip{};    // H3: unset = clipped to the frame only, as H1 draws
 };
 
 inline constexpr size_t kMaxHudElements = 4096;
@@ -47,6 +58,14 @@ inline constexpr size_t kMaxHudElements = 4096;
         if (e.layer > 31u) return refuse(at + "layer: " + std::to_string(e.layer) + "; a layer is 0 to 31");
         if (static_cast<uint8_t>(e.anchor) > static_cast<uint8_t>(HudAnchor::bottom_right)) return refuse(at + "anchor: not one of the six anchors");
         if (!std::isfinite(e.offset.x) || !std::isfinite(e.offset.y)) return refuse(at + "offset: not finite");
+        if (e.clip) {
+            const HudClip& c = *e.clip;
+            if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.w) || !std::isfinite(c.h)) return refuse(at + "clip: x, y, w and h must be finite");
+            if (!(c.w > 0.0f) || !(c.h > 0.0f)) return refuse(at + "clip: w and h must be above 0, got " + std::to_string(c.w) + " x " + std::to_string(c.h));
+            if (c.w > kMaxHudClipPx || c.h > kMaxHudClipPx) {
+                return refuse(at + "clip: w and h are at most " + std::to_string(static_cast<int>(kMaxHudClipPx)) + " px, got " + std::to_string(c.w) + " x " + std::to_string(c.h));
+            }
+        }
         WorldSprite as_sprite;  // the shapes are a sprite's: one validation for both
         as_sprite.shapes = e.shapes;
         if (Result<void> valid = validate_sprite(as_sprite); !valid) return refuse(at + valid.error().context);

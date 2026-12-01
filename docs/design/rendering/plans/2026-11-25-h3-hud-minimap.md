@@ -1,6 +1,6 @@
 # H3: the minimap on the HUD draw list (design note, Rendering realm, 2026-11-25, for the lead)
 
-Status: PROPOSED, for the lead's approval. Design only, no code yet. RED within a day of approval, GREEN CPU and GL the day after (the 11-28 date holds for this note).
+Status: APPROVED by the lead 2026-11-25 (clip alone; no clip on world sprites, no rounded corners, no option (b); the 16384 px bound). RED within a day of approval, GREEN CPU and GL the day after (the 11-28 date holds for this note).
 
 Source: KAT's P1c design note (KAT `.agents/design/2026-11-23-p1c-design-note.md`, read in place): section 1 (a minimap is a per-scene widget showing every drone, the focused one marked; six identity colours only on an 8 px dot or a marker), section 5 item 3 ("MINIMAP, one of: (a) 2D primitives inside a screen rect, with a world-to-rect transform KAT supplies (bounds, north-up or heading-up), for drone markers, gate lines and the focus ring (smallest ask), or (b) an inset top-down view of the world into a corner rect (richer, heavier)"), item 2 (a per-camera-slot mask, so the inset and the main view do not mix). The P1c answer (decisions 2026-11-24T00:50Z, "H3 minimap 2D rect") chose (a).
 

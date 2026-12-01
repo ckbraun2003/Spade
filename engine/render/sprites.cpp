@@ -420,11 +420,17 @@ struct PixelBox {
     int xa, xb, ya, yb;  // inclusive pixel ranges, already clipped to the frame
 };
 
-[[nodiscard]] PixelBox shape_box(const ScaledShape& sc, double anchor_x, double anchor_y, uint32_t width, uint32_t height) {
-    return PixelBox{std::max(0, static_cast<int>(std::floor(anchor_x + static_cast<double>(sc.bx0)))),
-                    std::min(static_cast<int>(width) - 1, static_cast<int>(std::ceil(anchor_x + static_cast<double>(sc.bx1)))),
-                    std::max(0, static_cast<int>(std::floor(anchor_y + static_cast<double>(sc.by0)))),
-                    std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(anchor_y + static_cast<double>(sc.by1))))};
+// H3: the box is also cut to `clip` ([x0, x1) x [y0, y1)) when there is one; an empty result has xb < xa or yb < ya.
+[[nodiscard]] PixelBox shape_box(const ScaledShape& sc, double anchor_x, double anchor_y, uint32_t width, uint32_t height, const SpriteRect* clip = nullptr) {
+    PixelBox b{std::max(0, static_cast<int>(std::floor(anchor_x + static_cast<double>(sc.bx0)))),
+               std::min(static_cast<int>(width) - 1, static_cast<int>(std::ceil(anchor_x + static_cast<double>(sc.bx1)))),
+               std::max(0, static_cast<int>(std::floor(anchor_y + static_cast<double>(sc.by0)))),
+               std::min(static_cast<int>(height) - 1, static_cast<int>(std::ceil(anchor_y + static_cast<double>(sc.by1))))};
+    if (clip != nullptr) {
+        b.xa = std::max(b.xa, clip->x0), b.xb = std::min(b.xb, clip->x1 - 1);
+        b.ya = std::max(b.ya, clip->y0), b.yb = std::min(b.yb, clip->y1 - 1);
+    }
+    return b;
 }
 
 void put(std::span<uint8_t> pixels, uint32_t width, int x, int y, SpriteColour colour, float cov, SpriteTarget target) {
@@ -439,7 +445,8 @@ void put(std::span<uint8_t> pixels, uint32_t width, int x, int y, SpriteColour c
 // H2: a glyph run. Each quad's destination rectangle is snapped to whole device pixels (left = round(anchor + origin + quad.x x ui_scale), likewise the right, top and bottom) and filled from the
 // atlas: an exact copy of the coverage when the device rectangle is the atlas rectangle's size (a font baked at the size it is drawn at), bilinear otherwise (texels outside the glyph's own rectangle
 // count as no coverage, so an edge fades and a neighbour's glyph never bleeds in). Coverage x the run's colour, source-over, as every other shape.
-void draw_glyph_run(std::span<uint8_t> pixels, uint32_t width, uint32_t height, double anchor_x, double anchor_y, float ui_scale, const SpriteShape& sh, SpriteTarget target) {
+void draw_glyph_run(std::span<uint8_t> pixels, uint32_t width, uint32_t height, double anchor_x, double anchor_y, float ui_scale, const SpriteShape& sh, SpriteTarget target,
+                    const SpriteRect* clip = nullptr) {
     if (!sh.run || !sh.run->font || !sh.fill) return;
     const HudFont& font = *sh.run->font;
     const auto snap = [](double v) { return static_cast<int>(std::floor(v + 0.5)); };
@@ -455,8 +462,10 @@ void draw_glyph_run(std::span<uint8_t> pixels, uint32_t width, uint32_t height, 
             if (tx < 0 || ty < 0 || tx >= static_cast<int>(q.aw) || ty >= static_cast<int>(q.ah)) return 0.0f;
             return static_cast<float>(font.atlas[static_cast<size_t>(q.ay + static_cast<uint32_t>(ty)) * font.atlas_w + q.ax + static_cast<uint32_t>(tx)]) / 255.0f;
         };
-        for (int y = std::max(top, 0); y < std::min(bottom, static_cast<int>(height)); ++y) {
-            for (int x = std::max(left, 0); x < std::min(right, static_cast<int>(width)); ++x) {
+        const int x_lo = std::max(left, clip != nullptr ? std::max(clip->x0, 0) : 0), x_hi = std::min(right, clip != nullptr ? std::min(clip->x1, static_cast<int>(width)) : static_cast<int>(width));
+        const int y_lo = std::max(top, clip != nullptr ? std::max(clip->y0, 0) : 0), y_hi = std::min(bottom, clip != nullptr ? std::min(clip->y1, static_cast<int>(height)) : static_cast<int>(height));
+        for (int y = y_lo; y < y_hi; ++y) {
+            for (int x = x_lo; x < x_hi; ++x) {
                 float cov;
                 if (exact) {
                     cov = texel(x - left, y - top);
@@ -476,12 +485,12 @@ void draw_glyph_run(std::span<uint8_t> pixels, uint32_t width, uint32_t height, 
 }  // namespace
 
 bool sprite_pixel_box(std::span<const SpriteShape> shapes, double anchor_x, double anchor_y, float ui_scale, uint32_t width, uint32_t height,
-                      SpriteRect& out) {
+                      SpriteRect& out, const SpriteRect* clip) {
     int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
     ScaledShape sc;
     for (const SpriteShape& sh : shapes) {
         scale_shape(sh, ui_scale, sc);
-        const PixelBox b = shape_box(sc, anchor_x, anchor_y, width, height);
+        const PixelBox b = shape_box(sc, anchor_x, anchor_y, width, height, clip);
         if (b.xb < b.xa || b.yb < b.ya) continue;
         x0 = std::min(x0, b.xa), y0 = std::min(y0, b.ya), x1 = std::max(x1, b.xb + 1), y1 = std::max(y1, b.yb + 1);
     }
@@ -491,15 +500,15 @@ bool sprite_pixel_box(std::span<const SpriteShape> shapes, double anchor_x, doub
 }
 
 void draw_sprite_shapes(std::span<uint8_t> pixels, uint32_t width, uint32_t height, double anchor_x, double anchor_y, float ui_scale,
-                        std::span<const SpriteShape> shapes, SpriteTarget target) {
+                        std::span<const SpriteShape> shapes, SpriteTarget target, const SpriteRect* clip) {
     ScaledShape sc;
     for (const SpriteShape& sh : shapes) {
         if (sh.kind == SpriteShapeKind::glyphs) {
-            draw_glyph_run(pixels, width, height, anchor_x, anchor_y, ui_scale, sh, target);
+            draw_glyph_run(pixels, width, height, anchor_x, anchor_y, ui_scale, sh, target, clip);
             continue;
         }
         scale_shape(sh, ui_scale, sc);
-        const PixelBox b = shape_box(sc, anchor_x, anchor_y, width, height);
+        const PixelBox b = shape_box(sc, anchor_x, anchor_y, width, height, clip);
         for (int pass = 0; pass < 2; ++pass) {  // the fill, then the stroke over it
             const std::optional<SpriteColour>& colour = pass == 0 ? sh.fill : sh.stroke;
             if (!colour) continue;

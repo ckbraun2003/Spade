@@ -1679,11 +1679,27 @@ void for_each_projected_sprite(const ViewContext& vc, const RenderScene& scene, 
     return ((e.slots >> options.slot) & 1u) != 0u && ((options.layer_mask >> e.layer) & 1u) != 0u;
 }
 
+// H3: an element's clip box as a frame-pixel rectangle: the box (x, y, w, h) times ui_scale from the anchor point `at` (which already holds the offset), a pixel in it when its
+// CENTRE is inside [bx, bx + bw): the pixels ceil(bx - 0.5) up to, not including, ceil(bx + bw - 0.5). Bounded to +-2^24 first so the cast is safe for any finite box.
+[[nodiscard]] SpriteRect hud_clip_rect(const HudClip& c, const glm::dvec2& at, float ui_scale) {
+    const auto lim = [](double v) { return std::min(16777216.0, std::max(-16777216.0, v)); };
+    const double k = static_cast<double>(ui_scale);
+    const double bx = at.x + static_cast<double>(c.x) * k, by = at.y + static_cast<double>(c.y) * k;
+    const double bw = static_cast<double>(c.w) * k, bh = static_cast<double>(c.h) * k;
+    return SpriteRect{static_cast<int>(std::ceil(lim(bx - 0.5))), static_cast<int>(std::ceil(lim(by - 0.5))), static_cast<int>(std::ceil(lim(bx + bw - 0.5))),
+                      static_cast<int>(std::ceil(lim(by + bh - 0.5)))};
+}
+
 void draw_hud(FrameBuffers& fb, const RenderScene& scene, const RenderOptions& options) {
     for (const HudElement& e : scene.hud) {
         if (!hud_element_drawn(e, options)) continue;
         const glm::dvec2 at = hud_anchor_point(e.anchor, e.offset, fb.width, fb.height, options.ui_scale);
-        draw_sprite_shapes(fb.pixels, fb.width, fb.height, at.x, at.y, options.ui_scale, e.shapes);
+        if (e.clip) {
+            const SpriteRect clip = hud_clip_rect(*e.clip, at, options.ui_scale);
+            draw_sprite_shapes(fb.pixels, fb.width, fb.height, at.x, at.y, options.ui_scale, e.shapes, SpriteTarget::frame_bgrx, &clip);
+        } else {
+            draw_sprite_shapes(fb.pixels, fb.width, fb.height, at.x, at.y, options.ui_scale, e.shapes);
+        }
     }
 }
 
@@ -2350,9 +2366,10 @@ Result<void> sensor_mode_refusal(const RenderScene& scene, const RenderOptions& 
 namespace {
 
 // One element's shapes at a frame-px anchor, rasterised into a tile appended to `out` (nothing when they are wholly outside the frame).
-void append_sprite_tile(SpriteTiles& out, double x, double y, const std::vector<SpriteShape>& shapes, const RenderOptions& options, uint32_t width, uint32_t height) {
+void append_sprite_tile(SpriteTiles& out, double x, double y, const std::vector<SpriteShape>& shapes, const RenderOptions& options, uint32_t width, uint32_t height,
+                        const SpriteRect* clip = nullptr) {
     SpriteRect box;
-    if (!sprite_pixel_box(shapes, x, y, options.ui_scale, width, height, box)) return;
+    if (!sprite_pixel_box(shapes, x, y, options.ui_scale, width, height, box, clip)) return;
     SpriteTile tile;
     tile.x = box.x0;
     tile.y = box.y0;
@@ -2362,7 +2379,11 @@ void append_sprite_tile(SpriteTiles& out, double x, double y, const std::vector<
     const size_t bytes = static_cast<size_t>(tile.w) * tile.h * 4u;
     out.pixels.resize(out.pixels.size() + bytes, 0u);
     const std::span<uint8_t> dst(out.pixels.data() + static_cast<size_t>(tile.offset) * 4u, bytes);
-    draw_sprite_shapes(dst, tile.w, tile.h, x - static_cast<double>(tile.x), y - static_cast<double>(tile.y), options.ui_scale, shapes, SpriteTarget::overlay_rgba);
+    // the clip in the tile's own px (the tile is cut to it already; it matters where a shape's box is wider than what the clip leaves)
+    SpriteRect local;
+    if (clip != nullptr) local = SpriteRect{clip->x0 - tile.x, clip->y0 - tile.y, clip->x1 - tile.x, clip->y1 - tile.y};
+    draw_sprite_shapes(dst, tile.w, tile.h, x - static_cast<double>(tile.x), y - static_cast<double>(tile.y), options.ui_scale, shapes, SpriteTarget::overlay_rgba,
+                       clip != nullptr ? &local : nullptr);
     out.tiles.push_back(tile);
 }
 
@@ -2387,7 +2408,12 @@ size_t rasterize_hud_tiles(const RenderScene& scene, const RenderOptions& option
     for (const HudElement& e : scene.hud) {
         if (!hud_element_drawn(e, options)) continue;
         const glm::dvec2 at = hud_anchor_point(e.anchor, e.offset, width, height, options.ui_scale);
-        append_sprite_tile(out, at.x, at.y, e.shapes, options, width, height);
+        if (e.clip) {
+            const SpriteRect clip = hud_clip_rect(*e.clip, at, options.ui_scale);
+            append_sprite_tile(out, at.x, at.y, e.shapes, options, width, height, &clip);
+        } else {
+            append_sprite_tile(out, at.x, at.y, e.shapes, options, width, height);
+        }
     }
     return out.tiles.size();
 }

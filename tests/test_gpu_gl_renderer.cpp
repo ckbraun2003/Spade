@@ -4991,6 +4991,98 @@ TEST_F(GpuGlRenderer, ASpriteThatCannotBeDrawnIsRefusedByName) {
 // overlays, so the two agree up to the ground underneath and one level of rounding where a translucent shape covers a pixel. A translucent rounded plate with a
 // hairline, a circle, ticks along a segment and around an arc, a polyline, at four anchors and a ui_scale of 1.5; then the layer mask: an element on a layer the
 // mask clears draws nothing, byte for byte the frame without the list; and an element that cannot be drawn is refused by name.
+// H3: the per-element clip box on the HUD draw list (tests/test_render_hud_h3.cpp is the CPU's). A minimap-like element (a rounded frame, two markers, a ring and a gate line that
+// run past the box) drawn clipped to its box: on each renderer the pixels inside the box are the unclipped element's and the pixels outside are the frame without the element,
+// and GL's clipped frame matches the CPU's inside the band the ground alone has (no new band).
+TEST_F(GpuGlRenderer, TheHudClipCutsAMinimapLikeElementAtItsBoxOnGlAsOnTheCpu) {
+    using namespace spade::render;
+    const auto shape = [](SpriteShapeKind kind) {
+        SpriteShape s;
+        s.kind = kind;
+        return s;
+    };
+    std::vector<SpriteShape> shapes;
+    {
+        SpriteShape frame = shape(SpriteShapeKind::rrect);
+        frame.x0 = 0.0f, frame.y0 = 0.0f, frame.x1 = 60.0f, frame.y1 = 40.0f, frame.r = 6.0f;
+        frame.fill = SpriteColour{20, 24, 32, 220};
+        frame.stroke = SpriteColour{150, 160, 180, 255};
+        frame.stroke_px = 1.0f;
+        shapes.push_back(frame);
+        SpriteShape marker = shape(SpriteShapeKind::circle);
+        marker.x0 = 15.0f, marker.y0 = 12.0f, marker.r = 4.0f;
+        marker.fill = SpriteColour{226, 110, 115, 255};
+        shapes.push_back(marker);
+        SpriteShape other = marker;
+        other.x0 = 55.0f, other.y0 = 33.0f;  // half over the corner of the box
+        other.fill = SpriteColour{91, 187, 134, 255};
+        shapes.push_back(other);
+        SpriteShape ring = shape(SpriteShapeKind::arc);
+        ring.x0 = 58.0f, ring.y0 = 20.0f, ring.r = 7.0f, ring.start_deg = 0.0f, ring.span_deg = 360.0f;
+        ring.stroke = SpriteColour{255, 255, 255, 255};
+        ring.stroke_px = 2.0f;
+        shapes.push_back(ring);
+        SpriteShape gate = shape(SpriteShapeKind::line);
+        gate.x0 = -12.0f, gate.y0 = 27.0f, gate.x1 = 74.0f, gate.y1 = 5.0f;
+        gate.stroke = SpriteColour{232, 163, 61, 255};
+        gate.stroke_px = 2.0f;
+        gate.cap = SpriteCap::round;
+        shapes.push_back(gate);
+    }
+    HudElement element;
+    element.anchor = HudAnchor::top_left;
+    element.offset = glm::vec2(10.0f, 10.0f);  // the origin is frame px (10, 10), the box [10, 70) x [10, 50)
+    element.shapes = shapes;
+    RenderScene bare = make_ground_scene();
+    RenderScene unclipped = bare;
+    unclipped.hud.push_back(element);
+    RenderScene clipped = bare;
+    element.clip = HudClip{0.0f, 0.0f, 60.0f, 40.0f};
+    clipped.hud.push_back(element);
+    const RenderOptions options = comparable_options();
+    const Camera camera = camera_over_ground();
+    const std::vector<uint8_t> cpu_bare = cpu_rgba(bare, camera, options), cpu_unclipped = cpu_rgba(unclipped, camera, options), cpu_clipped = cpu_rgba(clipped, camera, options);
+    const std::vector<uint8_t> gl_bare = draw_and_read(bare, options, camera), gl_unclipped = draw_and_read(unclipped, options, camera), gl_clipped = draw_and_read(clipped, options, camera);
+    ASSERT_EQ(gl_clipped.size(), kPixels * 4u);
+    const auto inside_box = [](size_t pixel) {  // GL's frame is bottom row first
+        const int x = static_cast<int>(pixel % static_cast<size_t>(kWidth));
+        const int y = kHeight - 1 - static_cast<int>(pixel / static_cast<size_t>(kWidth));
+        return x >= 10 && x < 70 && y >= 10 && y < 50;
+    };
+    const auto check = [&](const std::vector<uint8_t>& bare_frame, const std::vector<uint8_t>& unclipped_frame, const std::vector<uint8_t>& clipped_frame, const char* who) {
+        size_t wrong_inside = 0, wrong_outside = 0, reaches_outside = 0, reaches_inside = 0;
+        for (size_t p = 0; p < kPixels; ++p) {
+            const bool inside = inside_box(p);
+            bool same_as_unclipped = true, same_as_bare = true, unclipped_differs = false;
+            for (size_t c = 0; c < 3; ++c) {
+                same_as_unclipped = same_as_unclipped && clipped_frame[p * 4u + c] == unclipped_frame[p * 4u + c];
+                same_as_bare = same_as_bare && clipped_frame[p * 4u + c] == bare_frame[p * 4u + c];
+                unclipped_differs = unclipped_differs || unclipped_frame[p * 4u + c] != bare_frame[p * 4u + c];
+            }
+            if (inside) {
+                wrong_inside += same_as_unclipped ? 0u : 1u;
+                reaches_inside += unclipped_differs ? 1u : 0u;
+            } else {
+                wrong_outside += same_as_bare ? 0u : 1u;
+                reaches_outside += unclipped_differs ? 1u : 0u;
+            }
+        }
+        EXPECT_EQ(wrong_inside, 0u) << who << ": inside the box the clipped frame is the unclipped one";
+        EXPECT_EQ(wrong_outside, 0u) << who << ": outside the box it is the frame without the element";
+        EXPECT_GT(reaches_inside, 300u) << who << ": the element reaches the inside of the box";
+        EXPECT_GT(reaches_outside, 20u) << who << ": and the unclipped element reaches outside it";
+    };
+    check(cpu_bare, cpu_unclipped, cpu_clipped, "CPU");
+    check(gl_bare, gl_unclipped, gl_clipped, "GL");
+    const ChannelDiff base = channel_diff(cpu_bare, gl_bare);
+    const ChannelDiff d = channel_diff(cpu_clipped, gl_clipped);
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    GTEST_LOG_(INFO) << "clipped minimap-like element: worst " << d.worst << " levels (the ground alone " << base.worst << "), " << d.over_two << " over two (" << base.over_two << "), " << d.differing
+                     << " pixels differ (" << base.differing << ") on " << device;
+    EXPECT_LE(d.worst, base.worst + 1) << device;
+    EXPECT_LE(d.over_two, base.over_two) << device;
+}
+
 // H4: the layer gate on world polylines and sprites, on GL as on the CPU (tests/test_render_layers_h4.cpp is the CPU's). One scene with polylines and sprites on layers 1 to 4 and some
 // unset, drawn with layers 2 and 4 hidden: each renderer's frame is its frame of the scene without the hidden items (byte for byte, the gate itself), and GL's matches the CPU's
 // inside the same band the ground alone has (no new band).
