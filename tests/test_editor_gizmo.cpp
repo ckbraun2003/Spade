@@ -10,12 +10,17 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include "core/error.hpp"
 #include "editing/gizmo.hpp"           // the shared header, reached through spade::editing
 #include "../sandbox/screen_ray.hpp"  // ray_from_screen()
 #include "../sandbox/editor_gizmo.hpp"
 #include "../sandbox/orbit_camera.hpp"
+#include "render/pick.hpp"
+#include "render/ray_scene.hpp"
+#include "render/scene.hpp"
 
 namespace {
 
@@ -230,5 +235,112 @@ TEST(EditorGizmo, TheSharedHeaderAndTheSandboxAdapterAgree) {
         EXPECT_EQ(via_sandbox[i].a, via_shared[i].a);
         EXPECT_EQ(via_sandbox[i].b, via_shared[i].b);
         EXPECT_EQ(via_sandbox[i].axis, via_shared[i].axis);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ONE PIXEL CONVENTION (TD's WP1 ruling, the lead 2026-12-01): pick_at's. A pixel (x, y) is CONTINUOUS framebuffer pixels, the origin the top-left
+// CORNER, y down, so (0.5, 0.5) is the first pixel's centre and (width / 2, height / 2) is the frame's centre. The gizmo's project() and the
+// editor's ray_from_screen() use it too, so a drawn handle, a mouse ray and a pick all agree to the pixel.
+// ---------------------------------------------------------------------------------------------------------------------
+namespace {
+
+// A thin square in the plane z = `z` about (cx, cy), half-size `half` m, one submesh on material 0: a target the size of a fifth of a pixel.
+[[nodiscard]] spade::render::RenderScene thin_target(float cx, float cy, float z, float half) {
+    spade::render::RenderScene scene;
+    scene.materials.resize(2);
+    spade::render::MeshData m;
+    m.positions = {{-half, -half, 0.0f}, {half, -half, 0.0f}, {half, half, 0.0f}, {-half, half, 0.0f}};
+    m.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    m.indices = {0, 1, 2, 0, 2, 3};
+    m.submesh_first_index = {0};
+    m.submesh_index_count = {6};
+    m.submesh_material = {0};
+    scene.meshes.push_back(m);
+    spade::render::DrawItem d;
+    d.mesh_index = 0;
+    d.local_to_world = glm::translate(glm::mat4(1.0f), glm::vec3(cx, cy, z));
+    d.object_label = spade::render::intern_label(scene, "target");
+    scene.statics.push_back(d);
+    return scene;
+}
+
+[[nodiscard]] spade::render::RayScene ray_scene_of(const spade::render::RenderScene& scene) {
+    spade::Result<spade::render::RayScene> rs = spade::render::RayScene::build(scene);
+    EXPECT_TRUE(rs.has_value()) << (rs ? "" : rs.error().context);
+    return rs ? std::move(*rs) : spade::render::RayScene{};
+}
+
+}  // namespace
+
+// The frame's centre is (width / 2, height / 2), the first pixel's centre is (0.5, 0.5): the gizmo's projection, the editor's ray and pick_at say the same.
+TEST(EditorGizmo, ThePixelIsPickAts) {
+    const spade::render::Camera cam;  // at the origin, looking down -z, 60 degrees
+    const std::optional<glm::vec2> centre = ed::project(cam, glm::vec3(0.0f, 0.0f, -5.0f), kW, kH);
+    ASSERT_TRUE(centre.has_value());
+    EXPECT_NEAR(centre->x, 0.5f * static_cast<float>(kW), 1e-3f) << "straight ahead is the frame's centre, w / 2";
+    EXPECT_NEAR(centre->y, 0.5f * static_cast<float>(kH), 1e-3f);
+
+    const spade::sandbox::Ray mid = spade::sandbox::ray_from_screen(cam, 0.5f * kW, 0.5f * kH, kW, kH);
+    EXPECT_NEAR(mid.direction.x, 0.0f, 1e-6f) << "the ray through (w / 2, h / 2) is the optical axis";
+    EXPECT_NEAR(mid.direction.y, 0.0f, 1e-6f);
+    EXPECT_NEAR(mid.direction.z, -1.0f, 1e-6f);
+
+    // (0.5, 0.5) is the top-left pixel's centre: NDC (2 * 0.5 / w - 1, 1 - 2 * 0.5 / h), scaled by tan(fov / 2) and the aspect.
+    const float tan_half = std::tan(cam.fov_y_radians * 0.5f);
+    const float aspect = static_cast<float>(kW) / static_cast<float>(kH);
+    const glm::vec3 want = glm::normalize(glm::vec3((2.0f * 0.5f / kW - 1.0f) * aspect * tan_half, (1.0f - 2.0f * 0.5f / kH) * tan_half, -1.0f));
+    const spade::sandbox::Ray first = spade::sandbox::ray_from_screen(cam, 0.5f, 0.5f, kW, kH);
+    EXPECT_NEAR(first.direction.x, want.x, 1e-6f);
+    EXPECT_NEAR(first.direction.y, want.y, 1e-6f);
+    EXPECT_NEAR(first.direction.z, want.z, 1e-6f);
+    const std::optional<glm::vec2> back = ed::project(cam, 7.0f * first.direction, kW, kH);
+    ASSERT_TRUE(back.has_value());
+    EXPECT_NEAR(back->x, 0.5f, 1e-3f) << "and the projection of a point on that ray is (0.5, 0.5)";
+    EXPECT_NEAR(back->y, 0.5f, 1e-3f);
+}
+
+// pick_at(project(p)) hits p: a target a fifth of a pixel across, centred on p, is hit through the pixel the gizmo draws p at, from the editor's own camera and from
+// a plain one, and the pixel a whole pixel away misses it (so the test is not satisfied by a fat target).
+TEST(EditorGizmo, APointPickedAtItsProjectedPixelIsHit) {
+    struct Case {
+        spade::render::Camera cam;
+        glm::vec3 p;
+    };
+    spade::render::Camera plain;
+    plain.position = glm::vec3(0.0f, 0.0f, 3.0f);
+    const std::vector<Case> cases = {{plain, glm::vec3(0.7f, -0.4f, -2.0f)}, {camera(), kCentre}};
+    for (const Case& c : cases) {
+        const std::optional<glm::vec2> px = ed::project(c.cam, c.p, kW, kH);
+        ASSERT_TRUE(px.has_value());
+        const float pixel_m = 2.0f * std::tan(c.cam.fov_y_radians * 0.5f) * glm::length(c.p - c.cam.position) / static_cast<float>(kH);
+        const spade::render::RayScene rs = ray_scene_of(thin_target(c.p.x, c.p.y, c.p.z, 0.2f * pixel_m));
+        const spade::Result<spade::render::RayHit> hit =
+            spade::render::pick_at(rs, c.cam, kW, kH, static_cast<double>(px->x), static_cast<double>(px->y), 0xFFFFFFFFu);
+        ASSERT_TRUE(hit.has_value()) << hit.error().context;
+        EXPECT_EQ(hit->kind, spade::render::RayHitKind::triangle) << "the pixel the gizmo draws p at picks p";
+        const spade::Result<spade::render::RayHit> beside =
+            spade::render::pick_at(rs, c.cam, kW, kH, static_cast<double>(px->x) + 1.0, static_cast<double>(px->y), 0xFFFFFFFFu);
+        ASSERT_TRUE(beside.has_value()) << beside.error().context;
+        EXPECT_EQ(beside->kind, spade::render::RayHitKind::none) << "a whole pixel away misses";
+    }
+}
+
+// The editor's mouse ray and pick_at are the same ray: over a spread of pixels the point pick_at hits lies on ray_from_screen's line (1e-4 m at 3 m).
+TEST(EditorGizmo, TheMouseRayAndPickAtAreTheSameRay) {
+    spade::render::Camera cam;
+    cam.position = glm::vec3(0.5f, 0.2f, 0.0f);
+    cam.orientation = glm::angleAxis(0.3f, glm::vec3(0.0f, 1.0f, 0.0f));
+    // A wall the whole view sees, 100 m by 100 m, 3 m in front of the camera along its own axis (the plane z = -3 + position, seen obliquely).
+    const spade::render::RayScene rs = ray_scene_of(thin_target(0.5f, 0.2f, -3.0f, 50.0f));
+    for (const glm::vec2 px : {glm::vec2(0.5f, 0.5f), glm::vec2(400.0f, 300.0f), glm::vec2(123.25f, 456.75f), glm::vec2(799.5f, 599.5f)}) {
+        const spade::Result<spade::render::RayHit> hit =
+            spade::render::pick_at(rs, cam, kW, kH, static_cast<double>(px.x), static_cast<double>(px.y), 0xFFFFFFFFu);
+        ASSERT_TRUE(hit.has_value()) << hit.error().context;
+        ASSERT_EQ(hit->kind, spade::render::RayHitKind::triangle) << px.x << ", " << px.y;
+        const spade::sandbox::Ray r = spade::sandbox::ray_from_screen(cam, px.x, px.y, kW, kH);
+        const glm::vec3 to_hit = glm::vec3(hit->point) - r.origin;
+        const glm::vec3 off_line = to_hit - glm::dot(to_hit, r.direction) * r.direction;
+        EXPECT_LT(glm::length(off_line), 1e-4f) << "pixel " << px.x << ", " << px.y;
     }
 }
