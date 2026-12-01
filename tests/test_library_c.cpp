@@ -528,6 +528,21 @@ TEST(LibraryC, ComposeReadsOnlyUnderTheBaseDir) {
     EXPECT_EQ(missing.response.at("refusal").at("field"), "scene");
 }
 
+// C4, the words half. Covered: every compose refusal names its cause, in the real answer and in the golden that documents it.
+TEST(LibraryC, EveryComposeRefusalNamesItsCause) {
+    std::size_t refusals = 0;
+    for (const fs::path& file : golden_files()) {
+        if (file.filename().string().rfind("compose_", 0) != 0 || file.filename().string().rfind("compose_placement", 0) == 0) continue;
+        const Json golden = load_golden(file);
+        if (golden.at("response").at("ok").get<bool>()) continue;
+        ++refusals;
+        const Exchange ex = run(golden.value("open", Json()), "compose", golden.at("request"));
+        EXPECT_FALSE(ex.response.at("refusal").at("message").get<std::string>().empty()) << file.filename().string() << ": the real answer has no message";
+        EXPECT_FALSE(golden.at("response").at("refusal").at("message").get<std::string>().empty()) << file.filename().string() << ": the golden has no message";
+    }
+    EXPECT_GE(refusals, 7u);
+}
+
 // C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).
 TEST(LibraryC, EveryResponseCarriesTheMinorOne) {
     for (const fs::path& file : golden_files()) {
