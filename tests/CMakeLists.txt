@@ -179,6 +179,7 @@ add_executable(spade_tests
     test_render_item_layer.cpp
     test_render_pick_layer.cpp
     test_render_world_layer.cpp
+    test_render_grid_aa.cpp
     test_render_camera_follow.cpp
     test_camera_shade.cpp
     test_camera_frame.cpp
