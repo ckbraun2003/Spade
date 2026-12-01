@@ -1375,10 +1375,19 @@ void draw_csg_subtrees(FrameBuffers& fb, const ViewContext& vc, const RenderScen
                     setPixelIfCloser(fb, x, y, 1.0 / (-pc.z), flat[0], flat[1], flat[2]);
                     continue;
                 }
-                const ShadedColor shaded = shade_vertex_color(material, scene.lighting, normal);
-                glm::vec3 color = shaded.combined;
-                if (shadow != nullptr) {
-                    color = apply_shadow(shaded, shadow->sample(march.p, normal));
+                glm::vec3 color;
+                if (mode == DrawMode::shaded && material.shading == 0u && material.pbr.has_value()) {
+                    // Slice B on a marched CSG subtree: the same shade_pixel_pbr as a mesh pixel, at the march's hit and the eye ray; a shadow removes the sun's two terms only.
+                    const glm::vec3 to_eye = -ray.dir_world;  // unit
+                    const PbrShaded pbr = shade_pixel_pbr(glm::vec3(material.base_color), *material.pbr, scene.lighting, normal, to_eye);
+                    color = pbr.combined();
+                    if (shadow != nullptr) color = color - pbr.sun() * (1.0f - shadow->sample(march.p, normal));
+                } else {
+                    const ShadedColor shaded = shade_vertex_color(material, scene.lighting, normal);
+                    color = shaded.combined;
+                    if (shadow != nullptr) {
+                        color = apply_shadow(shaded, shadow->sample(march.p, normal));
+                    }
                 }
                 if (atmo.active()) {
                     const glm::vec3 eye_to_surface = march.p - atmo.eye;

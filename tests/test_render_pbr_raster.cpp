@@ -19,6 +19,8 @@
 #include "render/raster_cpu.hpp"
 #include "render/scene.hpp"
 #include "render/target.hpp"
+#include "world/builder.hpp"
+#include "world/sdf.hpp"
 
 namespace {
 
@@ -313,4 +315,75 @@ TEST(RenderPbrRaster, MB10TheAnalyticGroundShadesLikeAMeshPixelWithTheSameFuncti
     centroid(got, gx, gy);
     EXPECT_NEAR(gx, rx, 1.5);
     EXPECT_NEAR(gy, ry, 1.5);
+}
+
+// MB10 (the marcher's half) -- a ray-marched CSG subtree takes the same shade_pixel_pbr. A unit sphere (a subtree: a sphere less a sphere far off to the side), its mesh emptied so only the march draws, glossy
+// dielectric: every pixel the analytic unit sphere covers agrees with the analytic reference shaded by the same function (mean absolute luma error under 2 levels), the highlight's centroid within 1.5 px, and
+// the same subtree with the pbr removed draws another frame.
+TEST(RenderPbrRaster, MB10ARayMarchedSubtreeShadesLikeTheAnalyticSphere) {
+    spade::WorldBuilder b;
+    b.name("pbr-march").capacities(spade::Capacities{.bodies = 1, .force_elements = 1, .sensors = 1, .contacts = 1});
+    b.sphere(1.0f).sphere(0.5f, spade::SdfPose{.position = {8.0f, 0.0f, 0.0f}}).subtract();
+    const auto world = b.build();
+    ASSERT_TRUE(world) << (world ? "" : world.error().context);
+    auto made = spade::render::scene_from_world(*world, {});
+    ASSERT_TRUE(made) << (made ? "" : made.error().context);
+    RenderScene scene = std::move(*made);
+    ASSERT_EQ(scene.csg_subtrees.size(), 1u);
+    scene.meshes[scene.statics[0].mesh_index].indices.clear();
+    scene.materials[0].base_color = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+    scene.materials[0].shading = 0u;
+    scene.materials[0].pbr = PbrParams{0.0f, 0.25f};
+    scene.lighting = base_scene(scene.materials[0], glm::vec3(0.5f, 0.4f, 0.8f)).lighting;
+    const glm::vec3 eye(0.0f, 0.0f, 4.0f);
+    const Camera cam = camera_at(eye);
+    const auto frame = draw(scene, cam);
+
+    std::vector<double> ref(static_cast<size_t>(kSide) * kSide, -1.0), got(ref.size(), -1.0);
+    const double t = std::tan(static_cast<double>(cam.fov_y_radians) * 0.5);
+    double err = 0.0;
+    int count = 0;
+    for (uint32_t y = 0; y < kSide; ++y) {
+        for (uint32_t x = 0; x < kSide; ++x) {
+            const glm::dvec3 dir = glm::normalize(glm::dvec3((2.0 * (x + 0.5) / kSide - 1.0) * t, (1.0 - 2.0 * (y + 0.5) / kSide) * t, -1.0));
+            const glm::dvec3 o(eye);
+            const double bq = glm::dot(o, dir), disc = bq * bq - (glm::dot(o, o) - 1.0);
+            if (disc < 0.04) continue;  // leave the silhouette's rim out: a march stops within its tolerance of the surface
+            const glm::dvec3 hit = o + dir * (-bq - std::sqrt(disc));
+            const spade::render::PbrShaded px = spade::render::shade_pixel_pbr(glm::vec3(0.8f), PbrParams{0.0f, 0.25f}, scene.lighting, glm::vec3(hit), glm::vec3(glm::normalize(o - hit)));
+            const glm::vec3 col = glm::clamp(px.combined(), 0.0f, 1.0f) * 255.0f;
+            ref[y * kSide + x] = 0.2126 * col.x + 0.7152 * col.y + 0.0722 * col.z;
+            got[y * kSide + x] = luma_of(at(frame, static_cast<int>(x), static_cast<int>(y)));
+            err += std::abs(ref[y * kSide + x] - got[y * kSide + x]);
+            ++count;
+        }
+    }
+    ASSERT_GT(count, 500);
+    EXPECT_LT(err / count, 2.0) << "mean absolute luma error against the analytic sphere";
+    const auto centroid = [&](const std::vector<double>& f, double& cx, double& cy) {
+        double peak = 0.0;
+        for (const double v : f) peak = std::max(peak, v);
+        double sw = 0.0;
+        cx = cy = 0.0;
+        for (uint32_t y = 0; y < kSide; ++y) {
+            for (uint32_t x = 0; x < kSide; ++x) {
+                const double v = f[y * kSide + x];
+                if (v < 0.9 * peak) continue;
+                const double w = v - 0.9 * peak + 1.0;
+                cx += w * (x + 0.5);
+                cy += w * (y + 0.5);
+                sw += w;
+            }
+        }
+        cx /= sw;
+        cy /= sw;
+    };
+    double rx, ry, gx, gy;
+    centroid(ref, rx, ry);
+    centroid(got, gx, gy);
+    EXPECT_NEAR(gx, rx, 1.5);
+    EXPECT_NEAR(gy, ry, 1.5);
+    RenderScene plain = scene;
+    plain.materials[0].pbr.reset();
+    EXPECT_NE(draw(plain, cam), frame) << "the subtree without its pbr is the Lambert one";
 }
