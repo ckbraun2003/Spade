@@ -47,7 +47,27 @@ constexpr std::string_view kSceneSuffix = ".scene.yaml";
     if (name.front() == ' ' || name.back() == ' ' || name.back() == '.') {
         return std::unexpected(invalid(path + " '" + name + "' must not start or end with a space or end with a dot"));
     }
+    // A Windows device name is reserved with or without an extension: CON, PRN, AUX, NUL, COM1-9, LPT1-9.
+    std::string stem = name.substr(0, name.find('.'));
+    std::transform(stem.begin(), stem.end(), stem.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    const bool numbered = stem.size() == 4 && (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0) && stem[3] >= '1' && stem[3] <= '9';
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || numbered) {
+        return std::unexpected(invalid(path + " '" + name + "' is a Windows device name, which cannot be a file's name"));
+    }
     return {};
+}
+
+// "sha256:" and 64 lowercase hex digits: the library's own spelling of a hash.
+[[nodiscard]] bool is_library_hash(const std::string& hash) {
+    constexpr std::string_view kPrefix = "sha256:";
+    if (hash.size() != kPrefix.size() + 64 || hash.compare(0, kPrefix.size(), kPrefix) != 0) return false;
+    return std::all_of(hash.begin() + static_cast<std::ptrdiff_t>(kPrefix.size()), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+// Whether one folder (lower-cased, forward slashes) is the other or inside it.
+[[nodiscard]] bool nests(const std::string& a, const std::string& b) {
+    const auto inside = [](const std::string& inner, const std::string& outer) { return inner.size() > outer.size() && inner.compare(0, outer.size(), outer) == 0 && inner[outer.size()] == '/'; };
+    return a == b || inside(a, b) || inside(b, a);
 }
 
 // A library root's name, the library set's own rule: [a-z][a-z0-9_]*.
@@ -253,12 +273,20 @@ Result<void> validate_project_file(const ProjectFile& file) {
         if (Result<void> r = check_root_name(lib.name, at_path + ".name"); !r) return r;
         if (!names.insert(lib.name).second) return std::unexpected(invalid(at_path + ".name '" + lib.name + "' is used by an earlier library"));
         if (Result<void> r = check_relative_path(lib.path, at_path + ".path"); !r) return r;
-        if (!paths.insert(lower(lib.path)).second) {
-            return std::unexpected(invalid(at_path + ".path '" + lib.path + "' is the folder of an earlier library (names that differ only in case are one name)"));
+        const std::string folder = lower(lib.path);
+        for (const std::string& earlier : paths) {
+            if (nests(folder, earlier)) {
+                return std::unexpected(invalid(at_path + ".path '" + lib.path + "' is, or is inside or around, the folder of another library, '" + earlier +
+                                               "' (names that differ only in case are one name)"));
+            }
         }
+        paths.insert(folder);
         if (lib.origin) {
             if (Result<void> r = check_root_name(lib.origin->name, at_path + ".origin.name"); !r) return r;
-            if (lib.origin->hash.empty()) return std::unexpected(invalid(at_path + ".origin.hash must not be empty"));
+            if (lib.origin->version < 1) return std::unexpected(invalid(at_path + ".origin.version must be at least 1"));
+            if (!is_library_hash(lib.origin->hash)) {
+                return std::unexpected(invalid(at_path + ".origin.hash '" + lib.origin->hash + "' must be the library's own spelling, sha256: and 64 lowercase hex digits"));
+            }
         }
     }
     std::set<std::string> scenes;
@@ -307,11 +335,34 @@ Result<ProjectFile> load_project_file(const std::filesystem::path& path) {
     }
     Result<ProjectFile> file = project_from_yaml(text);
     if (!file) return std::unexpected(Error{file.error().code, path_text(path) + ": " + file.error().context});
+    // The file's name is the project's name.
+    const std::string leaf = path.filename().string();
+    constexpr std::string_view kSuffix = ".spade-project.yaml";
+    if (leaf.size() <= kSuffix.size() || leaf.compare(leaf.size() - kSuffix.size(), kSuffix.size(), kSuffix) != 0) {
+        return std::unexpected(invalid("project file '" + path_text(path) + "' must be named <name>" + std::string(kSuffix)));
+    }
+    const std::string stem = leaf.substr(0, leaf.size() - kSuffix.size());
+    if (stem != file->name) {
+        return std::unexpected(invalid("project file '" + path_text(path) + "' is named for '" + stem + "' but holds the project '" + file->name + "'"));
+    }
     return file;
 }
 
-Result<std::vector<LibraryRootSpec>> project_library_roots(const std::filesystem::path&, const ProjectFile&) {
-    return std::unexpected(Error{Code::internal, "project_library_roots: not built"});  // RED stub
+Result<std::vector<LibraryRootSpec>> project_library_roots(const std::filesystem::path& project_file, const ProjectFile& file) {
+    if (!project_file.is_absolute()) {
+        return std::unexpected(invalid("project file '" + path_text(project_file) + "' must be an absolute path: the folder its libraries are relative to is not known"));
+    }
+    const std::filesystem::path folder = project_file.parent_path();
+    std::vector<LibraryRootSpec> roots;
+    roots.reserve(file.libraries.size());
+    for (const ProjectLibrary& lib : file.libraries) {
+        LibraryRootSpec spec;
+        spec.name = lib.name;
+        spec.path = (folder / std::filesystem::path(lib.path)).lexically_normal();
+        spec.writable = lib.writable;
+        roots.push_back(std::move(spec));
+    }
+    return roots;
 }
 
 }  // namespace spade::scene
