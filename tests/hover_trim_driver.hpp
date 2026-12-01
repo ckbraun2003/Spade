@@ -8,12 +8,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 
 #include "analysis/case.hpp"
 #include "analysis/live_run.hpp"
 #include "core/error.hpp"
+#include "d1_case.hpp"
+#include "../tools/flow_movie/lines.hpp"
 #include "vehicles/model_type.hpp"
 #include "../tools/flow_movie/live_case.hpp"
 
@@ -77,9 +81,27 @@ struct TrimCase {
     uint32_t step_us = 0;
 };
 
-// The X500 cloud film's case. RED: not built yet.
+// The pinned prop file of the X500 remake (the repo path under the assets directory's parent); the posted cloud film's exact --lines bytes are unproven.
+inline constexpr const char* kX500PropFile = "../tools/flow_movie/data/x500/parts/x500_10in_apc10x5.prop.yaml";
+inline constexpr const char* kX500Drone = "open-source-quadcopter";  // the drone table's library name for tools/flow_movie/data/x500
+
+// The X500 cloud film's case (S8): flow_movie's d1_web_live_case() with exactly the arguments main.cpp's D1 path gives it for `--cell-mm 2.5 --step-us 50` in still air
+// (0.45 s, the X500's box, heading 0, step 50 us, Cs 0.17, the X500's model file, the box's hold), resolved, with the lines from the pinned prop file at 8 sub-azimuths.
 [[nodiscard]] inline Result<TrimCase> make_x500_trim_case() {
-    return std::unexpected(Error{Code::internal, "make_x500_trim_case: not implemented"});
+    const std::filesystem::path assets(SPADE_ASSETS_DIR);
+    auto live = flow_movie::d1_web_live_case(0.45, kD1X500Grid, 0.0f, 50.0e-6f, 0.17f, "../tools/flow_movie/data/x500/x500.model.yaml",
+                                             std::optional<glm::vec3>(d1_x500_hold()));
+    if (!live) return std::unexpected(live.error());
+    auto resolved = flow_movie::resolve_live(*live);
+    if (!resolved) return std::unexpected(resolved.error());
+    const std::filesystem::path prop = (assets / kX500PropFile).lexically_normal();
+    auto lines = flow_movie::live_lines_from_prop_file(prop, 8u);
+    if (!lines) return std::unexpected(lines.error());
+    std::ifstream in(prop, std::ios::binary);
+    if (!in.good()) return std::unexpected(Error{Code::io_error, "make_x500_trim_case: cannot read " + prop.string()});
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    TrimCase c{std::move(*live), std::move(*resolved), std::move(*lines), prop, std::move(text), kX500Drone, 2.5, 50u};
+    return c;
 }
 
 }  // namespace spade::testing::hover_trim
