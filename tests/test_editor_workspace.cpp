@@ -941,3 +941,148 @@ TEST(EditorWorkspace, ASaveThatIsRefusedDoesNotQuit) {
     EXPECT_TRUE(w->unsaved());
     EXPECT_TRUE(w->panels().close_prompt.empty());
 }
+
+// BLD-502 (decided C6, "disarm first"): while the piloted drone is ARMED an edit is refused by name and changes nothing
+// (the document, the run, the history); after Disarm the same edit applies and the run carries on (EDT-007, narrowed).
+namespace {
+
+// The hover scene with the reference quad placed (the one drone Run flies), running, and armed; `quad` is its name.
+[[nodiscard]] std::unique_ptr<ed::EditorWorkspace> armed_in_flight(std::string& quad) {
+    auto w = hover();
+    if (w == nullptr) return w;
+    quad = place_reference_quad(*w, 4.0f, 4.0f);
+    EXPECT_FALSE(quad.empty()) << w->panels().status;
+    command(*w, Command::run);
+    EXPECT_NE(w->run(), nullptr) << w->panels().status;
+    w->advance(0.1f);
+    command(*w, Command::arm);
+    EXPECT_TRUE(w->panels().pilot.controls.armed) << "the arm command arms the piloted drone";
+    return w;
+}
+
+[[nodiscard]] const spade::scene::SceneVehicle* find_quad(const ed::EditorWorkspace& w, const std::string& name) {
+    for (const spade::scene::SceneVehicle& v : scene_of(w).vehicles) {
+        if (v.name == name) return &v;
+    }
+    return nullptr;
+}
+[[nodiscard]] spade::VehicleSpawn quad_spawn(const ed::EditorWorkspace& w, const std::string& name) {
+    const spade::scene::SceneVehicle* v = find_quad(w, name);
+    return v != nullptr ? v->start : spade::VehicleSpawn{};
+}
+[[nodiscard]] glm::vec3 quad_pos(const ed::EditorWorkspace& w, const std::string& name) {
+    return quad_spawn(w, name).pos;
+}
+
+[[nodiscard]] std::string refusal(const std::string& quad) { return "edit refused: " + quad + " is armed; disarm first"; }
+
+}  // namespace
+
+TEST(EditorWorkspaceArmed, AQueuedEditIsRefusedByNameAndChangesNothing) {
+    std::string quad;
+    auto w = armed_in_flight(quad);
+    ASSERT_NE(w, nullptr);
+    const glm::vec3 start = quad_pos(*w, quad);
+    const uint64_t serial = w->documents().scene.serial();
+    const uint64_t tick = w->run()->tick();
+    spade::VehicleSpawn moved = quad_spawn(*w, quad);
+    moved.pos.x += 1.0f;
+    w->panels().pending.push_back(ed::SetVehicleStart{quad, moved});
+    w->apply_panels();
+    EXPECT_EQ(w->panels().status, refusal(quad));
+    EXPECT_EQ(quad_pos(*w, quad), start);
+    EXPECT_EQ(w->documents().scene.serial(), serial) << "the document was not touched";
+    EXPECT_TRUE(w->panels().pending.empty()) << "the refused edit is dropped, not kept for later";
+    ASSERT_NE(w->run(), nullptr);
+    EXPECT_EQ(w->run()->tick(), tick) << "the run stands as it was";
+}
+
+TEST(EditorWorkspaceArmed, AWorldEditIsRefusedLikewise) {
+    std::string quad;
+    auto w = armed_in_flight(quad);
+    ASSERT_NE(w, nullptr);
+    spade::Environment windy = w->documents().world.desc().environment;
+    windy.wind = glm::vec3(2.0f, 0.0f, 0.0f);
+    const uint64_t serial = w->documents().world.serial();
+    w->panels().pending_world.push_back(ed::SetEnvironment{windy});
+    w->apply_panels();
+    EXPECT_EQ(w->panels().status, refusal(quad));
+    EXPECT_EQ(w->documents().world.serial(), serial);
+    EXPECT_EQ(w->documents().world.desc().environment.wind, glm::vec3(0.0f));
+}
+
+TEST(EditorWorkspaceArmed, APlacementADeleteADuplicateAndAnUndoAreRefused) {
+    std::string quad;
+    auto w = armed_in_flight(quad);
+    ASSERT_NE(w, nullptr);
+    const uint64_t serial = w->documents().scene.serial();
+    w->refresh_panels();
+    for (std::size_t i = 0; i < w->panels().library.size(); ++i) {
+        if (w->panels().library[i].name == "Box") w->panels().armed = i;
+    }
+    ASSERT_TRUE(w->panels().armed.has_value());
+    w->click(glm::vec3(3.0f, 5.0f, 3.0f), kDown);
+    EXPECT_EQ(w->panels().status, refusal(quad)) << "placing from the library is an edit";
+    EXPECT_TRUE(scene_of(*w).assets.empty());
+    w->panels().selection = object(quad);
+    w->panels().status.clear();
+    w->key_delete();
+    EXPECT_EQ(w->panels().status, refusal(quad));
+    EXPECT_NE(find_quad(*w, quad), nullptr) << "still there";
+    w->panels().status.clear();
+    w->key_duplicate();
+    EXPECT_EQ(w->panels().status, refusal(quad));
+    EXPECT_NE(find_quad(*w, quad), nullptr) << "still there";
+    w->panels().status.clear();
+    command(*w, Command::undo);
+    EXPECT_EQ(w->panels().status, refusal(quad));
+    EXPECT_EQ(w->documents().scene.serial(), serial);
+}
+
+TEST(EditorWorkspaceArmed, AGizmoDragIsRefusedFromItsFirstPose) {
+    std::string quad;
+    auto w = armed_in_flight(quad);
+    ASSERT_NE(w, nullptr);
+    const glm::vec3 start = quad_pos(*w, quad);
+    spade::VehicleSpawn moved = quad_spawn(*w, quad);
+    moved.pos.x += 0.5f;
+    w->drag(ed::SetVehicleStart{quad, moved});
+    EXPECT_EQ(w->panels().status, refusal(quad));
+    EXPECT_EQ(quad_pos(*w, quad), start);
+    w->end_drag();
+}
+
+TEST(EditorWorkspaceArmed, AfterDisarmTheSameEditAppliesAndTheRunCarriesOn) {
+    std::string quad;
+    auto w = armed_in_flight(quad);
+    ASSERT_NE(w, nullptr);
+    spade::VehicleSpawn moved = quad_spawn(*w, quad);
+    moved.pos.x += 1.0f;
+    w->panels().pending.push_back(ed::SetVehicleStart{quad, moved});
+    w->apply_panels();
+    ASSERT_EQ(w->panels().status, refusal(quad));
+    command(*w, Command::arm);  // Space again: disarm
+    ASSERT_FALSE(w->panels().pilot.controls.armed);
+    const uint64_t tick = w->run()->tick();
+    w->panels().pending.push_back(ed::SetVehicleStart{quad, moved});
+    w->apply_panels();
+    EXPECT_TRUE(w->panels().status.empty()) << w->panels().status;
+    EXPECT_EQ(quad_pos(*w, quad), moved.pos);
+    ASSERT_NE(w->run(), nullptr);
+    EXPECT_EQ(w->run()->tick(), tick) << "carried, not restarted (EDT-007, disarmed)";
+}
+
+TEST(EditorWorkspaceArmed, WithNoRunAnEditIsNeverRefused) {
+    auto w = hover();
+    ASSERT_NE(w, nullptr);
+    const std::string quad = place_reference_quad(*w, 4.0f, 4.0f);
+    ASSERT_FALSE(quad.empty()) << w->panels().status;
+    w->panels().status.clear();
+    w->panels().pilot.controls.armed = true;  // a stale flag with nothing running refuses nothing
+    spade::VehicleSpawn moved = quad_spawn(*w, quad);
+    moved.pos.x += 1.0f;
+    w->panels().pending.push_back(ed::SetVehicleStart{quad, moved});
+    w->apply_panels();
+    EXPECT_TRUE(w->panels().status.empty()) << w->panels().status;
+    EXPECT_EQ(quad_pos(*w, quad), moved.pos);
+}
