@@ -197,6 +197,7 @@ add_executable(spade_tests
     test_model_file.cpp
     test_object_file.cpp
     test_group_file.cpp
+    test_format_doc.cpp
     test_library_group.cpp
     test_library_starters.cpp
     test_group_generators.cpp
