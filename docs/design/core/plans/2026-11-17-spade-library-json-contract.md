@@ -20,7 +20,7 @@ Every response carries `"format": "spade.library/1"` and `"minor": <int>`. The m
 The C ABI (`spade_library.dll`, `.so`; C linkage; DynLib-loadable; no struct crosses):
 
 ```c
-const char* spade_lib_version(void);   // static string, "spade.library/1.1"
+const char* spade_lib_version(void);   // static string, "spade.library/1.2"
 int  spade_lib_open (const char* request_json, spade_lib** out, char** response_json);
 int  spade_lib_call (spade_lib* h, const char* op, const char* request_json, char** response_json);
 void spade_lib_close(spade_lib* h);
