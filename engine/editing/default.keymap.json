@@ -1,0 +1,37 @@
+{
+  "contexts": {
+    "global": {
+      "view_mode_next": ["Tab"]
+    },
+    "scene": {
+      "arm": [{"xinput": "a"}],
+      "disarm": [{"xinput": "b"}],
+      "flight_mode_toggle": [{"xinput": "y"}],
+      "level": ["R"],
+      "pitch": [{"xinput": "right_stick_y"}],
+      "pitch_down": ["Down"],
+      "pitch_up": ["Up"],
+      "roll": [{"xinput": "right_stick_x"}],
+      "roll_left": ["Left"],
+      "roll_right": ["Right"],
+      "spade.arm": ["Space"],
+      "throttle": [{"xinput": "left_stick_y"}],
+      "throttle_down": ["S"],
+      "throttle_up": ["W"],
+      "yaw": [{"xinput": "left_stick_x"}],
+      "yaw_left": ["A"],
+      "yaw_right": ["D"]
+    },
+    "world": {
+      "delete": ["Delete"],
+      "duplicate": ["Ctrl+D"],
+      "frame_selection": ["F"],
+      "tool_move": ["W"],
+      "tool_rotate": ["E"],
+      "tool_scale": ["R"],
+      "tool_select": ["Q"]
+    }
+  },
+  "keymap_version": 1,
+  "name": "Layout A"
+}
