@@ -1,0 +1,45 @@
+{
+ "description": "a group whose members share a name carries the loader issue",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/roots/default"
+   },
+   {
+    "name": "groups",
+    "path": "$FIXTURES/roots/groups"
+   }
+  ],
+  "store": "$FIXTURES/store"
+ },
+ "op": "validate",
+ "request": {
+  "as": "group",
+  "text": "group_version: 1\ngroup:\n  name: \"pair\"\n  members:\n    - {name: \"left\", object: \"default:object.gate\", pose: {position: [-1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}\n    - {name: \"left\", object: \"default:object.pole\", pose: {position: [1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}\n  spawns:\n    - {name: \"start\", pose: {position: [0, 1, 0], orientation: [1, 0, 0, 0], scale: 1}}\n"
+ },
+ "rc": 0,
+ "response": {
+  "format": "spade.library/1",
+  "minor": 1,
+  "op": "validate",
+  "ok": true,
+  "result": {
+   "issues": [
+    {
+     "code": "invalid_argument",
+     "column": null,
+     "id": null,
+     "index": 0,
+     "kind": null,
+     "line": null,
+     "message": "group.members[1].name 'left' is used by an earlier member",
+     "path": null,
+     "severity": "error"
+    }
+   ],
+   "valid": false
+  },
+  "warnings": []
+ }
+}

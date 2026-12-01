@@ -1,0 +1,61 @@
+{
+ "description": "a group entry lists as kind group",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/roots/default"
+   },
+   {
+    "name": "groups",
+    "path": "$FIXTURES/roots/groups"
+   }
+  ],
+  "store": "$FIXTURES/store"
+ },
+ "op": "list",
+ "request": {
+  "kind": "group"
+ },
+ "rc": 0,
+ "response": {
+  "format": "spade.library/1",
+  "minor": 1,
+  "op": "list",
+  "ok": true,
+  "result": {
+   "entries": [
+    {
+     "category": "Tracks",
+     "file": "$FIXTURES/roots/groups/pair.group.yaml",
+     "files": [],
+     "generated_from": null,
+     "hash": "sha256:5c0d22588247a5376aecc0699a72cee251745520b4e8a2232ca2d08ece2cd33f",
+     "id": "groups:group.pair",
+     "kind": "group",
+     "local_id": "group.pair",
+     "name": "Pair",
+     "part_kind": null,
+     "peek": {
+      "install_kinds": [],
+      "limits": {},
+      "mass_kg": null,
+      "provides": [],
+      "rotor_count": null,
+      "world_version": null
+     },
+     "rel_file": "pair.group.yaml",
+     "requires": [],
+     "root": "groups",
+     "store_file": null,
+     "tags": [],
+     "thumbnail": null,
+     "type": null
+    }
+   ],
+   "offset": 0,
+   "total": 1
+  },
+  "warnings": []
+ }
+}

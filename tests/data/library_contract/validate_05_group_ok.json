@@ -1,0 +1,33 @@
+{
+ "description": "a group file validates as group",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/roots/default"
+   },
+   {
+    "name": "groups",
+    "path": "$FIXTURES/roots/groups"
+   }
+  ],
+  "store": "$FIXTURES/store"
+ },
+ "op": "validate",
+ "request": {
+  "as": "group",
+  "text": "group_version: 1\ngroup:\n  name: \"pair\"\n  members:\n    - {name: \"left\", object: \"default:object.gate\", pose: {position: [-1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}\n    - {name: \"right\", object: \"default:object.pole\", pose: {position: [1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}\n  spawns:\n    - {name: \"start\", pose: {position: [0, 1, 0], orientation: [1, 0, 0, 0], scale: 1}}\n"
+ },
+ "rc": 0,
+ "response": {
+  "format": "spade.library/1",
+  "minor": 1,
+  "op": "validate",
+  "ok": true,
+  "result": {
+   "issues": [],
+   "valid": true
+  },
+  "warnings": []
+ }
+}
