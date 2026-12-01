@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -78,6 +79,28 @@ constexpr const char* kAllowed[] = {"unique_temp.hpp", "test_unique_temp.cpp", "
     return out;
 }
 
+// RED (the speed-up of 2026-12-01): the fast scan as a stub nothing is right about yet, and the plain scan as the reference it must equal.
+[[nodiscard]] std::string strip_comments_plain(const std::string& text) { return strip_comments(text); }
+[[nodiscard]] std::string strip_comments_fast(const std::string& text) { return text; }
+
+[[nodiscard]] std::vector<std::string> hits_in_plain(const std::string& text) {
+    std::vector<std::string> hits;
+    std::size_t line = 1;
+    std::size_t line_start = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\n') {
+            ++line;
+            line_start = i + 1;
+        } else if (text.compare(i, kPattern.size(), kPattern) == 0) {
+            const std::size_t end = text.find('\n', i);
+            hits.push_back(std::to_string(line) + ": " + text.substr(line_start, (end == std::string::npos ? text.size() : end) - line_start));
+            i += kPattern.size() - 1;
+        }
+    }
+    return hits;
+}
+[[nodiscard]] std::vector<std::string> hits_in_fast(const std::string&) { return {}; }
+
 }  // namespace
 
 TEST(TestHygiene, NoTempDirectoryPathOutsideUniqueTemp) {
@@ -123,4 +146,51 @@ TEST(TestHygiene, NoTempDirectoryPathOutsideUniqueTemp) {
     EXPECT_TRUE(hits.empty()) << hits.size() << " fixed-name temp path(s) outside tests/unique_temp.hpp"
                               << ". Concurrent runs on this box share %TEMP%; name the path through "
                               << "tests/unique_temp.hpp instead:" << report;
+}
+
+// The scan above is the plain scan, faster: the same stripped text and the same hits (line and text) on fixed cases that matter (a hit in code, in a comment, in a
+// block comment spanning lines, joined across a comment, repeated, at the start and the end of a file) and on seeded random strings of the pieces that matter.
+TEST(TestHygiene, TheFastScanEqualsThePlainScan) {
+    const std::string fixed[] = {
+        "a " + kPattern + " b\n",
+        "// " + kPattern + "\n" + kPattern + "\n",
+        "/* " + kPattern + " \n */ x\n" + kPattern,
+        kPattern + kPattern,
+        "temp_dir/**/ectory_path " + kPattern,
+        "x\n\n" + kPattern + "\n" + kPattern + "y",
+        kPattern,
+        "",
+        "/",
+        "/*",
+        "/* never closed\n" + kPattern + "\n",
+        "a/b/c // d\ne",
+        "///\n/**/\n/*/ " + kPattern + " */\n",
+    };
+    for (const std::string& text : fixed) {
+        const std::string plain = strip_comments_plain(text);
+        EXPECT_EQ(strip_comments_fast(text), plain) << "[" << text << "]";
+        EXPECT_EQ(hits_in_fast(plain), hits_in_plain(plain)) << "[" << text << "]";
+    }
+    std::mt19937 rng(20261201u);
+    const auto piece = [&](unsigned r) -> std::string {
+        switch (r) {
+            case 0: return kPattern;
+            case 1: return "\n";
+            case 2: return "//";
+            case 3: return "/*";
+            case 4: return "*/";
+            case 5: return "/";
+            case 6: return "*";
+            case 7: return " ";
+            default: return "q";
+        }
+    };
+    for (int n = 0; n < 5000; ++n) {
+        std::string text;
+        const unsigned count = rng() % 14u;
+        for (unsigned k = 0; k < count; ++k) text += piece(rng() % 9u);
+        const std::string plain = strip_comments_plain(text);
+        ASSERT_EQ(strip_comments_fast(text), plain) << "case " << n << " [" << text << "]";
+        ASSERT_EQ(hits_in_fast(plain), hits_in_plain(plain)) << "case " << n << " [" << plain << "]";
+    }
 }
