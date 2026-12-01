@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <regex>
+#include <cctype>
 #include <functional>
 #include <set>
 #include <sstream>
@@ -137,19 +137,34 @@ struct Constant {
 
 // Every `k...Version = N;` the engine's headers declare (the source-scan way: a constant added anywhere under engine/ is found, so it cannot go
 // unnoticed). Not document versions, so not in the doc: the oldest-readable and base constants (a reader's range, not a file's version), and two
-// that version an internal layout rather than a file a person or program is handed.
+// that version an internal layout rather than a file a person or program is handed. A plain scan, not std::regex: a debug build's regex over every
+// engine header ran past ctest's 60 s.
 std::vector<Constant> constants() {
-    static const std::set<std::string> kNotDocuments = {"kAssetKeySetVersion", "kMapCacheLayoutVersion", "kModelFileOldestVersion", "kSceneFileOldestVersion", "kWorldFileBaseVersion",
-                                                       "kWorldFileMinReadVersion"};
-    static const std::regex pattern(R"(constexpr\s+\w+\s+(k\w*Version)\s*=\s*(\d+)\s*;)");
+    static const std::set<std::string> kNotDocuments = {"kAssetKeySetVersion", "kMapCacheLayoutVersion", "kModelFileOldestVersion", "kSceneFileOldestVersion",
+                                                       "kWorldFileBaseVersion", "kWorldFileMinReadVersion"};
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    const auto blank = [](char c) { return c == ' ' || c == '\t'; };
     std::vector<Constant> out;
     for (const auto& entry : fs::recursive_directory_iterator(fs::path(SPADE_REPO_DIR) / "engine")) {
         if (!entry.is_regular_file() || entry.path().extension() != ".hpp") continue;
         const std::string text = read_lf(entry.path());
-        for (std::sregex_iterator it(text.begin(), text.end(), pattern), end; it != end; ++it) {
-            const std::string name = (*it)[1];
-            if (kNotDocuments.count(name) != 0) continue;
-            out.push_back({name, static_cast<uint32_t>(std::stoul((*it)[2]))});
+        for (std::size_t at = text.find("constexpr"); at != std::string::npos; at = text.find("constexpr", at + 9)) {
+            std::size_t i = at + 9;
+            const auto skip = [&] { while (i < text.size() && blank(text[i])) ++i; };
+            const auto take = [&] { const std::size_t from = i; while (i < text.size() && word(text[i])) ++i; return text.substr(from, i - from); };
+            skip();
+            if (take().empty()) continue;  // the type
+            skip();
+            const std::string name = take();
+            if (name.size() < 8 || name[0] != 'k' || name.compare(name.size() - 7, 7, "Version") != 0 || kNotDocuments.count(name) != 0) continue;
+            skip();
+            if (i >= text.size() || text[i] != '=') continue;
+            ++i;
+            skip();
+            const std::size_t from = i;
+            while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])) != 0) ++i;
+            if (i == from) continue;
+            out.push_back({name, static_cast<uint32_t>(std::stoul(text.substr(from, i - from)))});
         }
     }
     std::sort(out.begin(), out.end(), [](const Constant& a, const Constant& b) { return a.name < b.name; });
