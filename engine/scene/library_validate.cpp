@@ -70,11 +70,10 @@ bool is_path_char(char c) {
 
 // The field path of a material's key, when the loader's message names one (a world's or an object's material list): "world.materials[0] ('paint').pbr.metallic: ..." for a
 // value, "missing required key 'k' in P" or "unknown key 'k' in P -- ..." for a mapping (the path is P.k). Other messages keep an empty path, as they always did.
-void read_material_path(LibraryIssue& issue) {
-    const std::string& m = issue.message;
+std::string material_key_path_of(std::string_view m) {
     const std::size_t list = m.find("materials[");
-    if (list == std::string::npos) {
-        return;
+    if (list == std::string_view::npos) {
+        return {};
     }
     std::size_t begin = list;
     while (begin > 0 && is_path_char(m[begin - 1])) {
@@ -85,13 +84,13 @@ void read_material_path(LibraryIssue& issue) {
         ++end;
     }
     if (end >= m.size() || m[end] != ']') {
-        return;
+        return {};
     }
     ++end;
     if (m.compare(end, 3, " ('") == 0) {  // the material's name, as the readers print it
         const std::size_t close = m.find("')", end + 3);
-        if (close == std::string::npos) {
-            return;
+        if (close == std::string_view::npos) {
+            return {};
         }
         end = close + 2;
     }
@@ -105,17 +104,17 @@ void read_material_path(LibraryIssue& issue) {
         }
         end = next;
     }
-    std::string path = m.substr(begin, end - begin);
+    std::string path(m.substr(begin, end - begin));
     for (const std::string_view lead : {std::string_view("missing required key '"), std::string_view("unknown key '")}) {
         if (m.compare(0, lead.size(), lead) != 0) {
             continue;
         }
         const std::size_t quote = m.find('\'', lead.size());
-        if (quote != std::string::npos && m.compare(quote, 5, "' in ") == 0 && m.compare(quote + 5, path.size(), path) == 0) {
-            path += "." + m.substr(lead.size(), quote - lead.size());
+        if (quote != std::string_view::npos && m.compare(quote, 5, "' in ") == 0 && m.compare(quote + 5, path.size(), path) == 0) {
+            path += "." + std::string(m.substr(lead.size(), quote - lead.size()));
         }
     }
-    issue.path = std::move(path);
+    return path;
 }
 
 ValidationResult answer(const Error& e) {
@@ -125,7 +124,7 @@ ValidationResult answer(const Error& e) {
     issue.code = code_name(e.code);
     issue.message = e.context;
     read_position(issue);
-    read_material_path(issue);
+    issue.path = material_key_path_of(issue.message);
     r.issues.push_back(std::move(issue));
     return r;
 }
@@ -142,6 +141,10 @@ ValidationResult of(const Result<T>& loaded) {
 }
 
 }  // namespace
+
+std::string material_key_path(std::string_view message) {
+    return material_key_path_of(message);
+}
 
 LibraryResult<ValidationResult> validate_text(std::string_view text, const ValidateOptions& options) {
     const std::string& as = options.as;

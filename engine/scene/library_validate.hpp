@@ -55,6 +55,10 @@ struct ValidationResult {
     std::vector<LibraryIssue> issues{};
 };
 
+// The field path of a material's key in a reader's message, or "" when the message names none: "world.materials[0] ('paint').pbr.metallic: ..." (a value), or "missing
+// required key 'k' in P" / "unknown key 'k' in P -- ..." (P.k). Shared by validate (an issue's `path`) and compose (a scene refusal's `field`).
+[[nodiscard]] std::string material_key_path(std::string_view message);
+
 // Refused: invalid_request (an `as` that is not one of the eight), relative_path (a base_dir that is not
 // absolute), not_implemented ("drone").
 [[nodiscard]] LibraryResult<ValidationResult> validate_text(std::string_view text, const ValidateOptions& options);
