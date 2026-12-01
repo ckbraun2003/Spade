@@ -147,6 +147,10 @@ namespace {
 
 }  // namespace
 
+SdfPose compose_group_pose(const SdfPose&, const SdfPose& relative) {
+    return relative;  // RED: not built yet
+}
+
 Result<ComposedScene> compose(const SceneDesc& scene, const WorldDesc& world) {
     // 1. The one validator (SCN-003). The reader ran it too, but a SceneDesc
     //    can also be built in memory.

@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,6 +51,29 @@ struct VehiclePlacement {
     VehicleSpawn start{};  // in the design frame, as the scene wrote it: spawn() converts it (DBP-45, DBP-46)
 };
 
+// One placed asset of a composed scene (A2): a top-level asset, or a group's member under its world name "<group>/<member>". `pose` is the FINAL world pose
+// compose used (a member's: the group's pose times its relative one, in double, rounded once); `edited` is true exactly when the member carries a source_pose.
+struct PlacedAsset {
+    std::string name{};
+    std::string group{};  // empty for a top-level asset
+    std::string source{};
+    std::string source_hash{};
+    SdfPose pose{};
+    std::optional<uint32_t> layer{};
+    bool edited = false;
+};
+
+// One group of a composed scene: its own pose (the placement; its members' final poses are in `placed`).
+struct PlacedGroup {
+    std::string name{};
+    std::string source{};
+    SdfPose pose{};
+};
+
+// The world pose of a group member (spec 1.5): position = G.position + G.rotation * (G.scale * rel.position), rotation = G.rotation * rel.rotation normalised with
+// w >= 0, scale = G.scale * rel.scale; computed in double (the rotations normalised first) and rounded to float once. Pure; the one place this arithmetic lives.
+[[nodiscard]] SdfPose compose_group_pose(const SdfPose& group, const SdfPose& relative);
+
 // A scene composed into one runnable world.
 struct ComposedScene {
     // The world with the scene's materials appended to its palette, each
@@ -61,6 +85,9 @@ struct ComposedScene {
     std::vector<vehicles::ModelType> models{};
     // The scene's vehicles, in scene order.
     std::vector<VehiclePlacement> vehicles{};
+    // Every placed asset, in compose order: the top-level assets, then each group's members in group order, then member order. And the groups, in scene order.
+    std::vector<PlacedAsset> placed{};
+    std::vector<PlacedGroup> groups{};
 };
 
 // Composes `scene` over `world`. Pure, and all or nothing: on failure nothing
