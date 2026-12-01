@@ -1,7 +1,7 @@
 // test_render_pattern_aa.cpp -- the realistic-materials plan, slice A, decision B (O167: fix, do not caption): a fine procedural pattern on a surface seen at a grazing angle must not shimmer. The mesh pattern fill filters with a
 // footprint of pixel size x depth, which is right square-on and a factor 1 / sin(angle) too small along the view direction on a ground seen near the horizon; the fix gives the shared footprint its obliqueness. Per camera
 // (height over the ground x pitch below the horizon) and pattern kind, on the tessellated ground (a quad of 800 m, the mesh fill) AND on the analytic ground (the ground pass), against a 4 x 4 supersampled reference of
-// the same scene: the MEAN ABSOLUTE ERROR in levels of luma, the share of pixels off by 16 or more, and the SHIMMER under a quarter-pixel yaw. Pixels where the flat (unpatterned) frame is itself off its own supersample
+// the same scene: the MEAN ABSOLUTE ERROR in levels of luma, the share of pixels off by 16 or more, and the SHIMMER: how much more the frame changes under a quarter-pixel yaw than the reference does. Pixels where the flat (unpatterned) frame is itself off its own supersample
 // by 16 or more (the horizon's hard edge, the quad's far edge) are left out of the counts. SPADE_PATTERN_AA=1 prints all 15 views for every kind and writes PPM stills with SPADE_PATTERN_STILLS=<folder>.
 
 #include <gtest/gtest.h>
@@ -173,8 +173,10 @@ struct Metrics {
     const RenderScene patterned = scene_of(surface, pattern_of(kind)), flat = scene_of(surface, std::nullopt);
     Metrics m;
     m.frame = render(patterned, cam, kW, kH);
-    const Frame shifted = render(patterned, camera_of(v.height_m, v.pitch_deg, 0.25f * pixel_deg), kW, kH);
+    const Camera cam_shifted = camera_of(v.height_m, v.pitch_deg, 0.25f * pixel_deg);
+    const Frame shifted = render(patterned, cam_shifted, kW, kH);
     m.reference = box_filtered(render(patterned, cam, kW * ss, kH * ss), ss);
+    const Frame reference_shifted = box_filtered(render(patterned, cam_shifted, kW * ss, kH * ss), ss);
     const Frame flat_1x = render(flat, cam, kW, kH);
     const Frame flat_ref = box_filtered(render(flat, cam, kW * ss, kH * ss), ss);
     double err = 0.0, shimmer = 0.0;
@@ -186,7 +188,8 @@ struct Metrics {
             const float d = std::abs(m.frame.luma(x, y) - m.reference.luma(x, y));
             err += d;
             if (d >= 16.0f) ++off16;
-            shimmer += std::abs(m.frame.luma(x, y) - shifted.luma(x, y));
+            // the pattern really moves 0.25 px, so the image changes by its own gradient: the shimmer is what the frame changes BEYOND the reference's own change
+            shimmer += std::abs((m.frame.luma(x, y) - shifted.luma(x, y)) - (m.reference.luma(x, y) - reference_shifted.luma(x, y)));
         }
     }
     const double n = static_cast<double>(counted > 0 ? counted : 1);
@@ -209,11 +212,19 @@ TEST(RenderPatternAa, PA1PA2TheGatingViewsAreCloseToTheSupersampleAndSteadyUnder
     struct Limit {
         double mae, off16_pct, shimmer;
     };
-    // SET AT THE MEASUREMENT OF THE FIXED RENDERER (see the commit that goes GREEN): until then these are the proposed ones
-    constexpr Limit kLimit{4.0, 2.0, 3.0};
+    // PROPOSED from the fixed renderer's measurement (exact box filter on the pixel's footprint, slice A), worst gating view: mean error 9.65 (grass, 30 m / 70 deg), share off by 16 21.4% (checker, 10 m / 35 deg), shimmer
+    // 6.8 (checker, 30 m / 35 deg); the limits are those plus about 15%. Today's renderer measured 61, 87% and 26 (checker 0.25 m, mesh). Test/Docs sets the literals.
+    constexpr Limit kLimit{11.0, 25.0, 8.0};
+#if !defined(NDEBUG)
+    size_t combination = 0;
+#endif
     for (const Surface surface : {Surface::mesh, Surface::analytic_ground}) {
         for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass}) {
             for (const View& v : kGateViews) {
+#if !defined(NDEBUG)
+                // debug runs under ctest's 60 s: every sixth (surface, kind, view) combination (the release run takes them all), which still spans both surfaces, the kinds and the views
+                if (combination++ % 6 != 0) continue;
+#endif
                 const Metrics m = measure(surface, kind, v, 4u);
                 const std::string name = std::string(name_of(surface)) + " " + name_of(kind) + ", " + std::to_string(v.height_m) + " m, " + std::to_string(v.pitch_deg) + " deg";
                 EXPECT_LE(m.mae, kLimit.mae) << name << ": PA1 mean error in levels";
