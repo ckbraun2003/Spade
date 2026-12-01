@@ -9,6 +9,10 @@
 // "slalom", "wall corridor" and the parameter its field name below ("ring count: ..."); nothing is made before every parameter is checked. A parameter is refused when
 // it is not finite, outside its range, or (ring, figure-eight) when two gates would be closer than kMinGateSpacing.
 //
+// A LAP (ring, figure-eight) is a closed list of gates gate_1..gate_N: each gate faces along the lap, its local +z along the mean of its incoming and outgoing chords
+// (for the ring, the tangent); and the group's one start point, named "start", sits at the middle of the chord that arrives at gate_1, 0.3 m up, facing gate_1.
+// Slalom and wall corridor have a start point at their open end (z = 0 and z = -1), facing +z, 0.3 m up.
+//
 // THE OBJECTS' SIZES the generators rely on (tests/test_group_generators.cpp pins them against the object files): a gate is a 1.7 m square frame (half extents 0.85)
 // flown through along its local +z, centre 0.85 m up; a pole is 2 m tall, centre 1 m up; a wall is 3 m wide (local x), 2 m tall and 0.2 m thick (local z), centre 1 m up.
 // Y is up, metres. Every pose's scale is 1.

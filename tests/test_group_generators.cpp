@@ -141,7 +141,8 @@ TEST(GroupGenerators, TheRingIsTheClosedFormCircle) {
 TEST(GroupGenerators, TheFigureEightCrossesOnceAtRightAnglesAndIsSymmetric) {
     const auto cross = [](double ax, double az, double bx, double bz) { return ax * bz - az * bx; };
     for (const uint32_t n : {8u, 12u, 16u, 24u, 64u}) {
-        const sc::GroupFile g = eight(n, 12.0);
+        const double r = 3.0 * n;  // wide enough that no two of n gates overlap
+        const sc::GroupFile g = eight(n, r);
         ASSERT_EQ(g.members.size(), n);
         // the closed polygon through the gates in order: count the proper crossings of non-adjacent chords
         int crossings = 0;
@@ -176,8 +177,8 @@ TEST(GroupGenerators, TheFigureEightCrossesOnceAtRightAnglesAndIsSymmetric) {
         // the closed form: t = 360 (k + 0.5) / N, (r cos t, 0.85, 0.5 r sin 2t)
         for (uint32_t k = 0; k < n; ++k) {
             const double t = 2.0 * kPi * (k + 0.5) / n;
-            EXPECT_NEAR(pos(g.members[k]).x, 12.0 * std::cos(t), 1e-5);
-            EXPECT_NEAR(pos(g.members[k]).z, 6.0 * std::sin(2.0 * t), 1e-5);
+            EXPECT_NEAR(pos(g.members[k]).x, r * std::cos(t), 1e-5);
+            EXPECT_NEAR(pos(g.members[k]).z, 0.5 * r * std::sin(2.0 * t), 1e-5);
             EXPECT_NEAR(pos(g.members[k]).y, 0.85, 1e-6);
         }
     }
