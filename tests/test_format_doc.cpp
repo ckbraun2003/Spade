@@ -3,6 +3,7 @@
 //
 //   FormatDoc.EveryExampleLoadsValidatesAndResavesByteEqual   each file in docs/format/examples/ is read by its kind's reader, which validates it, and written back by
 //                                                             the kind's writer to the same bytes (CRLF read as LF): the doc's examples are the canonical text
+//   FormatDoc.TheSceneExampleSitsBesideItsWorldAndLoadsWithIt   load_scene_file() reads the world the scene example names and checks its hash
 //   FormatDoc.TheVersionTableMatchesTheConstants              the doc's version table names each k*Version constant with its value, and no constant it does not know
 //   FormatDoc.EveryExampleIsNamedInTheDoc                     each example file is referenced by the doc, and the folder holds nothing else
 // ---------------------------------------------------------------------------
@@ -56,11 +57,12 @@ std::string read_lf(const fs::path& path) {
 struct Example {
     const char* file;
     std::function<spade::Result<std::string>(const std::string&)> resave;
+    bool byte_equal = true;  // false: a hand-written file (the library index) is read and validated, not re-saved
 };
 
 std::vector<Example> examples() {
     return {
-        {"open_field.world.yaml", [](const std::string& t) -> spade::Result<std::string> {
+        {"bounce_lane.world.yaml", [](const std::string& t) -> spade::Result<std::string> {
              auto v = spade::world_from_yaml(t);
              if (!v) return std::unexpected(v.error());
              return spade::world_to_yaml(*v);
@@ -89,7 +91,7 @@ std::vector<Example> examples() {
              auto v = sc::library_from_yaml(t);
              if (!v) return std::unexpected(v.error());
              return sc::library_to_yaml(*v);
-         }},
+         }, false},
     };
 }
 
@@ -100,8 +102,16 @@ TEST(FormatDoc, EveryExampleLoadsValidatesAndResavesByteEqual) {
         const std::string text = read_lf(path);
         const auto again = ex.resave(text);
         ASSERT_TRUE(again.has_value()) << ex.file << ": " << again.error().context;
-        EXPECT_EQ(*again, text) << ex.file << " is not the canonical text its writer produces";
+        if (ex.byte_equal) {
+            EXPECT_EQ(*again, text) << ex.file << " is not the canonical text its writer produces";
+        }
     }
+}
+
+TEST(FormatDoc, TheSceneExampleSitsBesideItsWorldAndLoadsWithIt) {
+    // load_scene_file reads the world the scene names and checks its hash, so a drifted world example would fail here, not in a reader's hands
+    const auto scene = sc::load_scene_file(format_dir() / "examples" / "bounce_lane.scene.yaml");
+    ASSERT_TRUE(scene.has_value()) << scene.error().context;
 }
 
 // The version table: rows of "| kind | `kName` | N |".
