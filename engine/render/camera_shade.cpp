@@ -1,6 +1,7 @@
 #include "render/camera_shade.hpp"
 
 #include "core/srgb.hpp"  // spade::srgb_from_linear: the exact round-to-nearest sRGB byte, no libm
+#include "render/surface_pattern.hpp"
 
 namespace spade::render {
 
@@ -11,7 +12,17 @@ glm::vec3 shade_ray(const RenderScene& scene, const RayScene& rays, const Ray& r
     if (hit.kind == RayHitKind::none) return sky;
     const Material fallback{};
     const Material& material = hit.material < scene.materials.size() ? scene.materials[hit.material] : fallback;
-    const glm::vec3 surface = shade_vertex_color(material, scene.lighting, hit.normal).combined;
+    glm::vec3 surface;
+    if (material.shading == 0u && material.pattern.has_value() && material.pattern->kind != PatternKind::none) {
+        // O168 / realistic-materials slice A: a lambert material that carries a pattern is lit as a white material and takes the pattern's albedo at the hit, as the raster path does. A camera pixel is the
+        // ray through its centre (a point sample: this file's own contract), so the footprint is 0 and the pattern is the hard one.
+        Material white = material;
+        white.base_color = glm::vec4(1.0f, 1.0f, 1.0f, material.base_color.a);
+        const glm::dvec3 at = ray.origin + ray.direction * hit.t;
+        surface = shade_vertex_color(white, scene.lighting, hit.normal).combined * pattern_albedo(*material.pattern, glm::vec3(at), 0.0f);
+    } else {
+        surface = shade_vertex_color(material, scene.lighting, hit.normal).combined;
+    }
     return horizon_blend(surface, sky, static_cast<float>(hit.t), shading.atmosphere_onset, shading.atmosphere_strength);
 }
 

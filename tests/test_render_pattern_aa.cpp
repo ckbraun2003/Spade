@@ -208,7 +208,9 @@ struct Metrics {
 // PA1 -- close to the reference at every gating view: the mean error and the share off by 16 or more. PA2 -- steady under a quarter-pixel yaw. The thresholds are the fixed renderer's measurement plus a margin (set when
 // the fix is measured; Test/Docs sets the literals), the RED is today's renderer failing them on the mesh (and, for the analytic ground, drawing no pattern at all).
 // A threshold of 0 here means "not set yet": the RED measurement prints, it does not pass.
-TEST(RenderPatternAa, PA1PA2TheGatingViewsAreCloseToTheSupersampleAndSteadyUnderASubpixelYaw) {
+namespace {
+
+void expect_gating_views_close_and_steady(Surface surface) {
     struct Limit {
         double mae, off16_pct, shimmer;
     };
@@ -218,11 +220,11 @@ TEST(RenderPatternAa, PA1PA2TheGatingViewsAreCloseToTheSupersampleAndSteadyUnder
 #if !defined(NDEBUG)
     size_t combination = 0;
 #endif
-    for (const Surface surface : {Surface::mesh, Surface::analytic_ground}) {
-        for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass}) {
+    for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass}) {
+        {
             for (const View& v : kGateViews) {
 #if !defined(NDEBUG)
-                // debug runs under ctest's 60 s: every sixth (surface, kind, view) combination (the release run takes them all), which still spans both surfaces, the kinds and the views
+                // debug runs under ctest's 60 s: every sixth (kind, view) combination of the surface (the release run takes them all), which still spans the kinds and the views
                 if (combination++ % 6 != 0) continue;
 #endif
                 const Metrics m = measure(surface, kind, v, 4u);
@@ -234,6 +236,12 @@ TEST(RenderPatternAa, PA1PA2TheGatingViewsAreCloseToTheSupersampleAndSteadyUnder
         }
     }
 }
+
+}  // namespace
+
+// Two tests, one a surface, so each fits ctest's 60 s limit on a loaded box (a release run of both takes about 40 s alone).
+TEST(RenderPatternAa, PA1PA2TheMeshGatingViewsAreCloseToTheSupersampleAndSteadyUnderASubpixelYaw) { expect_gating_views_close_and_steady(Surface::mesh); }
+TEST(RenderPatternAa, PA1PA2TheAnalyticGroundGatingViewsAreCloseToTheSupersampleAndSteadyUnderASubpixelYaw) { expect_gating_views_close_and_steady(Surface::analytic_ground); }
 
 // A MEASUREMENT: SPADE_PATTERN_AA=1 prints every view for every kind and surface (SPADE_PATTERN_SS the reference's factor, default 4; SPADE_PATTERN_STILLS=<folder> writes the frames). It asserts nothing.
 TEST(RenderPatternAa, MeasureThePatternsAliasingAtStills) {
