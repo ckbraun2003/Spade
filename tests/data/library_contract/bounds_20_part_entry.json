@@ -1,0 +1,42 @@
+{
+ "description": "a part entry: no box known yet, one no_bounds warning",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "default:part.motor.cf_7x16_coreless"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": null,
+   "min": null
+  },
+  "warnings": [
+   {
+    "code": "no_bounds",
+    "field": null,
+    "id": "default:part.motor.cf_7x16_coreless",
+    "issues": [],
+    "message": "'default:part.motor.cf_7x16_coreless' is a part entry: its shape is not read yet, so no box is known",
+    "path": null,
+    "root": "default",
+    "severity": "warning"
+   }
+  ]
+ }
+}

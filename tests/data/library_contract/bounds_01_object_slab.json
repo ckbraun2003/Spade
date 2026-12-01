@@ -1,0 +1,39 @@
+{
+ "description": "the box of an object: a slab of half extents (1, 0.5, 2), in the entry's own frame (the file's pose is not applied), with sdf_bounds' padding",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "bounds:object.slab"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    1.000030517578125,
+    0.500030517578125,
+    2.000030517578125
+   ],
+   "min": [
+    -1.000030517578125,
+    -0.500030517578125,
+    -2.000030517578125
+   ]
+  },
+  "warnings": []
+ }
+}

@@ -6,11 +6,17 @@
 //   ComposeV7.TheRowsCarryTheGroupSourceAndEditedFlags               C7, C25: name <group>/<member>, group, source, source_hash, edited iff source_pose, layer, final pose; groups rows
 //   ComposeV7.GroupSpawnsAreTransformedAndAppended                   C7: <group>/<name> after the world's own, by the same arithmetic
 //   ComposeV7.ALayerIsCopiedOntoTheVisualAndNothingElseMoves         C15, C18: the collider is byte-equal with and without; the prop's layer is the key; unset stays unlayered
+//   ComposeV7.ATwoGroupSceneComposesToTheGoldenWorld                 C20: the composed world of two groups (one rotated and scaled) is the checked-in text, byte for byte: order is contract
+//   ComposeV7.ALayerChangesNothingButThePropsLayer                   C15: world_to_yaml equal once the layers are cleared, and a CPU Simulation from each steps to equal state_digest
 //   ComposeV7.AGroupedSceneMovesOneLineWhenTheGroupMoves             C21's basis: the same members under a moved group compose to the moved poses, nothing else changes
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -20,8 +26,13 @@
 
 #include "scene/compose.hpp"
 #include "scene/scene_file.hpp"
+#include "sim/simulation.hpp"
+#include "sim/world_set.hpp"
+#include "testing/replay.hpp"
 #include "world/builder.hpp"
+#include "world/medium.hpp"
 #include "world/sdf.hpp"
+#include "world/world_file.hpp"
 
 namespace {
 
@@ -297,4 +308,85 @@ TEST(ComposeV7, AGroupedSceneMovesOneLineWhenTheGroupMoves) {
     }
     // the whole difference is the group's own pose: every other field of the description is the same text
     EXPECT_EQ(moved.groups[0].members.size(), s.groups[0].members.size());
+}
+
+// C15, the strong form. world_hash covers the whole canonical world text, props and their layers included, so it cannot be the invariant: two composes differ in it by
+// design. What a layer must not touch is the physics: with the layers cleared the two composed worlds are the same text, and a CPU Simulation from each steps to the same
+// state digest.
+TEST(ComposeV7, ALayerChangesNothingButThePropsLayer) {
+    const spade::WorldDesc world = ground_world();
+    sc::SceneDesc plain = scene_over(world);
+    plain.assets.push_back(asset("top", {0.0f, 0.85f, 5.0f}));
+    plain.groups.push_back(group("g", pose({1.0f, 0.0f, 1.0f})));
+    sc::SceneDesc layered = plain;
+    layered.assets[0].layer = 7;
+    layered.groups[0].members[1].layer = 12;
+    sc::ComposedScene a = compose_ok(plain, world);
+    sc::ComposedScene b = compose_ok(layered, world);
+
+    // the control: with the layers in, the two worlds are different text (a layer is written), so the next comparison can fail
+    const std::string with_layers = spade::world_to_yaml(b.world).value();
+    ASSERT_NE(spade::world_to_yaml(a.world).value(), with_layers);
+    for (spade::PropDesc& prop : b.world.props) {
+        prop.layer = 0;
+    }
+    EXPECT_EQ(spade::world_to_yaml(a.world).value(), spade::world_to_yaml(b.world).value()) << "the worlds differ only in the props' layer";
+
+    constexpr uint64_t kDtNs = 2'000'000;
+    constexpr uint32_t kSubsteps = 2;
+    const auto digest_after = [&](const sc::ComposedScene& composed) {
+        spade::WorldInstanceDesc instance;
+        instance.world = composed.world;
+        instance.turbulence = spade::dryden_params(spade::TurbulenceLevel::none);
+        spade::Result<spade::Simulation> sim = spade::Simulation::create(spade::WorldSetDesc{{instance}}, kDtNs, kSubsteps);
+        EXPECT_TRUE(sim.has_value()) << (sim.has_value() ? "" : sim.error().context);
+        if (!sim) {
+            return uint64_t{0};
+        }
+        EXPECT_TRUE(sim->step(10).has_value());
+        return spade::testing::state_digest(*sim);
+    };
+    // the layered world as composed (layers still on): rebuild it, since the loop above cleared them in `b`
+    const sc::ComposedScene layered_again = compose_ok(layered, world);
+    ASSERT_EQ(layered_again.world.props[0].layer, 7u);
+    EXPECT_EQ(digest_after(a), digest_after(layered_again)) << "ten ticks from each: the layer is render-only";
+    EXPECT_EQ(digest_after(a), digest_after(b));
+}
+
+// C20, ORDER IS CONTRACT: top-level assets first, then the groups in order, which fixes the SDF program's bytes and the props' order. Two groups, the second turned a
+// quarter about y and scaled 2, with every number a float literal (the same bits on every compiler), are pinned by the world text they compose to. A missing or different
+// golden fails with the text the scene composes to now.
+TEST(ComposeV7, ATwoGroupSceneComposesToTheGoldenWorld) {
+    const spade::WorldDesc world = ground_world();
+    sc::SceneDesc s = scene_over(world);
+    s.assets.push_back(asset("top", {0.0f, 0.5f, -3.0f}));
+    sc::SceneGroup first;
+    first.name = "first";
+    first.pose = pose({2.0f, 0.0f, 1.0f});
+    first.members.push_back(asset("a", {1.0f, 0.5f, 0.0f}));
+    first.members.push_back(asset("b", {-1.0f, 0.5f, 2.0f}, glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f)));
+    sc::SceneSpawn start;
+    start.name = "start";
+    start.pose.position = {0.0f, 0.25f, -1.0f};
+    first.spawns.push_back(start);
+    sc::SceneGroup second;
+    second.name = "second";
+    second.pose = pose({-4.0f, 0.0f, 6.0f}, glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f), 2.0f);
+    second.members.push_back(asset("c", {1.0f, 0.5f, 0.5f}, glm::quat(1, 0, 0, 0), 1.5f));
+    second.members.push_back(asset("d", {0.0f, 0.5f, 2.0f}));
+    s.groups.push_back(first);
+    s.groups.push_back(second);
+
+    const std::string got = spade::world_to_yaml(compose_ok(s, world).world).value();
+    const std::filesystem::path file = std::filesystem::path(SPADE_REPO_DIR) / "tests" / "data" / "scene_v7" / "two_groups.world.yaml";
+    std::ifstream in(file, std::ios::binary);
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::string want = buffer.str();
+    want.erase(std::remove(want.begin(), want.end(), '\r'), want.end());
+    if (!in.good() && want.empty()) {
+        ADD_FAILURE() << file.generic_string() << " is missing; it should hold:\n<<<GOLDEN\n" << got << "GOLDEN>>>";
+    } else {
+        EXPECT_EQ(got, want) << "the two-group world changed; now:\n<<<GOLDEN\n" << got << "GOLDEN>>>";
+    }
 }

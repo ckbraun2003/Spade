@@ -1,0 +1,43 @@
+{
+ "description": "exactly one of entry and generator: both is invalid_request",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 1,
+ "request": {
+  "entry": "bounds:object.slab",
+  "generator": {
+   "name": "gate_ring",
+   "params": {
+    "count": 8,
+    "radius": 10.0
+   }
+  }
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": false,
+  "op": "bounds",
+  "refusal": {
+   "code": "invalid_request",
+   "field": "generator",
+   "id": null,
+   "issues": [],
+   "message": "give exactly one of `entry` and `generator`, not both",
+   "path": null,
+   "root": null,
+   "severity": "error"
+  }
+ }
+}

@@ -1,0 +1,39 @@
+{
+ "description": "a group whose member is turned a quarter and scaled 2: the box of the turned corners",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "bounds:group.turned"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    4.00006103515625,
+    2.00006103515625,
+    2.00006103515625
+   ],
+   "min": [
+    -4.00006103515625,
+    -6.103515625e-05,
+    -2.00006103515625
+   ]
+  },
+  "warnings": []
+ }
+}

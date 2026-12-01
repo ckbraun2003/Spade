@@ -1,0 +1,45 @@
+{
+ "description": "a generator ref: a figure-eight of 12 gates at radius 8",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "generator": {
+   "name": "figure_eight",
+   "params": {
+    "count": 12,
+    "radius": 8.0
+   }
+  }
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    8.547235488891602,
+    1.7000130414962769,
+    4.850013256072998
+   ],
+   "min": [
+    -8.547235488891602,
+    -1.2993812561035156e-05,
+    -4.850013256072998
+   ]
+  },
+  "warnings": []
+ }
+}

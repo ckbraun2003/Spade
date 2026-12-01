@@ -1,0 +1,6 @@
+group_version: 1
+group:
+  name: "turned"
+  members:
+    - {name: "a", object: "bounds:object.slab", pose: {position: [0, 1, 0], orientation: [0.707106781, 0, 0.707106781, 0], scale: 2}}
+  spawns: []

@@ -200,6 +200,7 @@ add_executable(spade_tests
     test_object_file.cpp
     test_group_file.cpp
     test_library_group.cpp
+    test_scene_bounds.cpp
     test_library_starters.cpp
     test_group_generators.cpp
     test_scene_v7.cpp

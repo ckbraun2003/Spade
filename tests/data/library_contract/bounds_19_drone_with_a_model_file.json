@@ -1,0 +1,39 @@
+{
+ "description": "a drone entry with a model file answers its model's box",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "bounds:drone.duo"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    1.2000046968460083,
+    0.20000459253787994,
+    0.8000046014785767
+   ],
+   "min": [
+    -1.1000046730041504,
+    -0.20000459253787994,
+    -0.30000460147857666
+   ]
+  },
+  "warnings": []
+ }
+}

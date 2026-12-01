@@ -1,0 +1,42 @@
+{
+ "description": "a mesh entry: no box known yet, one no_bounds warning",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "bounds:mesh.body"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": null,
+   "min": null
+  },
+  "warnings": [
+   {
+    "code": "no_bounds",
+    "field": null,
+    "id": "bounds:mesh.body",
+    "issues": [],
+    "message": "'bounds:mesh.body' is a mesh entry: no box is known for it",
+    "path": null,
+    "root": "bounds",
+    "severity": "warning"
+   }
+  ]
+ }
+}

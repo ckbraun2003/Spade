@@ -1,0 +1,45 @@
+{
+ "description": "a generator ref: a ring of 8 gates at radius 10",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "generator": {
+   "name": "gate_ring",
+   "params": {
+    "count": 8,
+    "radius": 10.0
+   }
+  }
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    10.850013732910156,
+    1.7000130414962769,
+    10.850013732910156
+   ],
+   "min": [
+    -10.850013732910156,
+    -1.2993812561035156e-05,
+    -10.850013732910156
+   ]
+  },
+  "warnings": []
+ }
+}

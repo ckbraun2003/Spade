@@ -27,7 +27,7 @@ void give(const std::string& text, char** out) {
 
 extern "C" {
 
-SPADE_LIBRARY_API const char* spade_lib_version(void) { return "spade.library/1.1"; }
+SPADE_LIBRARY_API const char* spade_lib_version(void) { return "spade.library/1.2"; }
 
 SPADE_LIBRARY_API int spade_lib_open(const char* request_json, spade_lib** out, char** response_json) {
     if (out != nullptr) *out = nullptr;
