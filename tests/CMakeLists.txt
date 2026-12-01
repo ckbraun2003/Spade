@@ -585,6 +585,8 @@ if(SPADE_VULKAN)
         test_gpu_rotor_nolag.cpp
         test_gpu_motor_entry.cpp
         test_motor_entry.cpp
+        test_x500_trim_case.cpp
+        test_gpu_x500_trim.cpp
         test_gpu_rigid_contact.cpp
         test_gpu_grid_kernels.cpp
         test_gpu_airflow_projection.cpp
