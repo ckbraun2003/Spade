@@ -40,8 +40,9 @@ const std::filesystem::path kEditing = std::filesystem::path(SPADE_REPO_DIR) / "
     return out;
 }
 
-// nlohmann's reading of a JSON text, as the neutral tree: the reference the library's reading is compared with.
-[[nodiscard]] Value from_json(const nlohmann::json& j) {
+// nlohmann's reading of a JSON text, as the neutral tree: the reference the library's reading is compared with. Read as
+// ordered_json, so the entries keep the file's order as the library keeps them (plain json sorts an object's keys).
+[[nodiscard]] Value from_json(const nlohmann::ordered_json& j) {
     if (j.is_boolean()) return Value::make_bool(j.get<bool>());
     if (j.is_number()) return Value::make_number(j.get<double>());
     if (j.is_string()) return Value::make_string(j.get<std::string>());
@@ -59,7 +60,7 @@ const std::filesystem::path kEditing = std::filesystem::path(SPADE_REPO_DIR) / "
 }
 
 [[nodiscard]] Value reference(std::string_view text) {
-    const nlohmann::json j = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
+    const nlohmann::ordered_json j = nlohmann::ordered_json::parse(text, nullptr, /*allow_exceptions=*/false);
     EXPECT_FALSE(j.is_discarded()) << text;
     return from_json(j);
 }
