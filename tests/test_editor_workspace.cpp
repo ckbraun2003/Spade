@@ -537,6 +537,23 @@ TEST(EditorPilot, ThePilotsKeysActOnlyWhileRunFliesADrone) {
     EXPECT_TRUE(w->panels().pilot.controls.armed);
 }
 
+// The throttle keys move the level in SIMULATION time: a paused Run is none, so a held key changes nothing until it resumes.
+TEST(EditorPilot, TheThrottleKeysMoveNothingWhileTheRunIsPaused) {
+    auto w = hover();
+    ASSERT_NE(w, nullptr);
+    const std::string quad = place_reference_quad(*w, 4.0f, 4.0f);
+    command(*w, Command::run);
+    ASSERT_EQ(w->panels().pilot.vehicle, quad);
+    spade::sandbox::flight::PilotKeys up;
+    up.throttle = 1.0f;
+    command(*w, Command::pause);
+    w->pilot_keys(up, 1.0f);
+    EXPECT_EQ(w->panels().pilot.controls.throttle, 0.0f) << "paused";
+    command(*w, Command::resume);
+    w->pilot_keys(up, 1.0f);
+    EXPECT_NEAR(w->panels().pilot.controls.throttle, spade::editing::keymap::kThrottleRatePerSecond, 1e-5f) << "running";
+}
+
 // The Pilot section's buttons: Arm toggles arming, Level levels the tilt.
 TEST(EditorPilot, TheArmAndLevelCommandsActOnThePilot) {
     auto w = hover();

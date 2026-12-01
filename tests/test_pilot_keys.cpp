@@ -13,6 +13,7 @@
 
 #include "../sandbox/pilot_keys.hpp"
 #include "analysis/case.hpp"
+#include "editing/keymap.hpp"
 
 namespace {
 
@@ -39,19 +40,35 @@ TEST(PilotKeys, SpaceTogglesArmingAndDisarmingDropsTheThrottle) {
     EXPECT_EQ(c.throttle, 0.0f) << "a disarmed drone re-arms at idle, never at its old throttle";
 }
 
-TEST(PilotKeys, PageUpAndPageDownMoveTheThrottleAtHalfASecondWithinZeroToOne) {
+TEST(PilotKeys, TheThrottleKeysMoveTheLevelAtTheKeymapsRateWithinZeroToOne) {
     Controls c;
     c.armed = true;
     fl::PilotKeys up;
     up.throttle = 1.0f;
     hold(up, 1.0f, c);
-    EXPECT_NEAR(c.throttle, 0.5f, 0.01f);
+    EXPECT_NEAR(c.throttle, spade::editing::keymap::kThrottleRatePerSecond, 0.01f);
     hold(up, 2.0f, c);
     EXPECT_EQ(c.throttle, 1.0f);
     fl::PilotKeys down;
     down.throttle = -1.0f;
     hold(down, 3.0f, c);
     EXPECT_EQ(c.throttle, 0.0f);
+}
+
+// The throttle integrates SIMULATION time (the keymap's pilot axes): a paused run is 0 simulated seconds, so the level holds,
+// while the tilt and the heading, which are setpoints, still follow the keys.
+TEST(PilotKeys, ThePausedThrottleHoldsWhileTheTiltStillFollowsTheKeys) {
+    Controls c;
+    c.armed = true;
+    c.throttle = 0.4f;
+    fl::PilotKeys keys;
+    keys.throttle = 1.0f;
+    keys.pitch = -1.0f;
+    fl::apply_pilot_keys(keys, 0.25f, c, 0.0f);
+    EXPECT_EQ(c.throttle, 0.4f) << "no simulated time, no change";
+    EXPECT_NEAR(c.pitch_deg, -15.0f, 0.01f);
+    fl::apply_pilot_keys(keys, 0.25f, c, 0.5f);
+    EXPECT_NEAR(c.throttle, 0.4f + 0.5f * spade::editing::keymap::kThrottleRatePerSecond, 1e-5f) << "the simulated seconds, not the wall's";
 }
 
 TEST(PilotKeys, AnArrowTiltsTowardThirtyDegreesAndLevelsWhenReleased) {
