@@ -182,7 +182,7 @@ TEST(GroupFile, AWriterNeverEmitsWhatTheReaderRefuses) {
 TEST(GroupFile, TheVersionGateIsSchemaMismatchAndReadFirst) {
     // A later version's other keys would be unknown to this reader: the version is read before the key sweep.
     const std::string later = "group_version: 2\nsomething_new: 1\n";
-    EXPECT_TRUE(refuses(later, Code::schema_mismatch, "group_version"));
+    EXPECT_TRUE(refuses(later, Code::schema_mismatch, "schema version 2"));
 }
 
 TEST(GroupFile, UnknownMissingAndDuplicateKeysAreRefusedAtEveryLevel) {
