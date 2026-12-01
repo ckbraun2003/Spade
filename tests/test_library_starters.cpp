@@ -1,18 +1,19 @@
-// test_library_starters.cpp -- the starter content of the default library (A3 of the builder spec): four GROUPS of the library's own objects (a gate corridor, a
-// gate circuit, a slalom, a wall corridor) and one open-map WORLD entry, so a first project has something to build a track from.
+// test_library_starters.cpp -- the starter content of the default library (A3 and A3b of the builder spec): four GROUPS of the library's own objects (an 8-gate ring, a
+// 12-gate figure-eight, a slalom, a wall corridor) and one open-map WORLD entry. The groups are the generators of scene/group_generators.hpp at their defaults; the
+// files here can never drift from them (Test/Docs' bars S8 and S15).
 //
-//   LibraryStarters.TheGroupFilesAreTheGeneratorsTextByteForByte   each assets/library/groups/<name>.group.yaml is group_to_yaml() of the table below; the open
+//   LibraryStarters.TheGroupFilesAreTheGeneratorsTextByteForByte   each assets/library/groups/<name>.group.yaml is group_to_yaml() of its generator at the defaults; the open
 //                                                                  map is world_to_yaml() of the ground world renamed. With SPADE_LIBRARY_WRITE set the same
 //                                                                  test WRITES them into the source tree and passes, saying so (tests/test_library.cpp's pattern)
-//   LibraryStarters.TheIndexHoldsTheFourGroupsAndTheMapAfterTheOldEntries   kinds, ids, files; every one lists and finds in the opened default root
-//   LibraryStarters.EveryGroupResolvesAndItsMembersAreWhereTheTableSays   resolve_group_entry(): every object loads, in member order, with the relative pose
-//   LibraryStarters.EveryStarterComposesThroughTheOp                each group's members, placed by add_object at their relative poses over the open map,
-//                                                                  compose through the library C op: one manifest row per member, nothing refused
-//   LibraryStarters.NoTwoMembersOfAGroupShareAPlaceAndEveryGateSitsOnTheGround   the table is sane: members apart, gates and poles stand on y = 0
+//   LibraryStarters.TheIndexListsTheStartersAndTheMapAndNothingElseNew   the BLD-702 set, in order, after the old entries; no group.gate_corridor, no such file
+//   LibraryStarters.EveryGroupResolvesAndItsMembersAreWhereTheGeneratorSays   resolve_group_entry(): every object loads, in member order, at the generator's pose
+//   LibraryStarters.EveryStarterComposesThroughTheOpAtTheGeneratorsPoses   each group's members, placed by add_object at their relative poses over the open map, compose
+//                                                                  through the library C op: one row per member in member order, the row's pose the generator's (1e-6)
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +25,7 @@
 
 #include "../tools/library_c/spade_library.h"
 #include "scene/group_file.hpp"
+#include "scene/group_generators.hpp"
 #include "scene/library_group.hpp"
 #include "scene/library_query.hpp"
 #include "scene/library_set.hpp"
@@ -46,81 +48,22 @@ std::string slurp(const fs::path& p) {
     return out.str();
 }
 
-// ---- the content table -------------------------------------------------------------------------------------------------------------------
-// Y up, metres. A gate is a 1.7 m square frame 0.1 m thick (half extents 0.85, 0.85, 0.05) and is flown through along z; a pole is 0.1 m across and 2 m tall;
-// a wall is 3 m wide, 2 m tall, 0.2 m thick. Each object is centred at its own origin, so a member's y is its half height: the object stands on the ground.
-// Yaw is in quarter turns, written as exact constants (no libm: this table must read the same on every compiler).
-
-spade::SdfPose at(float x, float y, float z, int quarter_turns = 0) {
-    spade::SdfPose p;
-    p.position = {x, y, z};
-    constexpr float h = 0.707106769f;
-    switch (quarter_turns & 3) {
-        case 0: p.rotation = {1.0f, 0.0f, 0.0f, 0.0f}; break;
-        case 1: p.rotation = {h, 0.0f, h, 0.0f}; break;
-        case 2: p.rotation = {0.0f, 0.0f, 1.0f, 0.0f}; break;
-        default: p.rotation = {h, 0.0f, -h, 0.0f}; break;
-    }
-    return p;
-}
-
-sc::GroupMember member(const std::string& name, const char* object, const spade::SdfPose& pose) {
-    sc::GroupMember m;
-    m.name = name;
-    m.object = object;
-    m.pose = pose;
-    return m;
-}
-
-sc::GroupSpawn start(float x, float z, int quarter_turns = 0) {
-    sc::GroupSpawn s;
-    s.name = "start";
-    s.pose = at(x, 0.3f, z, quarter_turns);
-    return s;
-}
-
-constexpr const char* kGate = "default:object.gate";
-constexpr const char* kPole = "default:object.pole";
-constexpr const char* kWall = "default:object.wall";
-
 struct Starter {
     const char* file;  // relative to assets/library
     sc::GroupFile group;
 };
 
+// The four starters: each generator at its defaults.
 std::vector<Starter> starters() {
     std::vector<Starter> out;
-
-    sc::GroupFile corridor;
-    corridor.name = "gate_corridor";
-    for (int i = 0; i < 6; ++i) corridor.members.push_back(member("gate_" + std::to_string(i + 1), kGate, at(0.0f, 0.85f, 5.0f * static_cast<float>(i + 1))));
-    corridor.spawns.push_back(start(0.0f, 0.0f));
-    out.push_back({"groups/gate_corridor.group.yaml", corridor});
-
-    sc::GroupFile circuit;
-    circuit.name = "gate_circuit";
-    const struct { float x, z; int turns; } loop[] = {{0, 6, 0}, {0, 14, 0}, {6, 20, 1}, {14, 20, 1}, {20, 14, 2}, {20, 6, 2}, {14, 0, 3}, {6, 0, 3}};
-    for (int i = 0; i < 8; ++i) circuit.members.push_back(member("gate_" + std::to_string(i + 1), kGate, at(loop[i].x, 0.85f, loop[i].z, loop[i].turns)));
-    circuit.spawns.push_back(start(0.0f, -3.0f));
-    out.push_back({"groups/gate_circuit.group.yaml", circuit});
-
-    sc::GroupFile slalom;
-    slalom.name = "slalom";
-    for (int i = 0; i < 8; ++i) {
-        slalom.members.push_back(member("pole_" + std::to_string(i + 1), kPole, at((i % 2 == 0) ? -1.5f : 1.5f, 1.0f, 4.0f + 3.0f * static_cast<float>(i))));
-    }
-    slalom.spawns.push_back(start(0.0f, 0.0f));
-    out.push_back({"groups/slalom.group.yaml", slalom});
-
-    sc::GroupFile walls;
-    walls.name = "wall_corridor";
-    for (int i = 0; i < 4; ++i) {
-        const float z = 1.5f + 3.0f * static_cast<float>(i);
-        walls.members.push_back(member("left_" + std::to_string(i + 1), kWall, at(-2.1f, 1.0f, z, 1)));
-        walls.members.push_back(member("right_" + std::to_string(i + 1), kWall, at(2.1f, 1.0f, z, 1)));
-    }
-    walls.spawns.push_back(start(0.0f, -1.0f));
-    out.push_back({"groups/wall_corridor.group.yaml", walls});
+    const auto add = [&](const char* file, const spade::Result<sc::GroupFile>& g) {
+        EXPECT_TRUE(g.has_value()) << file << ": " << (g.has_value() ? "" : g.error().context);
+        if (g.has_value()) out.push_back({file, *g});
+    };
+    add("groups/gate_ring.group.yaml", sc::make_gate_ring());
+    add("groups/figure_eight.group.yaml", sc::make_figure_eight());
+    add("groups/slalom.group.yaml", sc::make_slalom());
+    add("groups/wall_corridor.group.yaml", sc::make_wall_corridor());
     return out;
 }
 
@@ -155,7 +98,9 @@ sc::LibraryResult<sc::LibrarySet> open_default() {
 
 TEST(LibraryStarters, TheGroupFilesAreTheGeneratorsTextByteForByte) {
     std::size_t written = 0;
-    for (const Starter& s : starters()) {
+    const std::vector<Starter> all = starters();
+    ASSERT_EQ(all.size(), 4u);
+    for (const Starter& s : all) {
         const spade::Result<std::string> text = sc::group_to_yaml(s.group);
         ASSERT_TRUE(text.has_value()) << s.file << ": " << text.error().context;
         const fs::path path = library_dir() / s.file;
@@ -184,7 +129,7 @@ TEST(LibraryStarters, TheGroupFilesAreTheGeneratorsTextByteForByte) {
     EXPECT_EQ(slurp(library_dir() / kMapFile), *world_text) << kMapFile << " is not the generator's text";
 }
 
-TEST(LibraryStarters, TheIndexHoldsTheFourGroupsAndTheMapAfterTheOldEntries) {
+TEST(LibraryStarters, TheIndexListsTheStartersAndTheMapAndNothingElseNew) {
     const auto set = open_default();
     ASSERT_TRUE(set.has_value()) << set.error().message;
     sc::ListFilter groups;
@@ -193,15 +138,25 @@ TEST(LibraryStarters, TheIndexHoldsTheFourGroupsAndTheMapAfterTheOldEntries) {
     ASSERT_TRUE(page.has_value()) << page.error().message;
     std::vector<std::string> ids;
     for (const auto& row : page->rows) ids.push_back(row.entry->id);
-    EXPECT_EQ(ids, (std::vector<std::string>{"default:group.gate_corridor", "default:group.gate_circuit", "default:group.slalom", "default:group.wall_corridor"}));
+    EXPECT_EQ(ids, (std::vector<std::string>{"default:group.gate_ring", "default:group.figure_eight", "default:group.slalom", "default:group.wall_corridor"}));
 
     const auto map = sc::find_entry(*set, "default:world.open_field", {});
     ASSERT_TRUE(map.has_value()) << map.error().message;
     EXPECT_EQ(map->entry->kind, "world");
     EXPECT_EQ(map->entry->rel_file, kMapFile);
+
+    // the unlisted 6-gate corridor is gone: no index entry names it, and no file is left
+    EXPECT_EQ(slurp(library_dir() / "index.yaml").find("group.gate_corridor"), std::string::npos);
+    EXPECT_FALSE(fs::exists(library_dir() / "groups" / "gate_corridor.group.yaml"));
+    EXPECT_FALSE(fs::exists(library_dir() / "groups" / "gate_circuit.group.yaml")) << "renamed gate_ring";
+    std::size_t files = 0;
+    for (const auto& e : fs::directory_iterator(library_dir() / "groups")) {
+        if (e.is_regular_file()) ++files;
+    }
+    EXPECT_EQ(files, 4u) << "the groups folder holds exactly the four starters";
 }
 
-TEST(LibraryStarters, EveryGroupResolvesAndItsMembersAreWhereTheTableSays) {
+TEST(LibraryStarters, EveryGroupResolvesAndItsMembersAreWhereTheGeneratorSays) {
     const auto set = open_default();
     ASSERT_TRUE(set.has_value()) << set.error().message;
     for (const Starter& s : starters()) {
@@ -217,7 +172,7 @@ TEST(LibraryStarters, EveryGroupResolvesAndItsMembersAreWhereTheTableSays) {
     }
 }
 
-TEST(LibraryStarters, EveryStarterComposesThroughTheOp) {
+TEST(LibraryStarters, EveryStarterComposesThroughTheOpAtTheGeneratorsPoses) {
     const auto set = open_default();
     ASSERT_TRUE(set.has_value()) << set.error().message;
     const auto world = open_field();
@@ -251,25 +206,22 @@ TEST(LibraryStarters, EveryStarterComposesThroughTheOp) {
         const Json answer = Json::parse(response != nullptr ? response : "null", nullptr, false);
         if (response != nullptr) spade_lib_free(response);
         ASSERT_EQ(rc, 0) << s.group.name << ": " << answer.dump();
-        EXPECT_EQ(answer.at("result").at("manifest").at("placed").size(), s.group.members.size()) << s.group.name;
-    }
-    spade_lib_close(handle);
-}
-
-TEST(LibraryStarters, NoTwoMembersOfAGroupShareAPlaceAndEveryGateSitsOnTheGround) {
-    for (const Starter& s : starters()) {
+        const Json& rows = answer.at("result").at("manifest").at("placed");
+        ASSERT_EQ(rows.size(), s.group.members.size()) << s.group.name;
         for (std::size_t i = 0; i < s.group.members.size(); ++i) {
-            for (std::size_t j = i + 1; j < s.group.members.size(); ++j) {
-                EXPECT_NE(s.group.members[i].pose.position, s.group.members[j].pose.position) << s.group.name << ": " << i << " and " << j << " are in one place";
-            }
-            const std::string object = s.group.members[i].object;
-            const float y = s.group.members[i].pose.position.y;
-            if (object == kGate) {
-                EXPECT_FLOAT_EQ(y, 0.85f) << s.group.name << " member " << i;
-            }
-            if (object == kPole || object == kWall) {
-                EXPECT_FLOAT_EQ(y, 1.0f) << s.group.name << " member " << i;
-            }
+            const sc::GroupMember& m = s.group.members[i];
+            const Json& pose = rows[i].at("pose");
+            EXPECT_EQ(rows[i].at("name").get<std::string>(), m.name) << s.group.name << ": the rows keep the member order";
+            EXPECT_NEAR(pose.at("pos")[0].get<double>(), m.pose.position.x, 1e-6) << s.group.name << "/" << m.name;
+            EXPECT_NEAR(pose.at("pos")[1].get<double>(), m.pose.position.y, 1e-6) << s.group.name << "/" << m.name;
+            EXPECT_NEAR(pose.at("pos")[2].get<double>(), m.pose.position.z, 1e-6) << s.group.name << "/" << m.name;
+            // the manifest keeps w >= 0; the generator's w is >= 0 too, and the rest follows
+            const double sign = m.pose.rotation.w < 0.0f ? -1.0 : 1.0;
+            EXPECT_NEAR(pose.at("quat")[0].get<double>(), sign * m.pose.rotation.w, 1e-6) << s.group.name << "/" << m.name;
+            EXPECT_NEAR(pose.at("quat")[1].get<double>(), sign * m.pose.rotation.x, 1e-6) << s.group.name << "/" << m.name;
+            EXPECT_NEAR(pose.at("quat")[2].get<double>(), sign * m.pose.rotation.y, 1e-6) << s.group.name << "/" << m.name;
+            EXPECT_NEAR(pose.at("quat")[3].get<double>(), sign * m.pose.rotation.z, 1e-6) << s.group.name << "/" << m.name;
         }
     }
+    spade_lib_close(handle);
 }

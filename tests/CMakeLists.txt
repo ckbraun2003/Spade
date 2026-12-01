@@ -196,7 +196,7 @@ add_executable(spade_tests
     test_group_file.cpp
     test_library_group.cpp
     test_library_starters.cpp
-    test_library_starters.cpp
+    test_group_generators.cpp
     test_library_crate.cpp
     test_geodesy.cpp
     test_world_anchor.cpp

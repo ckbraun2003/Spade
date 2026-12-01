@@ -339,17 +339,17 @@ entries:
       - {slot: prop_rear_left, part: "default:part.prop.x500_rotor_rear_ccw", parent: motor_rear_left, install_point: prop_hub, adjust: {pitch_deg: -180}}
       - {slot: prop_rear_right, part: "default:part.prop.x500_rotor_rear_cw", parent: motor_rear_right, install_point: prop_hub, adjust: {pitch_deg: 90}}
 
-  # Starter content (A3 of the builder spec): four groups of this library's own objects, and an open map. The group files and the map are GENERATED
-  # (tests/test_library_starters.cpp, with SPADE_LIBRARY_WRITE set); this index is edited by hand.
-  - id: group.gate_corridor
-    name: "Gate corridor"
+  # Starter content (A3 and A3b of the builder spec): four groups of this library's own objects, and an open map. The group files and the map are GENERATED
+  # (scene/group_generators.hpp at its defaults; tests/test_library_starters.cpp writes them with SPADE_LIBRARY_WRITE set); this index is edited by hand.
+  - id: group.gate_ring
+    name: "Gate ring"
     category: "tracks"
-    file: "groups/gate_corridor.group.yaml"
+    file: "groups/gate_ring.group.yaml"
 
-  - id: group.gate_circuit
-    name: "Gate circuit"
+  - id: group.figure_eight
+    name: "Figure eight"
     category: "tracks"
-    file: "groups/gate_circuit.group.yaml"
+    file: "groups/figure_eight.group.yaml"
 
   - id: group.slalom
     name: "Slalom"
