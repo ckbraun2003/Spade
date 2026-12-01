@@ -122,15 +122,17 @@ inline constexpr std::array<Context, 3> kContexts = {Context::global, Context::w
     return std::nullopt;
 }
 
-// The unprefixed actions of each context, in the order the binding editor lists them.
+// The unprefixed actions of each context, in the order the binding editor lists them. The catalogue holds only what
+// Spade's editor performs: it arms with one key on one toggle (Space), so that is Spade's own `spade.arm`, and it has no
+// flight modes. A host's other actions (KAT's pad arm, disarm and flight-mode toggle) are the host's own, prefixed, in the
+// host's file layered over the default.
 [[nodiscard]] inline const std::vector<std::string_view>& actions(Context c) {
     static const std::vector<std::string_view> global = {"view_mode_next"};
     static const std::vector<std::string_view> world = {"tool_move", "tool_rotate", "tool_scale", "tool_select",
                                                         "frame_selection", "duplicate", "delete"};
     static const std::vector<std::string_view> scene = {
         "throttle_up", "throttle_down", "yaw_left", "yaw_right", "pitch_up", "pitch_down", "roll_left", "roll_right",
-        "level",       "throttle",      "yaw",      "pitch",     "roll",       "arm",        "disarm",
-        "flight_mode_toggle"};
+        "level",       "throttle",      "yaw",      "pitch",     "roll"};
     switch (c) {
         case Context::global: return global;
         case Context::world: return world;

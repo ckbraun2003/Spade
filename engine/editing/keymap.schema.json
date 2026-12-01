@@ -110,10 +110,7 @@
         "throttle": {"$ref": "#/$defs/inputs"},
         "yaw": {"$ref": "#/$defs/inputs"},
         "pitch": {"$ref": "#/$defs/inputs"},
-        "roll": {"$ref": "#/$defs/inputs"},
-        "arm": {"$ref": "#/$defs/inputs"},
-        "disarm": {"$ref": "#/$defs/inputs"},
-        "flight_mode_toggle": {"$ref": "#/$defs/inputs"}
+        "roll": {"$ref": "#/$defs/inputs"}
       }
     }
   }

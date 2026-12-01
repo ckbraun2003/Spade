@@ -4,9 +4,6 @@
       "view_mode_next": ["Tab"]
     },
     "scene": {
-      "arm": [{"xinput": "a"}],
-      "disarm": [{"xinput": "b"}],
-      "flight_mode_toggle": [{"xinput": "y"}],
       "level": ["R"],
       "pitch": [{"xinput": "right_stick_y"}],
       "pitch_down": ["Down"],
