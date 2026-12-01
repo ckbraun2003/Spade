@@ -1059,6 +1059,7 @@ add_library(spade_scene STATIC
     scene/group_generators.cpp
     scene/library.cpp
     scene/library_group.cpp
+    scene/scene_edit.cpp
     scene/library_set.cpp
     scene/library_place.cpp
     scene/library_query.cpp

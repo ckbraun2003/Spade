@@ -140,8 +140,9 @@ TEST(GroupGenerators, TheRingIsTheClosedFormCircle) {
 
 TEST(GroupGenerators, TheFigureEightCrossesOnceAtRightAnglesAndIsSymmetric) {
     const auto cross = [](double ax, double az, double bx, double bz) { return ax * bz - az * bx; };
-    for (const uint32_t n : {8u, 12u, 16u, 24u, 64u}) {
-        const double r = 3.0 * n;  // wide enough that no two of n gates overlap
+    // wide enough that no two of n gates overlap (3 n m), and the shipped default (12, 8)
+    const std::vector<std::pair<uint32_t, double>> sets = {{8, 24.0}, {12, 36.0}, {16, 48.0}, {24, 72.0}, {64, 192.0}, {12, 8.0}};
+    for (const auto& [n, r] : sets) {
         const sc::GroupFile g = eight(n, r);
         ASSERT_EQ(g.members.size(), n);
         // the closed polygon through the gates in order: count the proper crossings of non-adjacent chords
@@ -272,6 +273,43 @@ TEST(GroupGenerators, EveryGateFacesTheLapAndTheStartFacesGateOne) {
         const double a = 2.0 * kPi * k / 8.0;
         EXPECT_LT(degrees_between(axis(g.members[k].pose), glm::dvec3(-std::sin(a), 0.0, std::cos(a))), 0.01);
     }
+}
+
+TEST(GroupGenerators, TheOpenEndStartsAndTheFigureEightsClosestPairHold) {
+    // S5/S12 gaps (TD, A3b): the slalom's and the corridor's start points are at the open end, 0.3 m up, facing +z
+    const auto slalom = sc::make_slalom();
+    const auto corridor = sc::make_wall_corridor();
+    ASSERT_TRUE(slalom.has_value() && corridor.has_value());
+    ASSERT_EQ(slalom->spawns.size(), 1u);
+    ASSERT_EQ(corridor->spawns.size(), 1u);
+    EXPECT_EQ(slalom->spawns[0].name, "start");
+    EXPECT_EQ(slalom->spawns[0].pose.position, glm::vec3(0.0f, 0.3f, 0.0f));
+    EXPECT_EQ(corridor->spawns[0].pose.position, glm::vec3(0.0f, 0.3f, -1.0f));
+    EXPECT_LT(degrees_between(axis(slalom->spawns[0].pose), glm::dvec3(0, 0, 1)), 1e-4);
+    EXPECT_LT(degrees_between(axis(corridor->spawns[0].pose), glm::dvec3(0, 0, 1)), 1e-4);
+    EXPECT_GT(slalom->members[0].pose.position.z, slalom->spawns[0].pose.position.z) << "the poles are ahead of the start";
+    EXPECT_GT(corridor->members[0].pose.position.z - 1.5, corridor->spawns[0].pose.position.z) << "the first wall is ahead of the start";
+
+    // gates of the two passes near the crossing come closer than adjacent ones: over every accepted figure-eight set the closest pair is at least kMinGateSpacing
+    int accepted = 0;
+    for (uint32_t n = 8; n <= 64; n += 4) {
+        for (const double r : {4.0, 6.0, 8.0, 12.0, 16.0, 30.0, 60.0}) {
+            const auto g = sc::make_figure_eight({n, r});
+            if (!g.has_value()) continue;
+            ++accepted;
+            double closest = 1e300;
+            for (std::size_t i = 0; i < g->members.size(); ++i) {
+                for (std::size_t j = i + 1; j < g->members.size(); ++j) {
+                    closest = std::fmin(closest, glm::length(pos(g->members[i]) - pos(g->members[j])));
+                }
+            }
+            EXPECT_GE(closest, sc::kMinGateSpacing - 1e-4) << n << " gates on " << r << " m";
+        }
+    }
+    EXPECT_GT(accepted, 10);
+    const auto crowded = sc::make_figure_eight({64, 16.0});
+    ASSERT_FALSE(crowded.has_value()) << "64 gates on 16 m overlap near the crossing";
+    EXPECT_EQ(crowded.error().context.rfind("figure-eight radius", 0), 0u) << crowded.error().context;
 }
 
 TEST(GroupGenerators, EveryBadParameterIsRefusedByGeneratorAndName) {

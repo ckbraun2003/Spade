@@ -15,6 +15,9 @@
 #include <string>
 #include <utility>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
 #include "sim/module.hpp"  // standard_modules, rigid_contact_module
 #include "world/world_file.hpp"  // load_world_file
 
@@ -147,6 +150,19 @@ namespace {
 
 }  // namespace
 
+SdfPose compose_group_pose(const SdfPose& group, const SdfPose& relative) {
+    const glm::dquat gq = glm::normalize(glm::dquat(group.rotation.w, group.rotation.x, group.rotation.y, group.rotation.z));
+    const glm::dquat rq = glm::normalize(glm::dquat(relative.rotation.w, relative.rotation.x, relative.rotation.y, relative.rotation.z));
+    const glm::dvec3 p = glm::dvec3(group.position) + gq * (static_cast<double>(group.scale) * glm::dvec3(relative.position));
+    glm::dquat q = glm::normalize(gq * rq);
+    if (q.w < 0.0) q = -q;  // the same rotation, w >= 0
+    SdfPose out;
+    out.position = glm::vec3(static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z));
+    out.rotation = glm::quat(static_cast<float>(q.w), static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z));
+    out.scale = static_cast<float>(static_cast<double>(group.scale) * static_cast<double>(relative.scale));
+    return out;
+}
+
 Result<ComposedScene> compose(const SceneDesc& scene, const WorldDesc& world) {
     // 1. The one validator (SCN-003). The reader ran it too, but a SceneDesc
     //    can also be built in memory.
@@ -185,9 +201,11 @@ Result<ComposedScene> compose(const SceneDesc& scene, const WorldDesc& world) {
         composed.materials.push_back(m);
     }
 
-    // 4. Assets, in scene order (SCN-005).
+    // 4. Assets, in scene order (SCN-005), then each group's members (scene v7): top-level assets are joined first, then groups, in order -- that order fixes the SDF
+    //    program's bytes. A member is placed as an asset named "<group>/<member>" at the group's pose times its relative one (compose_group_pose); a layer is copied onto
+    //    its prop (unset stays unlayered). Every placed asset is reported with its final pose.
     bool materialized = !composed.sdf.node_materials.empty();
-    for (const SceneAsset& asset : scene.assets) {
+    const auto place = [&](const SceneAsset& asset, const std::string& group, bool edited) -> Result<void> {
         if (!asset.collider.nodes.empty()) {
             if (Result<void> r = join_collider(composed.sdf, materialized, asset, composed.materials); !r) {
                 return std::unexpected(prefixed(r.error(), where));
@@ -199,7 +217,27 @@ Result<ComposedScene> compose(const SceneDesc& scene, const WorldDesc& world) {
             if (!material) {
                 return std::unexpected(prefixed(material.error(), where));
             }
-            composed.props.push_back(PropDesc{asset.visual.mesh_ref, asset.pose, *material});
+            PropDesc prop{asset.visual.mesh_ref, asset.pose, *material};
+            prop.layer = asset.layer ? static_cast<uint8_t>(*asset.layer) : static_cast<uint8_t>(0);
+            composed.props.push_back(prop);
+        }
+        out.placed.push_back(PlacedAsset{asset.name, group, asset.source, asset.source_hash, asset.pose, asset.layer, edited});
+        return {};
+    };
+    for (const SceneAsset& asset : scene.assets) {
+        if (Result<void> r = place(asset, std::string(), false); !r) return std::unexpected(r.error());
+    }
+    for (const SceneGroup& group : scene.groups) {
+        out.groups.push_back(PlacedGroup{group.name, group.source, group.pose});
+        for (const SceneAsset& member : group.members) {
+            SceneAsset world_asset = member;
+            world_asset.name = group.name + "/" + member.name;
+            world_asset.pose = compose_group_pose(group.pose, member.pose);
+            if (Result<void> r = place(world_asset, group.name, member.source_pose.has_value()); !r) return std::unexpected(r.error());
+        }
+        for (const SceneSpawn& spawn : group.spawns) {
+            const SdfPose at = compose_group_pose(group.pose, spawn.pose);
+            composed.spawns.push_back(SpawnPoint{group.name + "/" + spawn.name, at.position, at.rotation});
         }
     }
 

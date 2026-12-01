@@ -587,6 +587,165 @@ TEST(LibraryC, ComposeRootIsWhereTheWorldFileMayBe) {
     EXPECT_EQ(run(open, "compose", too_far).response.at("refusal").at("code"), "world_path_escapes");
 }
 
+// A2: the manifest of a scene with groups, layers and views, and the dotted `field` of a scene refusal. Covered: every row carries group, source, source_hash and edited
+// (null and false for a top-level asset), the group rows come with the groups, the views come back, and a scene with none of them answers as it always did.
+namespace {
+
+spade::SdfNode sphere_node_for_compose() {
+    spade::SdfNode n{};
+    n.kind = static_cast<uint32_t>(spade::SdfPrim::sphere);
+    n.op = static_cast<uint32_t>(spade::SdfOp::none);
+    n.transform = 0;
+    n.params = glm::vec4(0.5f, 0.0f, 0.0f, 0.0f);
+    return n;
+}
+
+spade::scene::SceneAsset collider_only(const std::string& name, glm::vec3 p) {
+    spade::scene::SceneAsset a;
+    a.name = name;
+    a.pose.position = p;
+    a.collider.transforms.push_back(spade::SdfTransform{});
+    a.collider.nodes.push_back(sphere_node_for_compose());
+    return a;
+}
+
+spade::scene::SceneDesc v7_scene() {
+    namespace sc = spade::scene;
+    const auto world = spade::load_world_file(scenes_dir() / "gate.world.yaml");
+    sc::SceneDesc s;
+    s.name = "v7";
+    s.world.file = "gate.world.yaml";
+    s.world.hash = sc::world_hash(*world).value();
+    s.assets.push_back(collider_only("top", {0.0f, 1.0f, 5.0f}));
+    s.assets[0].layer = 3;
+    sc::SceneGroup g;
+    g.name = "track";
+    g.source = "default:group.gate_ring";
+    g.source_hash = "sha256:" + std::string(64, 'b');
+    g.pose.position = {10.0f, 0.0f, 2.0f};
+    g.pose.rotation = glm::angleAxis(0.5f, glm::vec3(0, 1, 0));
+    g.pose.scale = 2.0f;
+    g.members.push_back(collider_only("one", {1.0f, 1.0f, 0.0f}));
+    g.members[0].source = "default:object.gate";
+    g.members[0].source_hash = "sha256:" + std::string(64, 'c');
+    g.members[0].layer = 9;
+    g.members.push_back(collider_only("two", {-1.0f, 1.0f, 0.0f}));
+    g.members[1].source_pose = g.members[1].pose;
+    g.members[1].pose.position.x = -1.5f;
+    s.groups.push_back(g);
+    sc::SceneGeneratorRef gen;
+    gen.name = "gate_ring";
+    gen.params = {{"count", 8.0}, {"radius", 6.0}};
+    s.groups[0].generator = gen;
+    sc::SceneView v;
+    v.name = "overview";
+    v.pose.position = {0.0f, 20.0f, -10.0f};
+    v.fov_y = 0.5f;
+    s.views.push_back(v);
+    return s;
+}
+
+}  // namespace
+
+TEST(LibraryC, ComposeManifestCarriesGroupsLayersAndViews) {
+    namespace sc = spade::scene;
+    const sc::SceneDesc scene = v7_scene();
+    const std::string text = sc::scene_to_yaml(scene).value();
+    const Exchange ex = compose_call(text);
+    ASSERT_EQ(ex.rc, 0) << ex.response.dump(2);
+    const Json& result = ex.response.at("result");
+    const Json& rows = result.at("manifest").at("placed");
+    ASSERT_EQ(rows.size(), 3u);
+    for (const Json& row : rows) {
+        for (const char* key : {"name", "kind", "id", "group", "source", "source_hash", "pose", "label", "layer", "edited"}) EXPECT_TRUE(row.contains(key)) << key;
+        EXPECT_EQ(row.size(), 10u) << row.dump();
+    }
+    EXPECT_EQ(rows[0].at("name"), "top");
+    EXPECT_TRUE(rows[0].at("group").is_null());
+    EXPECT_TRUE(rows[0].at("source").is_null());
+    EXPECT_TRUE(rows[0].at("id").is_null());
+    EXPECT_EQ(rows[0].at("edited"), false);
+    EXPECT_EQ(rows[0].at("layer"), 3);
+
+    EXPECT_EQ(rows[1].at("name"), "track/one");
+    EXPECT_EQ(rows[1].at("group"), "track");
+    EXPECT_EQ(rows[1].at("source"), "default:object.gate");
+    EXPECT_EQ(rows[1].at("id"), "default:object.gate");
+    EXPECT_EQ(rows[1].at("source_hash"), "sha256:" + std::string(64, 'c'));
+    EXPECT_EQ(rows[1].at("edited"), false);
+    EXPECT_EQ(rows[1].at("layer"), 9);
+    EXPECT_EQ(rows[2].at("edited"), true) << "a member with a source_pose";
+    EXPECT_TRUE(rows[2].at("layer").is_null());
+
+    // the row's pose is the FINAL world pose compose used
+    for (std::size_t i = 0; i < 2; ++i) {
+        const spade::SdfPose want = sc::compose_group_pose(scene.groups[0].pose, scene.groups[0].members[i].pose);
+        const Json& pos = rows[i + 1].at("pose").at("pos");
+        EXPECT_FLOAT_EQ(pos[0].get<float>(), want.position.x) << i;
+        EXPECT_FLOAT_EQ(pos[1].get<float>(), want.position.y) << i;
+        EXPECT_FLOAT_EQ(pos[2].get<float>(), want.position.z) << i;
+        EXPECT_FLOAT_EQ(rows[i + 1].at("pose").at("scale").get<float>(), want.scale) << i;
+    }
+
+    const Json& groups = result.at("manifest").at("groups");
+    ASSERT_EQ(groups.size(), 1u);
+    EXPECT_EQ(groups[0].at("name"), "track");
+    EXPECT_EQ(groups[0].at("source"), "default:group.gate_ring");
+    EXPECT_FLOAT_EQ(groups[0].at("pose").at("pos")[0].get<float>(), 10.0f);
+    EXPECT_EQ(groups[0].size(), 3u);
+
+    // the views come back, untouched by compose
+    ASSERT_TRUE(result.contains("views"));
+    ASSERT_EQ(result.at("views").size(), 1u);
+    EXPECT_EQ(result.at("views")[0].at("name"), "overview");
+    EXPECT_FLOAT_EQ(result.at("views")[0].at("fov_y").get<float>(), 0.5f);
+    EXPECT_TRUE(result.at("views")[0].at("follow").is_null());
+    EXPECT_FLOAT_EQ(result.at("views")[0].at("pose").at("pos")[1].get<float>(), 20.0f);
+
+    // views take no capacity and move no hash: the same scene without them composes to the same world text
+    sc::SceneDesc no_views = scene;
+    no_views.views.clear();
+    const Exchange without = compose_call(sc::scene_to_yaml(no_views).value());
+    ASSERT_EQ(without.rc, 0) << without.response.dump(2);
+    EXPECT_EQ(without.response.at("result").at("world_yaml"), result.at("world_yaml"));
+    EXPECT_FALSE(without.response.at("result").contains("views"));
+
+    // a scene with no group and no view answers as it always did: no `groups`, no `views`, group null and edited false on every row
+    const Exchange flat = compose_call(scene_text("flat"));
+    ASSERT_EQ(flat.rc, 0);
+    EXPECT_FALSE(flat.response.at("result").at("manifest").contains("groups"));
+    EXPECT_FALSE(flat.response.at("result").contains("views"));
+    for (const Json& row : flat.response.at("result").at("manifest").at("placed")) {
+        EXPECT_TRUE(row.at("group").is_null()) << row.dump();
+        EXPECT_EQ(row.at("edited"), false);
+    }
+}
+
+TEST(LibraryC, ASceneRefusalNamesTheDottedFieldOfItsKey) {
+    namespace sc = spade::scene;
+    const std::string good = sc::scene_to_yaml(v7_scene()).value();
+    const auto field_of = [&](const std::string& from, const std::string& to) {
+        std::string text = good;
+        const std::size_t at = text.find(from);
+        EXPECT_NE(at, std::string::npos) << from;
+        if (at != std::string::npos) text.replace(at, from.size(), to);
+        const Exchange ex = compose_call(text);
+        EXPECT_EQ(ex.rc, 1) << from << " -> " << to;
+        EXPECT_EQ(ex.response.at("refusal").at("code"), "scene_invalid") << ex.response.dump(2);
+        return ex.response.at("refusal").at("field");
+    };
+    EXPECT_EQ(field_of("layer: 3", "layer: 0"), "assets[0].layer");
+    EXPECT_EQ(field_of("layer: 9", "layer: 32"), "groups[0].members[0].layer");
+    EXPECT_EQ(field_of("radius: 6", "radius: 0.5"), "groups[0].generator.params.radius") << "a generator parameter, by the validator's path";
+    EXPECT_EQ(field_of("fov_y: 0.5", "fov_y: 4"), "views[0].fov_y");
+    // a refusal with no key to name still has no field
+    std::string nameless = good;
+    nameless.replace(nameless.find("name: \"v7\""), 10, "name: \"\"");
+    const Exchange ex = compose_call(nameless);
+    ASSERT_EQ(ex.rc, 1);
+    EXPECT_TRUE(ex.response.at("refusal").at("field").is_null()) << ex.response.dump(2);
+}
+
 // C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).
 TEST(LibraryC, EveryResponseCarriesTheMinorOne) {
     for (const fs::path& file : golden_files()) {

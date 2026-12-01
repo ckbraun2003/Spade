@@ -26,6 +26,9 @@
     "placed": [
      {
       "id": null,
+      "group": null,
+      "source": null,
+      "source_hash": null,
       "kind": "vehicle",
       "label": "gate_0",
       "layer": null,
@@ -43,10 +46,14 @@
         0.0
        ],
        "scale": 1.0
-      }
+      },
+      "edited": false
      },
      {
       "id": null,
+      "group": null,
+      "source": null,
+      "source_hash": null,
       "kind": "vehicle",
       "label": "gate_1",
       "layer": null,
@@ -64,10 +71,14 @@
         0.0
        ],
        "scale": 1.0
-      }
+      },
+      "edited": false
      },
      {
       "id": null,
+      "group": null,
+      "source": null,
+      "source_hash": null,
       "kind": "vehicle",
       "label": "gate_2",
       "layer": null,
@@ -85,10 +96,14 @@
         0.0
        ],
        "scale": 1.0
-      }
+      },
+      "edited": false
      },
      {
       "id": null,
+      "group": null,
+      "source": null,
+      "source_hash": null,
       "kind": "vehicle",
       "label": "gate_3",
       "layer": null,
@@ -106,10 +121,14 @@
         0.0
        ],
        "scale": 1.0
-      }
+      },
+      "edited": false
      },
      {
       "id": null,
+      "group": null,
+      "source": null,
+      "source_hash": null,
       "kind": "vehicle",
       "label": "gate_4",
       "layer": null,
@@ -127,7 +146,8 @@
         0.0
        ],
        "scale": 1.0
-      }
+      },
+      "edited": false
      }
     ]
    }

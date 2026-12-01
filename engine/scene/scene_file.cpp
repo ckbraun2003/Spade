@@ -26,6 +26,7 @@
 #include "physics/forces.hpp"              // drag_mode
 #include "scene/detail/asset_block.hpp"
 #include "scene/detail/model_block.hpp"
+#include "scene/group_generators.hpp"
 #include "physics/rigid_contact.hpp"
 #include "world/detail/yaml_text.hpp"
 #include "world/mesh.hpp"
@@ -52,6 +53,7 @@ using yaml_text::format_float;
 using yaml_text::has;
 using yaml_text::mark_of;
 using yaml_text::material_flow;
+using yaml_text::parse_double;
 using yaml_text::parse_float;
 using yaml_text::parse_uint;
 using yaml_text::path_text;
@@ -76,9 +78,10 @@ constexpr uint32_t kMeshPartsVersion = 3;
 constexpr uint32_t kPropulsionVersion = 4;
 constexpr uint32_t kAirflowVersion = 5;
 constexpr uint32_t kCollisionVersion = 6;
+constexpr uint32_t kGroupsVersion = 7;  // groups, views, an asset's layer, source, source_hash and source_pose (A2)
 static_assert(kSceneFileOldestVersion < kPartsVersion && kPartsVersion < kMeshPartsVersion &&
                   kMeshPartsVersion < kPropulsionVersion && kPropulsionVersion < kAirflowVersion &&
-                  kAirflowVersion < kCollisionVersion && kCollisionVersion <= kSceneFileVersion,
+                  kAirflowVersion < kCollisionVersion && kCollisionVersion < kGroupsVersion && kGroupsVersion <= kSceneFileVersion,
               "this build reads the versions that carry parts, mesh parts, chains, airflow regions and shapes");
 
 // The schema a diagnostic blames: the file's OWN declared version wherever
@@ -138,7 +141,21 @@ static_assert(physics::airflow::kXMinus == 0 && physics::airflow::kXPlus == 1 &&
 // model makes the scene version 4 however early a mesh part appears, a
 // region makes it version 5 whatever its models hold, and a shape on any
 // model makes it version 6.
+[[nodiscard]] bool has_v7_asset_keys(const SceneAsset& a) {
+    return a.layer.has_value() || !a.source.empty() || !a.source_hash.empty() || a.source_pose.has_value();
+}
+
+// A group, a view, or any asset (top-level or a member) with a v7 key makes the scene version 7, whatever else it holds.
+[[nodiscard]] bool uses_groups_version(const SceneDesc& scene) {
+    if (!scene.groups.empty() || !scene.views.empty()) return true;
+    for (const SceneAsset& a : scene.assets) {
+        if (has_v7_asset_keys(a)) return true;
+    }
+    return false;
+}
+
 [[nodiscard]] uint32_t written_version(const SceneDesc& scene) {
+    if (uses_groups_version(scene)) return kGroupsVersion;
     for (const vehicles::ModelType& m : scene.models) {
         if (m.shape) return kCollisionVersion;
     }
@@ -204,6 +221,10 @@ constexpr std::string_view kFileHeader = R"YAML(#
 }
 
 // "0x" and 16 lowercase hex digits, as the scenario files write digests.
+[[nodiscard]] std::string pose_flow(const SdfPose& p) {
+    return "{position: " + vec3_list(p.position) + ", orientation: " + quat_list(p.rotation) + ", scale: " + format_float(p.scale) + "}";
+}
+
 [[nodiscard]] std::string hex64(uint64_t value) {
     static constexpr char kHex[] = "0123456789abcdef";
     std::string out = "0x";
@@ -438,6 +459,12 @@ void detail::emit_asset(std::string& out, const SceneAsset& a, std::string_view 
 
     out += in + "visual: {mesh_ref: " + quote_yaml(a.visual.mesh_ref) +
            ", material: " + quote_yaml(a.visual.material) + "}\n";
+
+    // Scene v7's keys, each only when set (an object file never sets one).
+    if (a.layer) out += in + "layer: " + dec(*a.layer) + "\n";
+    if (!a.source.empty()) out += in + "source: " + quote_yaml(a.source) + "\n";
+    if (!a.source_hash.empty()) out += in + "source_hash: " + quote_yaml(a.source_hash) + "\n";
+    if (a.source_pose) out += in + "source_pose: " + pose_flow(*a.source_pose) + "\n";
 }
 
 namespace {
@@ -494,6 +521,41 @@ void emit_region(std::string& out, const SceneAirflowRegion& r) {
            ", kinematic_viscosity: " + format_float(r.kinematic_viscosity) + "}\n";
     out += "    coupling: " + name_of(kAirflowCouplingNames, r.coupling) + "\n";
     if (!fixed && r.floor) out += "    floor: {height: " + format_float(*r.floor) + "}\n";
+}
+
+void emit_group(std::string& out, const SceneGroup& g) {
+    out += "  - name: " + quote_yaml(g.name) + "\n";
+    if (!g.source.empty()) out += "    source: " + quote_yaml(g.source) + "\n";
+    if (!g.source_hash.empty()) out += "    source_hash: " + quote_yaml(g.source_hash) + "\n";
+    out += "    pose: " + pose_flow(g.pose) + "\n";
+    if (g.generator) {
+        out += "    generator: {name: " + quote_yaml(g.generator->name) + ", params: {";
+        for (std::size_t i = 0; i < g.generator->params.size(); ++i) {
+            if (i != 0) out += ", ";
+            out += g.generator->params[i].first + ": " + format_double(g.generator->params[i].second);
+        }
+        out += "}}\n";
+    }
+    out += "    members:\n";
+    for (const SceneAsset& m : g.members) {
+        detail::emit_asset(out, m, "      - ", "        ");
+    }
+    if (!g.spawns.empty()) {
+        out += "    spawns:\n";
+        for (const SceneSpawn& sp : g.spawns) {
+            out += "      - {name: " + quote_yaml(sp.name) + ", pose: " + pose_flow(sp.pose) + "}\n";
+        }
+    }
+}
+
+void emit_view(std::string& out, const SceneView& v) {
+    out += "  - name: " + quote_yaml(v.name) + "\n";
+    out += "    pose: {position: " + vec3_list(v.pose.position) + ", orientation: " + quat_list(v.pose.rotation) + "}\n";
+    out += "    fov_y: " + format_float(v.fov_y) + "\n";
+    if (v.follow) {
+        out += "    follow: {vehicle: " + quote_yaml(v.follow->vehicle) + ", offset: {position: " + vec3_list(v.follow->offset.position) +
+               ", orientation: " + quat_list(v.follow->offset.rotation) + "}}\n";
+    }
 }
 
 [[nodiscard]] std::string emit(const SceneDesc& scene) {
@@ -583,6 +645,19 @@ void emit_region(std::string& out, const SceneAirflowRegion& r) {
         }
     }
 
+    if (!scene.groups.empty()) {
+        out +=
+            "\n"
+            "# Groups (scene version 7), in scene order, joined after the assets above. A group owns its\n"
+            "# members: each is an asset block whose `pose` is RELATIVE to the group's. `source_pose` marks a\n"
+            "# member moved since it was placed; `generator` names the starter that made the group and its\n"
+            "# parameters. Its start points (`spawns`) are relative too.\n"
+            "groups:\n";
+        for (const SceneGroup& g : scene.groups) {
+            emit_group(out, g);
+        }
+    }
+
     out +=
         "\n"
         "# Vehicles, in scene order. A start is in its model's design frame.\n";
@@ -605,6 +680,17 @@ void emit_region(std::string& out, const SceneAirflowRegion& r) {
             "airflow:\n";
         for (const SceneAirflowRegion& r : scene.airflow) {
             emit_region(out, r);
+        }
+    }
+
+    if (!scene.views.empty()) {
+        out +=
+            "\n"
+            "# Saved cameras (scene version 7): a pose, a vertical field of view in radians, and optionally the\n"
+            "# vehicle it follows, with an offset in that vehicle's design frame. Compose does not read them.\n"
+            "views:\n";
+        for (const SceneView& v : scene.views) {
+            emit_view(out, v);
         }
     }
 
@@ -641,6 +727,39 @@ void emit_region(std::string& out, const SceneAirflowRegion& r) {
         return std::unexpected(r.error());
     }
     return node;
+}
+
+// A pose block `key: {position, orientation, scale}` of `map`, the asset block's own reading.
+[[nodiscard]] Result<SdfPose> parse_pose_at(const YAML::Node& map, const char* key, const std::string& what, std::string_view schema) {
+    const std::string pose_what = what + "." + key;
+    const Result<YAML::Node> pose = map_field(map, key, what, {"position", "orientation", "scale"}, schema);
+    if (!pose) return std::unexpected(pose.error());
+    const Result<glm::vec3> position = vec3_field(*pose, "position", pose_what);
+    if (!position) return std::unexpected(position.error());
+    const Result<glm::quat> orientation = quat_field(*pose, "orientation", pose_what);
+    if (!orientation) return std::unexpected(orientation.error());
+    const Result<float> scale = float_field(*pose, "scale", pose_what);
+    if (!scale) return std::unexpected(scale.error());
+    SdfPose out;
+    out.position = *position;
+    out.rotation = *orientation;
+    out.scale = *scale;
+    return out;
+}
+
+// A view's pose: position and orientation only.
+[[nodiscard]] Result<SdfPose> parse_pose_no_scale(const YAML::Node& map, const char* key, const std::string& what, std::string_view schema) {
+    const std::string pose_what = what + "." + key;
+    const Result<YAML::Node> pose = map_field(map, key, what, {"position", "orientation"}, schema);
+    if (!pose) return std::unexpected(pose.error());
+    const Result<glm::vec3> position = vec3_field(*pose, "position", pose_what);
+    if (!position) return std::unexpected(position.error());
+    const Result<glm::quat> orientation = quat_field(*pose, "orientation", pose_what);
+    if (!orientation) return std::unexpected(orientation.error());
+    SdfPose out;
+    out.position = *position;
+    out.rotation = *orientation;
+    return out;
 }
 
 [[nodiscard]] Result<uint64_t> parse_hash(const YAML::Node& node, std::string_view what) {
@@ -1280,8 +1399,11 @@ Result<vehicles::PropulsionChain> detail::parse_propulsion(const YAML::Node& nod
 }
 
 // Every diagnostic blames `schema`, the file's own.
-Result<SceneAsset> detail::parse_asset(const YAML::Node& node, const std::string& what, std::string_view schema) {
-    if (Result<void> r = check_map(node, what, {"name", "pose", "collider", "visual"}, schema); !r) {
+Result<SceneAsset> detail::parse_asset(const YAML::Node& node, const std::string& what, std::string_view schema, uint32_t key_version) {
+    const bool v7 = key_version >= kGroupsVersion;
+    if (Result<void> r = v7 ? check_map(node, what, {"name", "pose", "collider", "visual", "layer", "source", "source_hash", "source_pose"}, schema)
+                            : check_map(node, what, {"name", "pose", "collider", "visual"}, schema);
+        !r) {
         return std::unexpected(r.error());
     }
     SceneAsset out{};
@@ -1289,18 +1411,9 @@ Result<SceneAsset> detail::parse_asset(const YAML::Node& node, const std::string
     if (!name) return std::unexpected(name.error());
     out.name = *name;
 
-    const std::string pose_what = what + ".pose";
-    const Result<YAML::Node> pose = map_field(node, "pose", what, {"position", "orientation", "scale"}, schema);
+    const Result<SdfPose> pose = parse_pose_at(node, "pose", what, schema);
     if (!pose) return std::unexpected(pose.error());
-    const Result<glm::vec3> position = vec3_field(*pose, "position", pose_what);
-    if (!position) return std::unexpected(position.error());
-    const Result<glm::quat> orientation = quat_field(*pose, "orientation", pose_what);
-    if (!orientation) return std::unexpected(orientation.error());
-    const Result<float> scale = float_field(*pose, "scale", pose_what);
-    if (!scale) return std::unexpected(scale.error());
-    out.pose.position = *position;
-    out.pose.rotation = *orientation;
-    out.pose.scale = *scale;
+    out.pose = *pose;
 
     // collider: {sdf: {transforms, nodes, node_materials}} -- the world file's
     // transform and node encodings; node_materials holds NAMES here.
@@ -1332,6 +1445,33 @@ Result<SceneAsset> detail::parse_asset(const YAML::Node& node, const std::string
     if (!material) return std::unexpected(material.error());
     out.visual.mesh_ref = *mesh_ref;
     out.visual.material = *material;
+
+    if (v7) {
+        if (has(node, "layer")) {
+            const YAML::Node layer_node = node["layer"];
+            const Result<uint32_t> layer = parse_uint<uint32_t>(layer_node, what + ".layer");
+            if (!layer) return std::unexpected(layer.error());
+            if (*layer < 1 || *layer > 31) {
+                return std::unexpected(at(layer_node, what + ".layer must be an integer from 1 to 31 (0 is the ground grid's layer: leave the key out)"));
+            }
+            out.layer = *layer;
+        }
+        if (has(node, "source")) {
+            const Result<std::string> source = string_field(node, "source", what);
+            if (!source) return std::unexpected(source.error());
+            out.source = *source;
+        }
+        if (has(node, "source_hash")) {
+            const Result<std::string> source_hash = string_field(node, "source_hash", what);
+            if (!source_hash) return std::unexpected(source_hash.error());
+            out.source_hash = *source_hash;
+        }
+        if (has(node, "source_pose")) {
+            const Result<SdfPose> source_pose = parse_pose_at(node, "source_pose", what, schema);
+            if (!source_pose) return std::unexpected(source_pose.error());
+            out.source_pose = *source_pose;
+        }
+    }
     return out;
 }
 
@@ -1533,6 +1673,108 @@ template <std::size_t N, class E>
     return out;
 }
 
+[[nodiscard]] Result<SceneGroup> parse_group(const YAML::Node& node, const std::string& what, std::string_view schema, uint32_t version) {
+    if (Result<void> r = check_map(node, what, {"name", "source", "source_hash", "pose", "generator", "members", "spawns"}, schema); !r) {
+        return std::unexpected(r.error());
+    }
+    SceneGroup out{};
+    const Result<std::string> name = string_field(node, "name", what);
+    if (!name) return std::unexpected(name.error());
+    out.name = *name;
+    if (has(node, "source")) {
+        const Result<std::string> source = string_field(node, "source", what);
+        if (!source) return std::unexpected(source.error());
+        out.source = *source;
+    }
+    if (has(node, "source_hash")) {
+        const Result<std::string> source_hash = string_field(node, "source_hash", what);
+        if (!source_hash) return std::unexpected(source_hash.error());
+        out.source_hash = *source_hash;
+    }
+    const Result<SdfPose> pose = parse_pose_at(node, "pose", what, schema);
+    if (!pose) return std::unexpected(pose.error());
+    out.pose = *pose;
+
+    if (has(node, "generator")) {
+        const std::string gen_what = what + ".generator";
+        const Result<YAML::Node> gen = map_field(node, "generator", what, {"name", "params"}, schema);
+        if (!gen) return std::unexpected(gen.error());
+        SceneGeneratorRef ref{};
+        const Result<std::string> gen_name = string_field(*gen, "name", gen_what);
+        if (!gen_name) return std::unexpected(gen_name.error());
+        ref.name = *gen_name;
+        const Result<YAML::Node> params = field(*gen, "params", gen_what);
+        if (!params) return std::unexpected(params.error());
+        if (!params->IsMap()) return std::unexpected(at(*params, gen_what + ".params must be a mapping"));
+        for (YAML::const_iterator it = params->begin(); it != params->end(); ++it) {
+            if (!it->first.IsScalar()) return std::unexpected(at(it->first, "non-scalar key in " + gen_what + ".params"));
+            const std::string key = it->first.Scalar();
+            for (const auto& seen : ref.params) {
+                if (seen.first == key) return std::unexpected(at(it->first, "duplicate key '" + key + "' in " + gen_what + ".params"));
+            }
+            const Result<double> value = parse_double(it->second, gen_what + ".params." + key);
+            if (!value) return std::unexpected(value.error());
+            ref.params.emplace_back(key, *value);
+        }
+        out.generator = std::move(ref);
+    }
+
+    const Result<YAML::Node> members = sequence_field(node, "members", what);
+    if (!members) return std::unexpected(members.error());
+    for (std::size_t i = 0; i < members->size(); ++i) {
+        Result<SceneAsset> m = detail::parse_asset((*members)[i], what + ".members[" + dec(i) + "]", schema, version);
+        if (!m) return std::unexpected(m.error());
+        out.members.push_back(std::move(*m));
+    }
+    if (has(node, "spawns")) {
+        const Result<YAML::Node> spawns = sequence_field(node, "spawns", what);
+        if (!spawns) return std::unexpected(spawns.error());
+        for (std::size_t i = 0; i < spawns->size(); ++i) {
+            const std::string sp_what = what + ".spawns[" + dec(i) + "]";
+            if (Result<void> r = check_map((*spawns)[i], sp_what, {"name", "pose"}, schema); !r) return std::unexpected(r.error());
+            SceneSpawn sp{};
+            const Result<std::string> sp_name = string_field((*spawns)[i], "name", sp_what);
+            if (!sp_name) return std::unexpected(sp_name.error());
+            sp.name = *sp_name;
+            const Result<SdfPose> sp_pose = parse_pose_at((*spawns)[i], "pose", sp_what, schema);
+            if (!sp_pose) return std::unexpected(sp_pose.error());
+            sp.pose = *sp_pose;
+            out.spawns.push_back(std::move(sp));
+        }
+    }
+    return out;
+}
+
+[[nodiscard]] Result<SceneView> parse_view(const YAML::Node& node, const std::string& what, std::string_view schema) {
+    if (Result<void> r = check_map(node, what, {"name", "pose", "fov_y", "follow"}, schema); !r) {
+        return std::unexpected(r.error());
+    }
+    SceneView out{};
+    const Result<std::string> name = string_field(node, "name", what);
+    if (!name) return std::unexpected(name.error());
+    out.name = *name;
+    const Result<SdfPose> pose = parse_pose_no_scale(node, "pose", what, schema);
+    if (!pose) return std::unexpected(pose.error());
+    out.pose = *pose;
+    const Result<float> fov = float_field(node, "fov_y", what);
+    if (!fov) return std::unexpected(fov.error());
+    out.fov_y = *fov;
+    if (has(node, "follow")) {
+        const std::string follow_what = what + ".follow";
+        const Result<YAML::Node> follow = map_field(node, "follow", what, {"vehicle", "offset"}, schema);
+        if (!follow) return std::unexpected(follow.error());
+        SceneViewFollow f{};
+        const Result<std::string> vehicle = string_field(*follow, "vehicle", follow_what);
+        if (!vehicle) return std::unexpected(vehicle.error());
+        f.vehicle = *vehicle;
+        const Result<SdfPose> offset = parse_pose_no_scale(*follow, "offset", follow_what, schema);
+        if (!offset) return std::unexpected(offset.error());
+        f.offset = *offset;
+        out.follow = std::move(f);
+    }
+    return out;
+}
+
 [[nodiscard]] Result<SceneDesc> parse_scene(const YAML::Node& root, const std::filesystem::path& base_dir) {
     if (!root.IsMap()) {
         return std::unexpected(at(root, "a scene file's top level must be a mapping with a 'scene_version' key"));
@@ -1558,8 +1800,13 @@ template <std::size_t N, class E>
     // unknown key, blamed on that file's version); a model's key set changes
     // too (parse_model).
     const bool reads_airflow = *version >= kAirflowVersion;
+    const bool reads_groups = *version >= kGroupsVersion;
     const Result<void> top =
-        reads_airflow ? check_map(root, "scene",
+        reads_groups ? check_map(root, "scene",
+                                 {"scene_version", "name", "world", "materials", "models", "assets", "groups", "vehicles",
+                                  "airflow", "views", "spare"},
+                                 file_schema)
+        : reads_airflow ? check_map(root, "scene",
                                   {"scene_version", "name", "world", "materials", "models", "assets", "vehicles",
                                    "airflow", "spare"},
                                   file_schema)
@@ -1607,9 +1854,19 @@ template <std::size_t N, class E>
     const Result<YAML::Node> assets = sequence_field(root, "assets", "scene");
     if (!assets) return std::unexpected(assets.error());
     for (std::size_t i = 0; i < assets->size(); ++i) {
-        const Result<SceneAsset> a = detail::parse_asset((*assets)[i], "scene.assets[" + dec(i) + "]", file_schema);
+        const Result<SceneAsset> a = detail::parse_asset((*assets)[i], "scene.assets[" + dec(i) + "]", file_schema, *version);
         if (!a) return std::unexpected(a.error());
         out.assets.push_back(*a);
+    }
+
+    if (reads_groups && has(root, "groups")) {
+        const Result<YAML::Node> groups = sequence_field(root, "groups", "scene");
+        if (!groups) return std::unexpected(groups.error());
+        for (std::size_t i = 0; i < groups->size(); ++i) {
+            Result<SceneGroup> g = parse_group((*groups)[i], "scene.groups[" + dec(i) + "]", file_schema, *version);
+            if (!g) return std::unexpected(g.error());
+            out.groups.push_back(std::move(*g));
+        }
     }
 
     const Result<YAML::Node> vehicle_list = sequence_field(root, "vehicles", "scene");
@@ -1629,6 +1886,16 @@ template <std::size_t N, class E>
             Result<SceneAirflowRegion> r = parse_region((*regions)[i], "scene.airflow[" + dec(i) + "]", file_schema);
             if (!r) return std::unexpected(r.error());
             out.airflow.push_back(std::move(*r));
+        }
+    }
+
+    if (reads_groups && has(root, "views")) {
+        const Result<YAML::Node> views = sequence_field(root, "views", "scene");
+        if (!views) return std::unexpected(views.error());
+        for (std::size_t i = 0; i < views->size(); ++i) {
+            Result<SceneView> v = parse_view((*views)[i], "scene.views[" + dec(i) + "]", file_schema);
+            if (!v) return std::unexpected(v.error());
+            out.views.push_back(std::move(*v));
         }
     }
 
@@ -1717,11 +1984,14 @@ Result<void> detail::check_model_writable(const vehicles::ModelType& m, std::str
 // The asset block's rules and a material list's (detail/asset_block.hpp)
 // ===========================================================================
 
-Result<void> detail::validate_asset(const SceneAsset& a, std::string_view unnamed, std::string_view schema) {
+Result<void> detail::validate_asset(const SceneAsset& a, std::string_view unnamed, std::string_view schema, uint32_t key_version) {
     if (a.name.empty()) {
         return std::unexpected(invalid(std::string(unnamed) + " has no name"));
     }
     const std::string where = "asset '" + a.name + "': ";
+    if (key_version < kGroupsVersion && has_v7_asset_keys(a)) {
+        return std::unexpected(invalid(where + "layer, source, source_hash and source_pose are scene keys (scene schema v7), not part of this file's asset block"));
+    }
 
     if (!finite(a.pose.position) || !finite(a.pose.rotation) || !finite(a.pose.scale)) {
         return std::unexpected(invalid(where + "pose must be finite"));
@@ -1904,6 +2174,180 @@ namespace {
 
 }  // namespace
 
+namespace {
+
+// A v7 refusal: the dotted path of the offending key, then why. The path is the message's prefix, so a caller (the compose op) can name the field.
+[[nodiscard]] Error at_path(const std::string& path, const std::string& why) { return invalid(path + ": " + why); }
+
+[[nodiscard]] bool finite_double(double v) { return v - v == 0.0; }  // false for a NaN and for an infinity
+
+// "sha256:" and 64 lowercase hex digits, the library's entry hash.
+[[nodiscard]] bool sha256_text(const std::string& t) {
+    if (t.size() != 7 + 64 || t.compare(0, 7, "sha256:") != 0) return false;
+    for (std::size_t i = 7; i < t.size(); ++i) {
+        const char c = t[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+[[nodiscard]] Result<void> check_source(const std::string& source, const std::string& source_hash, const std::string& path) {
+    if (!source_hash.empty() && source.empty()) return std::unexpected(at_path(path + ".source_hash", "a source_hash needs the source it hashes"));
+    if (!source_hash.empty() && !sha256_text(source_hash)) {
+        return std::unexpected(at_path(path + ".source_hash", "must be \"sha256:\" and 64 lowercase hex digits, got '" + source_hash + "'"));
+    }
+    return {};
+}
+
+// A pose's rules at `path` (".pose" is part of it): finite, scale > 0 (and exactly 1 for a start point), a unit orientation.
+[[nodiscard]] Result<void> check_pose_at(const SdfPose& p, const std::string& path, bool scale_one) {
+    if (!finite(p.position) || !finite(p.rotation) || !finite(p.scale)) return std::unexpected(at_path(path, "must be finite"));
+    if (!(p.scale > 0.0f)) return std::unexpected(at_path(path + ".scale", "must be > 0 (uniform scale only)"));
+    if (scale_one && p.scale != 1.0f) return std::unexpected(at_path(path + ".scale", "must be 1: a start point has no size"));
+    if (!unit(p.rotation)) return std::unexpected(at_path(path + ".orientation", "must be a unit quaternion"));
+    return {};
+}
+
+// The v7 keys of an asset block at `path` ("assets[2]", "groups[0].members[1]").
+[[nodiscard]] Result<void> check_asset_keys(const SceneAsset& a, const std::string& path, bool member) {
+    if (a.layer && (*a.layer < 1 || *a.layer > 31)) {
+        return std::unexpected(at_path(path + ".layer", "must be an integer from 1 to 31, got " + dec(*a.layer) + " (0 is the ground grid's layer: leave the key out)"));
+    }
+    if (Result<void> r = check_source(a.source, a.source_hash, path); !r) return r;
+    if (a.source_pose) {
+        if (!member) return std::unexpected(at_path(path + ".source_pose", "only a group member has one (the pose it was placed with)"));
+        if (Result<void> r = check_pose_at(*a.source_pose, path + ".source_pose", false); !r) return r;
+        if (a.source_pose->position == a.pose.position && a.source_pose->rotation == a.pose.rotation && a.source_pose->scale == a.pose.scale) {
+            return std::unexpected(at_path(path + ".source_pose", "equals the member's pose: leave the key out (a member is edited only while they differ)"));
+        }
+    }
+    return {};
+}
+
+struct GeneratorInfo {
+    const char* name;   // the record's name
+    const char* words;  // the make_* refusal's words
+    const char* first;  // the parameters, in the generator's order
+    const char* second;
+};
+constexpr GeneratorInfo kGenerators[] = {
+    {"gate_ring", "ring", "count", "radius"},
+    {"figure_eight", "figure-eight", "count", "radius"},
+    {"slalom", "slalom", "count", "spacing"},
+    {"wall_corridor", "wall corridor", "segments", "width"},
+};
+
+// A group's generator record: a known generator, its two parameters in order, a whole count, and the make_* call's own refusal for the values.
+[[nodiscard]] Result<void> validate_generator(const SceneGeneratorRef& g, const std::string& path) {
+    const GeneratorInfo* info = nullptr;
+    for (const GeneratorInfo& candidate : kGenerators) {
+        if (g.name == candidate.name) info = &candidate;
+    }
+    if (info == nullptr) {
+        return std::unexpected(at_path(path + ".name", "unknown generator '" + g.name + "'; the generators are gate_ring, figure_eight, slalom and wall_corridor"));
+    }
+    if (g.params.size() != 2 || g.params[0].first != info->first || g.params[1].first != info->second) {
+        return std::unexpected(at_path(path + ".params", std::string("'") + info->name + "' takes " + info->first + " and " + info->second + ", in that order"));
+    }
+    const double count = g.params[0].second;
+    if (!finite_double(count) || count < 0.0 || count > 4294967295.0 || static_cast<double>(static_cast<uint32_t>(count)) != count) {
+        return std::unexpected(at_path(path + ".params." + info->first, std::string(info->words) + " " + info->first + ": must be a whole number"));
+    }
+    const uint32_t n = static_cast<uint32_t>(count);
+    const double v = g.params[1].second;
+    (void)n;
+    (void)v;
+    const Result<GroupFile> made = make_generated(g);
+    if (!made) {
+        const std::string& text = made.error().context;
+        const std::string first_words = std::string(info->words) + " " + info->first;
+        const char* which = text.compare(0, first_words.size(), first_words) == 0 ? info->first : info->second;
+        return std::unexpected(Error{made.error().code, path + ".params." + which + ": " + text});
+    }
+    return {};
+}
+
+[[nodiscard]] Result<void> validate_groups(const SceneDesc& scene, const std::vector<std::string_view>& objects) {
+    std::vector<std::string> world_names;
+    for (std::size_t gi = 0; gi < scene.groups.size(); ++gi) {
+        const SceneGroup& g = scene.groups[gi];
+        const std::string gp = "groups[" + dec(gi) + "]";
+        if (g.name.empty()) return std::unexpected(at_path(gp + ".name", "must not be empty"));
+        if (g.name.find('/') != std::string::npos) return std::unexpected(at_path(gp + ".name", "'" + g.name + "' must not contain '/': a member's world name is <group>/<member>"));
+        for (std::size_t j = 0; j < gi; ++j) {
+            if (scene.groups[j].name == g.name) return std::unexpected(at_path(gp + ".name", "'" + g.name + "' is used twice; group names are unique"));
+        }
+        for (const std::string_view seen : objects) {
+            if (seen == g.name) {
+                return std::unexpected(at_path(gp + ".name", "'" + g.name + "' is already the name of an asset or a vehicle; the hierarchy names each object once"));
+            }
+        }
+        if (Result<void> r = check_pose_at(g.pose, gp + ".pose", false); !r) return r;
+        if (Result<void> r = check_source(g.source, g.source_hash, gp); !r) return r;
+        if (g.generator) {
+            if (Result<void> r = validate_generator(*g.generator, gp + ".generator"); !r) return r;
+        }
+        if (g.members.empty()) return std::unexpected(at_path(gp + ".members", "a group needs at least one member"));
+
+        for (std::size_t mi = 0; mi < g.members.size(); ++mi) {
+            const SceneAsset& m = g.members[mi];
+            const std::string mp = gp + ".members[" + dec(mi) + "]";
+            if (m.name.empty()) return std::unexpected(at_path(mp + ".name", "must not be empty"));
+            if (m.name.find('/') != std::string::npos) return std::unexpected(at_path(mp + ".name", "'" + m.name + "' must not contain '/'"));
+            for (std::size_t j = 0; j < mi; ++j) {
+                if (g.members[j].name == m.name) return std::unexpected(at_path(mp + ".name", "'" + m.name + "' is used twice in the group"));
+            }
+            const std::string world = g.name + "/" + m.name;
+            bool taken = false;
+            for (const std::string_view seen : objects) taken = taken || seen == world;
+            for (const std::string& seen : world_names) taken = taken || seen == world;
+            if (taken) return std::unexpected(at_path(mp + ".name", "the world name '" + world + "' is already taken"));
+            world_names.push_back(world);
+            if (Result<void> r = check_pose_at(m.pose, mp + ".pose", false); !r) return r;
+            if (Result<void> r = check_asset_keys(m, mp, true); !r) return r;
+            if (Result<void> r = detail::validate_asset(m, mp + " (a group member)", schema(kGroupsVersion)); !r) {
+                return std::unexpected(Error{r.error().code, mp + ": " + r.error().context});
+            }
+        }
+        for (std::size_t si = 0; si < g.spawns.size(); ++si) {
+            const SceneSpawn& sp = g.spawns[si];
+            const std::string sp_path = gp + ".spawns[" + dec(si) + "]";
+            if (sp.name.empty()) return std::unexpected(at_path(sp_path + ".name", "must not be empty"));
+            if (sp.name.find('/') != std::string::npos) return std::unexpected(at_path(sp_path + ".name", "'" + sp.name + "' must not contain '/'"));
+            for (std::size_t j = 0; j < si; ++j) {
+                if (g.spawns[j].name == sp.name) return std::unexpected(at_path(sp_path + ".name", "'" + sp.name + "' is used twice in the group"));
+            }
+            if (Result<void> r = check_pose_at(sp.pose, sp_path + ".pose", true); !r) return r;
+        }
+    }
+    return {};
+}
+
+[[nodiscard]] Result<void> validate_views(const SceneDesc& scene) {
+    constexpr float kPiF = 3.14159265f;
+    for (std::size_t vi = 0; vi < scene.views.size(); ++vi) {
+        const SceneView& v = scene.views[vi];
+        const std::string vp = "views[" + dec(vi) + "]";
+        if (v.name.empty()) return std::unexpected(at_path(vp + ".name", "must not be empty"));
+        for (std::size_t j = 0; j < vi; ++j) {
+            if (scene.views[j].name == v.name) return std::unexpected(at_path(vp + ".name", "'" + v.name + "' is used twice; view names are unique"));
+        }
+        if (!finite(v.pose.position) || !finite(v.pose.rotation)) return std::unexpected(at_path(vp + ".pose", "must be finite"));
+        if (!unit(v.pose.rotation)) return std::unexpected(at_path(vp + ".pose.orientation", "must be a unit quaternion"));
+        if (!(v.fov_y > 0.0f && v.fov_y < kPiF)) return std::unexpected(at_path(vp + ".fov_y", "must be in (0, pi) radians"));
+        if (v.follow) {
+            bool known = false;
+            for (const SceneVehicle& veh : scene.vehicles) known = known || veh.name == v.follow->vehicle;
+            if (!known) return std::unexpected(at_path(vp + ".follow.vehicle", "unknown vehicle '" + v.follow->vehicle + "'"));
+            if (!finite(v.follow->offset.position) || !finite(v.follow->offset.rotation)) return std::unexpected(at_path(vp + ".follow.offset", "must be finite"));
+            if (!unit(v.follow->offset.rotation)) return std::unexpected(at_path(vp + ".follow.offset.orientation", "must be a unit quaternion"));
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
 Result<void> validate_scene(const SceneDesc& scene) {
     if (scene.name.empty()) {
         return std::unexpected(invalid("scene name must not be empty"));
@@ -1967,6 +2411,9 @@ Result<void> validate_scene(const SceneDesc& scene) {
         if (Result<void> r = detail::validate_asset(a, "scene asset " + dec(i), schema(kSceneFileOldestVersion)); !r) {
             return r;
         }
+        if (Result<void> r = check_asset_keys(a, "assets[" + dec(i) + "]", false); !r) {
+            return r;
+        }
     }
 
     // --- vehicles ----------------------------------------------------------
@@ -2001,6 +2448,11 @@ Result<void> validate_scene(const SceneDesc& scene) {
         }
     }
 
+    // --- groups (scene v7): after the assets and vehicles, whose names they may not take -------
+    if (Result<void> r = validate_groups(scene, objects); !r) {
+        return r;
+    }
+
     // --- airflow regions (N5b): each one's rules, then no two fixed regions
     // sharing volume ("nothing couples two grids"). Follow regions move with
     // their vehicles: their meeting is resolve()'s. --------------------------
@@ -2028,7 +2480,9 @@ Result<void> validate_scene(const SceneDesc& scene) {
             }
         }
     }
-    return {};
+
+    // --- views (scene v7), last: a follow view names a vehicle -----------------------------
+    return validate_views(scene);
 }
 
 Result<SceneDesc> scene_from_yaml(std::string_view yaml_text, const std::filesystem::path& base_dir) {

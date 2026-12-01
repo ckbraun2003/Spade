@@ -192,4 +192,33 @@ Result<GroupFile> make_wall_corridor(const WallCorridorParams& params) {
     return g;
 }
 
+Result<GroupFile> make_generated(const SceneGeneratorRef& g) {
+    struct Entry {
+        const char* name;
+        const char* first;
+        const char* second;
+    };
+    constexpr Entry kEntries[] = {{"gate_ring", "count", "radius"}, {"figure_eight", "count", "radius"}, {"slalom", "count", "spacing"}, {"wall_corridor", "segments", "width"}};
+    const Entry* entry = nullptr;
+    for (const Entry& e : kEntries) {
+        if (g.name == e.name) entry = &e;
+    }
+    if (entry == nullptr) {
+        return std::unexpected(Error{Code::invalid_argument, "generator '" + g.name + "' is not one of gate_ring, figure_eight, slalom, wall_corridor"});
+    }
+    if (g.params.size() != 2 || g.params[0].first != entry->first || g.params[1].first != entry->second) {
+        return std::unexpected(Error{Code::invalid_argument, "generator '" + g.name + "' takes " + entry->first + " and " + entry->second + ", in that order"});
+    }
+    const double count = g.params[0].second;
+    if (!finite(count) || count < 0.0 || count > 4294967295.0 || static_cast<double>(static_cast<uint32_t>(count)) != count) {
+        return std::unexpected(Error{Code::invalid_argument, "generator '" + g.name + "' " + entry->first + ": must be a whole number"});
+    }
+    const uint32_t n = static_cast<uint32_t>(count);
+    const double v = g.params[1].second;
+    if (g.name == "gate_ring") return make_gate_ring({n, v});
+    if (g.name == "figure_eight") return make_figure_eight({n, v});
+    if (g.name == "slalom") return make_slalom({n, v});
+    return make_wall_corridor({n, v});
+}
+
 }  // namespace spade::scene
