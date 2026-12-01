@@ -34,6 +34,10 @@ The **Library** along the bottom lists what you can place, grouped by heading: *
 2. Type the path of a glTF file in **Load from file**.
 3. Click **Import as the drone's parts**. The model's pieces become parts of that drone, and the Inspector shows each one under **Imported parts**.
 
+## What is in the files
+
+A scene, a world, an object and a model are plain text files: open one in any text editor to read it. The file format reference, `docs/format/README.md` in the Spade source, says what each kind of file holds, with an example of each. You can edit a file by hand; the editor checks every value when it opens the file and says which one is wrong.
+
 !!! tip "Try this"
     - Click **Load** with the box empty, then with a path that does not exist, then with a file that is not a model.
     - Click **Save selection to library** with nothing selected. The Inspector should say what to do.
