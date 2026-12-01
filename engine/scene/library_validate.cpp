@@ -6,6 +6,7 @@
 
 #include <charconv>
 #include <string>
+#include <string_view>
 
 #include "scene/group_file.hpp"
 #include "scene/library.hpp"
@@ -63,6 +64,60 @@ void read_position(LibraryIssue& issue) {
     issue.column = column;
 }
 
+bool is_path_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '[' || c == ']';
+}
+
+// The field path of a material's key, when the loader's message names one (a world's or an object's material list): "world.materials[0] ('paint').pbr.metallic: ..." for a
+// value, "missing required key 'k' in P" or "unknown key 'k' in P -- ..." for a mapping (the path is P.k). Other messages keep an empty path, as they always did.
+void read_material_path(LibraryIssue& issue) {
+    const std::string& m = issue.message;
+    const std::size_t list = m.find("materials[");
+    if (list == std::string::npos) {
+        return;
+    }
+    std::size_t begin = list;
+    while (begin > 0 && is_path_char(m[begin - 1])) {
+        --begin;
+    }
+    std::size_t end = list + 10;
+    while (end < m.size() && m[end] >= '0' && m[end] <= '9') {
+        ++end;
+    }
+    if (end >= m.size() || m[end] != ']') {
+        return;
+    }
+    ++end;
+    if (m.compare(end, 3, " ('") == 0) {  // the material's name, as the readers print it
+        const std::size_t close = m.find("')", end + 3);
+        if (close == std::string::npos) {
+            return;
+        }
+        end = close + 2;
+    }
+    while (end < m.size() && m[end] == '.') {
+        std::size_t next = end + 1;
+        while (next < m.size() && ((m[next] >= 'a' && m[next] <= 'z') || (m[next] >= 'A' && m[next] <= 'Z') || (m[next] >= '0' && m[next] <= '9') || m[next] == '_')) {
+            ++next;
+        }
+        if (next == end + 1) {
+            break;
+        }
+        end = next;
+    }
+    std::string path = m.substr(begin, end - begin);
+    for (const std::string_view lead : {std::string_view("missing required key '"), std::string_view("unknown key '")}) {
+        if (m.compare(0, lead.size(), lead) != 0) {
+            continue;
+        }
+        const std::size_t quote = m.find('\'', lead.size());
+        if (quote != std::string::npos && m.compare(quote, 5, "' in ") == 0 && m.compare(quote + 5, path.size(), path) == 0) {
+            path += "." + m.substr(lead.size(), quote - lead.size());
+        }
+    }
+    issue.path = std::move(path);
+}
+
 ValidationResult answer(const Error& e) {
     ValidationResult r;
     r.valid = false;
@@ -70,6 +125,7 @@ ValidationResult answer(const Error& e) {
     issue.code = code_name(e.code);
     issue.message = e.context;
     read_position(issue);
+    read_material_path(issue);
     r.issues.push_back(std::move(issue));
     return r;
 }

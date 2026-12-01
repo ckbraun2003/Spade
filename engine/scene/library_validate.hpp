@@ -39,7 +39,7 @@ struct LibraryIssue {
     std::string kind{};  // the block the problem is in ("motor"), when the loader says
     std::size_t index = 0;
     std::string id{};
-    std::string path{};  // the field path, when the loader's message gives one
+    std::string path{};  // the field path, when the loader's message gives one: today a material's key ("world.materials[0] ('paint').pbr.metallic"), else empty
     std::optional<uint32_t> line{};    // 1-based, when the loader's message carries a position
     std::optional<uint32_t> column{};  // 1-based
     std::string message{};             // the loader's whole message

@@ -182,6 +182,8 @@ Every request is a JSON object; the keys below are all of them (others are refus
 ```
 `result`: `{ "valid": false, "issues": [ <issue> ... ] }`. A document that fails is NOT a refusal (`ok: true`); a refusal is only a malformed request or an `as` Spade does not know. In the slice the issues come from the existing loaders (one issue per call, `path` and `line` null where the loader's message carries none; the v2 block validator will add many with paths later without changing the shape). `index` validates a library index text; `drone` is [shape].
 
+**An issue's `path` for a material's key (realistic materials).** When the loader's message names a field of a world's or an object's material, `path` is that dotted path, with the material's name in the form the readers print it, and `line` and `column` are set: `"world.materials[0] ('paint').pbr.metallic"`, `"materials[0] ('paint').pbr.roughness"` (an object file's list has no `world.` prefix). A missing or unknown key's path ends in that key (`...pbr.metallic` for "missing required key 'metallic' in ... .pbr"). Every other issue keeps `path: null`, as before. Goldens: `validate_07_world_bad_metallic`, `validate_08_world_bad_roughness`, `validate_09_object_pbr_missing_key`.
+
 ### mesh_file_info [slice if cheap]
 `{ "path": "C:\\...\\x.spmesh" }` or `{ "id": "kat:mesh.x" }` ->
 ```json
@@ -217,6 +219,8 @@ Each validates the whole result first (`invalid_entry` with `issues`, nothing wr
 A `scene_invalid` refusal's `field` is the dotted path its message starts with (`assets[2].layer`, `groups[0].members[1].source_pose`, `groups[0].generator.params.radius`, `views[0].fov_y`), without a leading `scene.`; null when the message names no key.
 
 Refusals: `scene_invalid` (the scene does not read or validate; the message carries the path, line and column), `world_hash_mismatch` (`world.hash`: the world file is not the one the scene names, SCN-001), `world_invalid`, `compose_refused` (an unknown material, a reused name, a composed world that does not validate), `capacity_exceeded`, plus the path refusals above. Golden exchanges: `compose_01..08`.
+
+**Materials are not a row (realistic materials, MK5).** No answer carries a material: a material's `pbr` and a pattern (including the `carbon` kind) travel INSIDE the texts (a scene's, a world's, an object's), at scene version 8, world version 6 and object version 2, each written only when a material uses them. So no JSON key moves and `format: spade.library/1`, `minor: 2` stand: a compose over a scene whose materials carry them answers `{world_yaml, manifest}` exactly as always, `world_yaml` being the composed world at version 6 (golden `compose_14_pbr_and_carbon_materials`, with the world text byte-checked). A client that reads `world_yaml` with an older world reader gets a `schema_mismatch` naming the version, never a dropped key.
 
 ### bounds [slice, minor 2]
 
