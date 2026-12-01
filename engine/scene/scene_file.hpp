@@ -96,8 +96,10 @@ namespace spade::scene {
 //   5  adds `airflow`, the scene's airflow regions (N5b), written only when
 //      the scene has one;
 //   6  adds `collision` to a model (L82), its contact shape (physics::ShapeDesc), written only when
-//      a model has one. Any shape makes the scene version 6, whatever else it holds.
-inline constexpr uint32_t kSceneFileVersion = 6;
+//      a model has one. Any shape makes the scene version 6, whatever else it holds;
+//   7  adds groups, views, an asset's layer, source, source_hash and source_pose, and a group's generator (A2 of the builder spec), each written only when set; a
+//      scene with none is written as before, byte for byte.
+inline constexpr uint32_t kSceneFileVersion = 7;
 inline constexpr uint32_t kSceneFileOldestVersion = 1;
 
 // The world a scene is placed in (SCN-001).
@@ -128,6 +130,52 @@ struct SceneAsset {
     // the palette's default", as SdfProgram::node_materials is.
     std::vector<std::string> collider_materials{};
     SceneVisual visual{};
+    // Scene v7, each written only when set (A2 of the builder spec). `layer`: 1..31, render-only (the world v5 prop layer's meaning; unset is unlayered, 0 is
+    // refused). `source`: the library id the asset was copied from, `source_hash`: that entry's hash then ("sha256:<64 hex>", needs a source); both informational.
+    // `source_pose`: a GROUP MEMBER's pose as it was placed, set only while the member's `pose` differs from it (the member is "edited"); refused on a top-level asset.
+    std::optional<uint32_t> layer{};
+    std::string source{};
+    std::string source_hash{};
+    std::optional<SdfPose> source_pose{};
+};
+
+// A start point of a group (scene v7), its pose RELATIVE to the group's; compose appends it to the world's spawns as "<group>/<name>".
+struct SceneSpawn {
+    std::string name{};
+    SdfPose pose{};  // scale 1
+};
+
+// How a group was made by a generator (scene/group_generators.hpp), so the Inspector can show and change its parameters after a save and reload:
+// the generator's name (gate_ring, figure_eight, slalom, wall_corridor) and its parameters in the generator's own order (count, radius | count, radius | count,
+// spacing | segments, width). A plain group has none.
+struct SceneGeneratorRef {
+    std::string name{};
+    std::vector<std::pair<std::string, double>> params{};
+};
+
+// A group (scene v7): members that move as one. A group OWNS its members: each is an ordinary asset block whose `pose` is RELATIVE to the group's. A member's world name
+// is "<group>/<member>". Compose flattens groups into plain assets (the world holds none).
+struct SceneGroup {
+    std::string name{};
+    std::string source{};       // the library group id it was placed from; informational
+    std::string source_hash{};  // that entry's hash then; informational
+    SdfPose pose{};             // the group's own placement: uniform positive scale
+    std::optional<SceneGeneratorRef> generator{};
+    std::vector<SceneAsset> members{};
+    std::vector<SceneSpawn> spawns{};
+};
+
+// A saved camera (scene v7 `views:`): a pose, a vertical field of view in radians, and optionally the vehicle it follows with an offset in that vehicle's DESIGN frame.
+// Compose does not read views; the answer returns them.
+struct SceneViewFollow {
+    std::string vehicle{};
+    SdfPose offset{};  // position and orientation; scale 1
+};
+struct SceneView {
+    std::string name{};
+    SdfPose pose{};  // position and orientation; scale 1
+    float fov_y = 1.0f;  // radians, in (0, pi)
+    std::optional<SceneViewFollow> follow{};
 };
 
 // A vehicle: a model by name, and its start state in the model's DESIGN frame
@@ -191,6 +239,9 @@ struct SceneDesc {
     SceneSpare spare{};
     // The airflow regions (N5b), in file order. compose() does not read them.
     std::vector<SceneAirflowRegion> airflow{};
+    // Scene v7 (each written only when non-empty): the groups, in file order (compose joins top-level assets first, then groups), and the saved cameras.
+    std::vector<SceneGroup> groups{};
+    std::vector<SceneView> views{};
 };
 
 // The one validator (SCN-003). invalid_argument naming the first violation:
