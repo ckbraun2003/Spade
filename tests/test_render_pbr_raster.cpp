@@ -6,6 +6,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -461,4 +464,129 @@ TEST(RenderPbrRaster, MB13TheCameraSensorShadesAPbrMaterialWithTheSameFunction) 
         ++checked;
     }
     EXPECT_GE(checked, 4);
+}
+
+namespace {
+
+// An environment variable set and non-empty (MSVC's getenv is the 4996 warning /W4 /WX refuses: the pragma, as test_render_pattern_aa.cpp).
+[[nodiscard]] bool env_set(const char* name) {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+    const char* v = std::getenv(name);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    return v != nullptr && v[0] != '\0';
+}
+
+[[nodiscard]] std::vector<uint8_t> draw_n(const RenderScene& scene, const Camera& cam, uint32_t side) {
+    std::vector<uint8_t> px(static_cast<size_t>(side) * side * 4u, 0u);
+    spade::render::RenderTarget target{.pixels = std::span<uint8_t>(px), .width = side, .height = side, .stride = side * 4u};
+    RenderOptions o;
+    o.overlays = false;
+    o.shadows = false;
+    o.horizon_blend_strength = 0.0f;
+    const auto r = spade::render::render(scene, cam, o, target);
+    EXPECT_TRUE(r.has_value()) << (r ? "" : r.error().context);
+    return px;
+}
+
+struct AliasNumbers {
+    double mean_err = 0.0;   // mean |1x luma - 4x4 box luma| over the sphere's pixels
+    double share_16 = 0.0;   // share of those pixels off by 16 levels or more
+    double worst = 0.0;      // the largest error
+    int pixels = 0;
+};
+
+// The 1x frame against the 4x4 supersample of the same view (render at 4x the side, box-average 4 x 4), over the pixels whose 4x4 block lies wholly on the sphere (the silhouette's coverage is not the highlight's).
+[[nodiscard]] AliasNumbers alias_of(const RenderScene& scene, const Camera& cam, uint32_t side) {
+    const auto one = draw_n(scene, cam, side);
+    const auto big = draw_n(scene, cam, side * 4u);
+    const auto luma = [](const std::vector<uint8_t>& f, uint32_t w, uint32_t x, uint32_t y) {
+        const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+        return 0.2126 * f[i + 2] + 0.7152 * f[i + 1] + 0.0722 * f[i];
+    };
+    AliasNumbers out;
+    const uint32_t w1 = side, w4 = side * 4u;
+    for (uint32_t y = 0; y < side; ++y) {
+        for (uint32_t x = 0; x < side; ++x) {
+            bool all_sphere = true;
+            double sum = 0.0;
+            for (uint32_t dy = 0; dy < 4; ++dy) {
+                for (uint32_t dx = 0; dx < 4; ++dx) {
+                    const size_t i = (static_cast<size_t>(y * 4u + dy) * w4 + (x * 4u + dx)) * 4u;
+                    if (big[i] == 0 && big[i + 1] == 0 && big[i + 2] == 0) all_sphere = false;  // the black sky
+                    sum += luma(big, w4, x * 4u + dx, y * 4u + dy);
+                }
+            }
+            if (!all_sphere) continue;
+            const double err = std::abs(luma(one, w1, x, y) - sum / 16.0);
+            out.mean_err += err;
+            out.worst = std::max(out.worst, err);
+            if (err >= 16.0) out.share_16 += 1.0;
+            ++out.pixels;
+        }
+    }
+    if (out.pixels > 0) {
+        out.mean_err /= out.pixels;
+        out.share_16 /= out.pixels;
+    }
+    return out;
+}
+
+[[nodiscard]] RenderScene shiny_sphere_scene(float roughness, bool pbr, const glm::vec3& toward_sun = glm::vec3(0.5f, 0.4f, 0.8f)) {
+    Material m{glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), 0u};
+    if (pbr) m.pbr = PbrParams{0.0f, roughness};
+    RenderScene scene = base_scene(m, toward_sun);
+    add_uv_sphere(scene, 64, 32);
+    return scene;
+}
+
+}  // namespace
+
+// MB11 -- highlight aliasing, MEASURED (Test/Docs set the literal from this). A per-pixel lobe is point-sampled once a pixel; the tighter the lobe the more it shimmers. The sphere at 64 px against its 4x4
+// supersample, for roughness 0.04 (the floor), 0.1, 0.3 and 1.0, and the same sphere without pbr (Gouraud) as the baseline. SPADE_PBR_ALIAS=1 prints the numbers; the assertions are the limits this tree
+// measured, with their margin named in the comment beside each.
+TEST(RenderPbrRaster, MB11MeasureTheHighlightsAliasingAgainstA4x4Supersample) {
+    const bool print = env_set("SPADE_PBR_ALIAS");
+    const Camera cam = camera_at(glm::vec3(0.0f, 0.0f, 2.6f));
+    constexpr uint32_t kS = 64;
+    // three suns, so the highlight lands in three places on the sphere (the centre, off to the upper right, near the rim)
+    for (const glm::vec3 sun : {glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.5f, 0.4f, 0.8f), glm::vec3(0.9f, 0.2f, 0.4f)}) {
+        const AliasNumbers base = alias_of(shiny_sphere_scene(1.0f, false, sun), cam, kS);
+        if (print) std::printf("PBR alias sun (%.1f %.1f %.1f) gouraud baseline: pixels %d mean %.2f share16 %.4f worst %.1f\n", sun.x, sun.y, sun.z, base.pixels, base.mean_err, base.share_16, base.worst);
+        for (const float r : {0.04f, 0.1f, 0.3f, 1.0f}) {
+            const AliasNumbers a = alias_of(shiny_sphere_scene(r, true, sun), cam, kS);
+            if (print) std::printf("PBR alias sun (%.1f %.1f %.1f) roughness %.2f: pixels %d mean %.2f share16 %.4f worst %.1f\n", sun.x, sun.y, sun.z, r, a.pixels, a.mean_err, a.share_16, a.worst);
+            EXPECT_GT(a.pixels, 1000);
+            // measured on this tree (release, 64 px sphere, 3 suns x 4 roughnesses): mean error at most 0.33 levels, no pixel off by 16 or more, worst 11.9 (roughness 0.04, sun 0.5 0.4 0.8); Gouraud baseline worst 3.7.
+            // The limits are twice the measured worst, placeholders for Test/Docs to set.
+            EXPECT_LT(a.mean_err, 0.7);
+            EXPECT_EQ(a.share_16, 0.0);
+            EXPECT_LT(a.worst, 24.0);
+        }
+    }
+}
+
+// MB12 -- the cost, NAMED. The same 512 px sphere frame with and without pbr, median of 5 renders each; SPADE_PBR_COST=1 prints both and the ratio. Nothing is asserted (a wall-clock limit is a flaky test);
+// the number goes in the status record with the machine.
+TEST(RenderPbrRaster, MB12NameThePerPixelCostOfPbrAgainstGouraud) {
+    if (!env_set("SPADE_PBR_COST")) GTEST_SKIP() << "set SPADE_PBR_COST=1 to print the cost";
+    const Camera cam = camera_at(glm::vec3(0.0f, 0.0f, 3.0f));
+    const auto median_ms = [&](const RenderScene& scene) {
+        std::vector<double> t;
+        for (int i = 0; i < 5; ++i) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto f = draw_n(scene, cam, 512);
+            const auto t1 = std::chrono::steady_clock::now();
+            (void)f;
+            t.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+        }
+        std::sort(t.begin(), t.end());
+        return t[2];
+    };
+    const double plain = median_ms(shiny_sphere_scene(0.3f, false)), pbr = median_ms(shiny_sphere_scene(0.3f, true));
+    std::printf("PBR cost: gouraud %.2f ms, pbr %.2f ms, ratio %.2f\n", plain, pbr, pbr / plain);
 }
