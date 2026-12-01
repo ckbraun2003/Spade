@@ -834,14 +834,14 @@ float num(const Json& v) { return v.get<float>(); }
 
 // E16: the minor is 2 on every response, the format is still spade.library/1.
 TEST(LibraryC, TheVersionIsFormat1Minor2) {
-    const Exchange ex = run(Json(), "hash_text", Json{{"text", "abc"}});
+    const Exchange ex = run(bounds_open(), "hash_text", Json{{"text", "abc"}});
     ASSERT_EQ(ex.rc, 0) << ex.response.dump(2);
     EXPECT_EQ(ex.response.at("format"), "spade.library/1");
     EXPECT_EQ(ex.response.at("minor"), 2);
     const Exchange refused = run(Json(), "no_such_op", Json::object());
     EXPECT_EQ(refused.response.at("minor"), 2) << "a refusal carries it too";
     // a request that names the format still works, with or without a minor
-    const Exchange named = run(Json(), "hash_text", Json{{"format", "spade.library/1"}, {"text", "abc"}});
+    const Exchange named = run(bounds_open(), "hash_text", Json{{"format", "spade.library/1"}, {"text", "abc"}});
     ASSERT_EQ(named.rc, 0) << named.response.dump(2);
     EXPECT_EQ(named.response.at("result"), ex.response.at("result")) << "the old ops' result is what it was";
 }
@@ -1020,7 +1020,7 @@ TEST(LibraryC, TheBoundsGoldensExist) {
 }
 
 // C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).
-TEST(LibraryC, EveryResponseCarriesTheMinorOne) {
+TEST(LibraryC, EveryResponseCarriesTheMinorTwo) {
     for (const fs::path& file : golden_files()) {
         EXPECT_EQ(load_golden(file).at("response").at("minor"), 2) << file.filename().string();
     }

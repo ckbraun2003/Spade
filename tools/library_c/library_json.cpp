@@ -18,6 +18,7 @@
 #include "scene/library_place.hpp"
 #include "scene/library_query.hpp"
 #include "scene/library_set.hpp"
+#include "scene/bounds.hpp"
 #include "scene/compose.hpp"
 #include "scene/library_validate.hpp"
 #include "scene/model_file.hpp"
@@ -586,6 +587,62 @@ Answer op_compose(const Json& req) {
     return ok_answer("compose", std::move(result));
 }
 
+// The request field a generator refusal is about: "gate_ring" is not one of ... -> generator.name; wrong parameter names -> generator.params; "<generator> <parameter>: ..." -> that
+// parameter.
+std::string generator_field(const std::string& message) {
+    if (message.find("is not one of") != std::string::npos) return "generator.name";
+    if (message.find("in that order") != std::string::npos) return "generator.params";
+    const std::size_t colon = message.find(": ");
+    if (colon == std::string::npos) return "generator";
+    const std::size_t space = message.rfind(' ', colon);
+    const std::string word = message.substr(space == std::string::npos ? 0 : space + 1, colon - (space == std::string::npos ? 0 : space + 1));
+    for (const char* parameter : {"count", "radius", "spacing", "segments", "width"}) {
+        if (word == parameter) return "generator.params." + word;
+    }
+    return "generator";
+}
+
+// bounds: the axis-aligned box of an entry, in the entry's own frame (metres, from the entry origin), asked for by `entry` (a library id) or by `generator` ({name, params}, a
+// generated group before it is placed): exactly one, one per call. `params` is an object, so it is unordered: the library takes it in the key order (count before radius, count
+// before spacing, segments before width), which is every generator's own. No box is an answer, not a refusal: `min` and `max` null and a warning (`no_bounds`; `bounds_partial` when
+// a group's box leaves members out).
+Answer op_bounds(const Library& lib, const Json& req) {
+    only_keys(req, {"entry", "generator"}, "", true);
+    const Json* entry = member(req, "entry");
+    const Json* generator = member(req, "generator");
+    if (entry != nullptr && generator != nullptr) refuse("invalid_request", "give exactly one of `entry` and `generator`, not both", "generator");
+    if (entry == nullptr && generator == nullptr) refuse("invalid_request", "give exactly one of `entry` and `generator`", "entry");
+
+    sc::LibraryResult<sc::BoundsAnswer> answer = std::unexpected(sc::LibraryRefusal{});
+    if (entry != nullptr) {
+        answer = sc::entry_bounds(lib.set, as_string(*entry, "entry"));
+    } else {
+        if (!generator->is_object()) refuse("invalid_request", "'generator' must be {name, params}", "generator");
+        only_keys(*generator, {"name", "params"}, "generator", false);
+        sc::SceneGeneratorRef ref;
+        ref.name = as_string(need(*generator, "name", "generator"), "generator.name");
+        const Json& params = need(*generator, "params", "generator");
+        if (!params.is_object()) refuse("invalid_request", "'generator.params' must be an object of numbers", "generator.params");
+        for (auto it = params.begin(); it != params.end(); ++it) {
+            if (!it.value().is_number()) refuse("invalid_request", "'generator.params." + it.key() + "' must be a number", "generator.params." + it.key());
+            ref.params.emplace_back(it.key(), it.value().get<double>());
+        }
+        answer = sc::generated_bounds(lib.set, ref);
+    }
+    if (!answer) {
+        sc::LibraryRefusal r = answer.error();
+        if (r.code == "invalid_generator" && r.field.empty()) r.field = generator_field(r.message);
+        return refused_answer("bounds", r);
+    }
+    Json result{{"min", nullptr}, {"max", nullptr}};
+    if (answer->box) {
+        const spade::Aabb& b = *answer->box;
+        result["min"] = Json::array({b.min.x, b.min.y, b.min.z});
+        result["max"] = Json::array({b.max.x, b.max.y, b.max.z});
+    }
+    return ok_answer("bounds", std::move(result), answer->warnings);
+}
+
 // mesh_file_info: a file by absolute `path`, or by the `id` of an entry that has one; `unit` names the unit of an STL or OBJ file, which declares none.
 Answer op_mesh_file_info(const Library& lib, const Json& req) {
     only_keys(req, {"path", "id", "unit"}, "", true);
@@ -687,7 +744,7 @@ Answer op_compile(const Library& lib, const Json& req) {
 
 // Ops the contract names and this build does not answer yet ([shape]), and ops it does not name.
 bool is_known_op(std::string_view op) {
-    for (std::string_view s : {"list", "find", "resolve", "hash_text", "validate", "compose_placement", "compose", "mesh_file_info", "reload", "create_root",
+    for (std::string_view s : {"list", "find", "resolve", "hash_text", "validate", "compose_placement", "compose", "bounds", "mesh_file_info", "reload", "create_root",
                                "add_entry", "update_entry", "remove_entry", "compile", "evaluate"}) {
         if (op == s) return true;
     }
@@ -755,6 +812,7 @@ Answer call_library(const Library& lib, std::string_view op, std::string_view re
         if (op == "validate") return op_validate(req);
         if (op == "compose_placement") return op_compose_placement(req);
         if (op == "compose") return op_compose(req);
+        if (op == "bounds") return op_bounds(lib, req);
         if (op == "mesh_file_info") return op_mesh_file_info(lib, req);
         if (op == "compile") return op_compile(lib, req);
         return refused_answer(op, refusal("not_implemented", "'" + std::string(op) + "' is not built in this version"));

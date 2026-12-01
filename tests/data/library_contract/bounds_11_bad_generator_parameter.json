@@ -1,0 +1,42 @@
+{
+ "description": "a bad parameter is the generator's own refusal, by its field",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 1,
+ "request": {
+  "generator": {
+   "name": "gate_ring",
+   "params": {
+    "count": 8,
+    "radius": 0.5
+   }
+  }
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": false,
+  "op": "bounds",
+  "refusal": {
+   "code": "invalid_generator",
+   "field": "generator.params.radius",
+   "id": null,
+   "issues": [],
+   "message": "ring radius: the gates would overlap: 8 gates on 0.500000 m are 0.382683 m apart, at least 2.200000 m is needed",
+   "path": null,
+   "root": null,
+   "severity": "error"
+  }
+ }
+}

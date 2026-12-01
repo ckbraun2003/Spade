@@ -1,0 +1,36 @@
+{
+ "description": "a world entry has no placing box: invalid_entry",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 1,
+ "request": {
+  "entry": "default:world.open_field"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": false,
+  "op": "bounds",
+  "refusal": {
+   "code": "invalid_entry",
+   "field": null,
+   "id": "default:world.open_field",
+   "issues": [],
+   "message": "'default:world.open_field' is a world entry: a world is not placed, so it has no placing box",
+   "path": null,
+   "root": "default",
+   "severity": "error"
+  }
+ }
+}

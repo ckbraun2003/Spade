@@ -1,0 +1,39 @@
+{
+ "description": "a group of two slabs that only translate: the union",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "bounds:group.stack"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    5.000030517578125,
+    1.500030517578125,
+    2.000030517578125
+   ],
+   "min": [
+    -1.000030517578125,
+    -0.500030517578125,
+    -2.000030517578125
+   ]
+  },
+  "warnings": []
+ }
+}
