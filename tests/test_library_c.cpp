@@ -6,7 +6,7 @@
 //                                             and may change); `$FIXTURES` is this folder, so the files carry no machine's path
 //   LibraryC.TheGoldenFilesCoverTheSlice      every op the slice answers has a golden, and so does each refusal code it can raise
 //   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.2", the format and the minor every response carries
-//   LibraryC.TheMaterialGoldensExist          MK3, MK4, MK5: compose_14 (a pbr material and a carbon one over gate.world.yaml: the composed world_yaml is byte-checked in the golden),
+//   LibraryC.TheMaterialGoldensExist          MK3, MK4, MK5: compose_14 and compose_15 (a scene's bad pbr: scene_invalid with the whole key path as its field) (a pbr material and a carbon one over gate.world.yaml: the composed world_yaml is byte-checked in the golden),
 //                                             validate_07/08/09 (a world's bad metallic and bad roughness, an object's missing key), replayed by EveryGoldenExchangeReplays
 //   LibraryC.NoAnswerCarriesAMaterialRow      MK5: after a compose that carries pbr and carbon the format is spade.library/1, minor 2, the result keys are the ones of every compose, and
 //                                             no key anywhere in the answer is a material, a pbr or a pattern
@@ -1118,6 +1118,10 @@ TEST(LibraryC, TheMaterialGoldensExist) {
         {"compose_14_pbr_and_carbon_materials.json",
          "a scene whose materials carry a pbr and a carbon pattern composes: world_yaml is the composed world at version 6 with both keys written, the manifest is the same shape as ever (no material row)",
          "compose", compose_request(sc::scene_to_yaml(materials_scene()).value())},
+        {"compose_15_scene_bad_pbr.json",
+         "a scene whose material's pbr is out of range is refused as scene_invalid, and the refusal's field is the material's whole key path (without the leading scene.), not just materials[0]",
+         "compose",
+         compose_request(replace_all(sc::scene_to_yaml(materials_scene()).value(), "pbr: {metallic: 0.75, roughness: 0.125}", "pbr: {metallic: 1.5, roughness: 0.125}"))},
         {"validate_07_world_bad_metallic.json", "a world whose material's pbr.metallic is out of range is an answered result: one issue whose path names the material and the key, with its line and column", "validate",
          Json{{"as", "world"}, {"text", world_text_with_pbr("{metallic: 1.5, roughness: 0.25}")}}},
         {"validate_08_world_bad_roughness.json", "a world whose material's pbr.roughness is under the 0.04 floor: one issue naming the material and the key", "validate",
