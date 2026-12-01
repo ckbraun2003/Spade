@@ -12,7 +12,7 @@
 // carries many, and the version 2 part blocks' validator will add them without
 // changing it.
 //
-// `as` is one of: "model", "object", "world", "part.motor", "part.prop", "part.esc",
+// `as` is one of: "model", "object", "group", "world", "part.motor", "part.prop", "part.esc",
 // "part.battery", "index" (a version 1 or 2 library.yaml's text; a version 3 root is
 // read from disk by open_libraries()). "drone" is not built yet (not_implemented).
 // A model with mesh parts reads its sidecars from `base_dir` (an absolute folder);

@@ -90,7 +90,7 @@ struct SetEntry {
     std::string id{};        // "<root>:<local_id>"
     std::string root{};
     std::string local_id{};  // "part.motor.fpv_2306", "drone.x500", "world.gate_corridor"
-    // model, object, part, drone, world, mesh, or opaque (an entry with `type`).
+    // model, object, group, part, drone, world, mesh, or opaque (an entry with `type`).
     std::string kind{};
     std::string part_kind{};  // motor, prop, esc, battery, frame, payload for a part; else empty
     std::string type{};       // an opaque entry's declared type; else empty

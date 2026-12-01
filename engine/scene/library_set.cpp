@@ -666,7 +666,7 @@ void read_entry(RootData& r, Issues& issues, const fs::path& index_path, const Y
         const std::size_t d2 = id.find('.', d1 + 1);
         second = id.substr(d1 + 1, d2 == std::string::npos ? std::string::npos : d2 - d1 - 1);
     }
-    static const std::set<std::string> spade_kinds = {"model", "object", "part", "drone", "world", "mesh"};
+    static const std::set<std::string> spade_kinds = {"model", "object", "group", "part", "drone", "world", "mesh"};
     const YAML::Node typen = get("type");
     if (typen) {
         if (!scalar(typen, s.type) || s.type.empty()) {
@@ -680,7 +680,7 @@ void read_entry(RootData& r, Issues& issues, const fs::path& index_path, const Y
         }
     } else if (!first.empty()) {
         if (spade_kinds.count(first) == 0) {
-            er.bad("id", "the id's first segment is the kind: model, object, part, drone, world or mesh (or give a 'type')");
+            er.bad("id", "the id's first segment is the kind: model, object, group, part, drone, world or mesh (or give a 'type')");
         } else {
             s.kind = first;
             if (first == "part") {
@@ -719,6 +719,8 @@ void read_entry(RootData& r, Issues& issues, const fs::path& index_path, const Y
             ok = ends_with(name, ".model.yaml");
         } else if (s.kind == "object") {
             ok = ends_with(name, ".object.yaml");
+        } else if (s.kind == "group") {
+            ok = ends_with(name, ".group.yaml");
         } else if (s.kind == "part" && !s.part_kind.empty()) {
             ok = ends_with(name, "." + s.part_kind + ".yaml");
         } else if (s.kind == "world") {

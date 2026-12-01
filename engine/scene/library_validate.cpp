@@ -7,6 +7,7 @@
 #include <charconv>
 #include <string>
 
+#include "scene/group_file.hpp"
 #include "scene/library.hpp"
 #include "scene/model_file.hpp"
 #include "scene/object_file.hpp"
@@ -98,6 +99,9 @@ LibraryResult<ValidationResult> validate_text(std::string_view text, const Valid
     if (as == "object") {
         return of(object_from_yaml(text));
     }
+    if (as == "group") {
+        return of(group_from_yaml(text));
+    }
     if (as == "world") {
         return of(world_from_yaml(text));
     }
@@ -120,7 +124,7 @@ LibraryResult<ValidationResult> validate_text(std::string_view text, const Valid
         return std::unexpected(refuse("not_implemented", "validating a drone entry is not built yet", "as"));
     }
     return std::unexpected(refuse("invalid_request",
-                                  "'as' is one of model, object, world, part.motor, part.prop, part.esc, part.battery, "
+                                  "'as' is one of model, object, group, world, part.motor, part.prop, part.esc, part.battery, "
                                   "index (drone is not built yet); got '" + as + "'",
                                   "as"));
 }
