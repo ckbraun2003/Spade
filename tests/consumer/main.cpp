@@ -49,6 +49,7 @@
 #include "analysis/run.hpp"
 #include "core/build_identity.hpp"
 #include "editing/gizmo.hpp"
+#include "editing/keymap_reader.hpp"
 #include "render/scene.hpp"
 #include "render_parts/render_parts.hpp"
 #include "scene/compose.hpp"
@@ -363,6 +364,23 @@ int main() {
         }
     }
     std::printf("spade::editing OK: editing/ headers are installed\n");
+
+    // spade::editing_reader, installed: the keymap's one compiled piece reads a JSON keymap through yaml-cpp (the closure
+    // spadeConfig.cmake.in wires) and the module's own validator accepts what it read.
+    {
+        const spade::Result<spade::editing::keymap::Value> tree = spade::editing::keymap::read_text(
+            R"({"keymap_version": 1, "name": "smoke", "contexts": {"world": {"tool_move": ["W"]}}})");
+        bool ok = false;
+        if (tree) {
+            const spade::Result<spade::editing::keymap::Keymap> keymap = spade::editing::keymap::load(*tree);
+            ok = keymap && keymap->find(spade::editing::keymap::Context::world, "tool_move") != nullptr;
+        }
+        if (!ok) {
+            std::fprintf(stderr, "spade::editing_reader did not read a keymap through the installed library\n");
+            return 1;
+        }
+    }
+    std::printf("spade::editing_reader OK: a keymap read through the installed reader\n");
 
     // spade::mesh_import, installed. Reading a glTF pulls the reader's objects
     // out of the installed spade_mesh_import archive (linking alone pulls

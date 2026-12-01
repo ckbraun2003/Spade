@@ -211,6 +211,10 @@ set_property(TARGET spade::core APPEND PROPERTY INTERFACE_LINK_LIBRARIES glm::gl
 # example that calls the loader and proves this closure end to end.
 set_property(TARGET spade::world APPEND PROPERTY INTERFACE_LINK_LIBRARIES yaml-cpp::yaml-cpp)
 
+# The same closure for spade::editing_reader (editing/keymap_reader.hpp's read_text() parses through yaml-cpp's compiled archive): a consumer that links
+# it gets yaml-cpp::yaml-cpp on its final link line. spade::editing alone stays header-only and needs nothing.
+set_property(TARGET spade::editing_reader APPEND PROPERTY INTERFACE_LINK_LIBRARIES yaml-cpp::yaml-cpp)
+
 # NO COMPONENTS: spade is ALL-OR-NOTHING BY DESIGN, documented here rather than
 # left implicit. find_package(spade) always defines every spade::* target
 # (spadeTargets.cmake, included above, is one export set with no per-module
