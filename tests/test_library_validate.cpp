@@ -13,6 +13,9 @@
 
 #include "scene/library_set.hpp"
 #include "scene/library_validate.hpp"
+#include "scene/object_file.hpp"
+#include "world/builder.hpp"
+#include "world/world_file.hpp"
 
 namespace {
 
@@ -152,6 +155,77 @@ TEST(LibraryValidate, MalformedRequestsAreRefusedByName) {
     const auto drone = validate("drone", "x");
     ASSERT_FALSE(drone.has_value());
     EXPECT_EQ(drone.error().code, "not_implemented");
+}
+
+// MK4 (a): a world or an object whose material has a bad pbr is an ANSWER (valid false), one issue, whose `path` is the material and the key and whose line and column are set.
+std::string world_text_with_pbr(const std::string& pbr_flow) {
+    spade::Capacities caps;
+    caps.bodies = 2;
+    caps.force_elements = 4;
+    caps.sensors = 2;
+    caps.contacts = 1;
+    spade::MaterialDesc paint;
+    paint.name = "paint";
+    paint.pbr = spade::PbrDesc{0.5f, 0.25f};
+    spade::WorldBuilder b;
+    b.name("w").capacities(caps).plane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f).material(paint);
+    const std::string text = spade::world_to_yaml(b.build().value()).value();
+    const std::string good = "pbr: {metallic: 0.5, roughness: 0.25}";
+    const std::size_t at = text.find(good);
+    EXPECT_NE(at, std::string::npos) << text;
+    return text.substr(0, at) + "pbr: " + pbr_flow + text.substr(at + good.size());
+}
+
+std::string object_text_with_pbr(const std::string& pbr_flow) {
+    sc::ObjectFile file;
+    file.object.name = "ball";
+    spade::SdfNode n{};
+    n.kind = static_cast<uint32_t>(spade::SdfPrim::sphere);
+    n.params = glm::vec4(0.5f, 0.0f, 0.0f, 0.0f);
+    file.object.collider.transforms.push_back(spade::SdfTransform{});
+    file.object.collider.nodes.push_back(n);
+    file.object.collider_materials = {"paint"};
+    file.object.visual = {"props/ball", "paint"};
+    spade::MaterialDesc paint;
+    paint.name = "paint";
+    paint.pbr = spade::PbrDesc{0.5f, 0.25f};
+    file.materials = {paint};
+    const std::string text = sc::object_to_yaml(file).value();
+    const std::string good = "pbr: {metallic: 0.5, roughness: 0.25}";
+    const std::size_t at = text.find(good);
+    EXPECT_NE(at, std::string::npos) << text;
+    return text.substr(0, at) + "pbr: " + pbr_flow + text.substr(at + good.size());
+}
+
+TEST(LibraryValidate, ABadPbrNamesTheMaterialAndTheKeyWithItsPosition) {
+    struct Case {
+        const char* as;
+        std::string text;
+        std::string path;
+    };
+    const std::string w = "world.materials[0] ('paint').pbr.";
+    const std::string o = "materials[0] ('paint').pbr.";
+    const Case cases[] = {
+        {"world", world_text_with_pbr("{metallic: 1.5, roughness: 0.25}"), w + "metallic"},
+        {"world", world_text_with_pbr("{metallic: 0.5, roughness: 0.01}"), w + "roughness"},
+        {"world", world_text_with_pbr("{metallic: 0.5}"), w + "roughness"},
+        {"world", world_text_with_pbr("{metallic: 0.5, roughness: 0.25, shine: 1}"), w + "shine"},
+        {"object", object_text_with_pbr("{metallic: -1, roughness: 0.25}"), o + "metallic"},
+        {"object", object_text_with_pbr("{roughness: 0.25}"), o + "metallic"},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.path);
+        const auto r = validate(c.as, c.text);
+        ASSERT_TRUE(r.has_value()) << r.error().message;
+        EXPECT_FALSE(r->valid) << "a bad pbr is not valid";
+        ASSERT_EQ(r->issues.size(), 1u);
+        EXPECT_EQ(r->issues[0].path, c.path) << r->issues[0].message;
+        EXPECT_TRUE(r->issues[0].line.has_value()) << r->issues[0].message;
+        EXPECT_TRUE(r->issues[0].column.has_value()) << r->issues[0].message;
+    }
+    // and a good pbr is valid, with no issue
+    EXPECT_TRUE(validate("world", world_text_with_pbr("{metallic: 0, roughness: 0.04}"))->valid);
+    EXPECT_TRUE(validate("object", object_text_with_pbr("{metallic: 1, roughness: 1}"))->valid);
 }
 
 }  // namespace

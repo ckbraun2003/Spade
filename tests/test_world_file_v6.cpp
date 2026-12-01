@@ -406,10 +406,23 @@ TEST(WorldFileV6, APbrMaterialChangesNothingButTheMaterial) {
     const auto hash = [](const WorldDesc& w) { return spade::scene::world_hash(w).value(); };
     EXPECT_NE(hash(plain), hash(shiny)) << "the hash covers the canonical text, pbr included, by design";
     EXPECT_NE(hash(plain), hash(woven));
-    EXPECT_EQ(plain.sdf.nodes.size(), shiny.sdf.nodes.size());
-    for (std::size_t i = 0; i < plain.sdf.nodes.size(); ++i) {
-        EXPECT_EQ(plain.sdf.nodes[i].params, shiny.sdf.nodes[i].params);
-        EXPECT_EQ(plain.sdf.nodes[i].kind, woven.sdf.nodes[i].kind);
+    // the collider of the world read back from its own file (a copy of itself would prove nothing): the same nodes, transforms and node materials with and without pbr or carbon
+    for (const WorldDesc* with : {&shiny, &woven}) {
+        const spade::Result<WorldDesc> reloaded = spade::world_from_yaml(yaml_ok(*with));
+        ASSERT_TRUE(reloaded.has_value()) << reloaded.error().context;
+        ASSERT_EQ(reloaded->sdf.nodes.size(), plain.sdf.nodes.size());
+        for (std::size_t i = 0; i < plain.sdf.nodes.size(); ++i) {
+            EXPECT_EQ(reloaded->sdf.nodes[i].kind, plain.sdf.nodes[i].kind) << i;
+            EXPECT_EQ(reloaded->sdf.nodes[i].op, plain.sdf.nodes[i].op) << i;
+            EXPECT_EQ(reloaded->sdf.nodes[i].transform, plain.sdf.nodes[i].transform) << i;
+            EXPECT_EQ(reloaded->sdf.nodes[i].params, plain.sdf.nodes[i].params) << i;
+        }
+        EXPECT_EQ(reloaded->sdf.node_materials, plain.sdf.node_materials);
+        ASSERT_EQ(reloaded->sdf.transforms.size(), plain.sdf.transforms.size());
+        for (std::size_t i = 0; i < plain.sdf.transforms.size(); ++i) {
+            EXPECT_EQ(reloaded->sdf.transforms[i].world_to_local, plain.sdf.transforms[i].world_to_local) << i;
+            EXPECT_EQ(reloaded->sdf.transforms[i].scale, plain.sdf.transforms[i].scale) << i;
+        }
     }
 
     constexpr uint64_t kDtNs = 2'000'000;

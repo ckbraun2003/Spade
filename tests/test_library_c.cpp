@@ -6,6 +6,10 @@
 //                                             and may change); `$FIXTURES` is this folder, so the files carry no machine's path
 //   LibraryC.TheGoldenFilesCoverTheSlice      every op the slice answers has a golden, and so does each refusal code it can raise
 //   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.2", the format and the minor every response carries
+//   LibraryC.TheMaterialGoldensExist          MK3, MK4, MK5: compose_14 (a pbr material and a carbon one over gate.world.yaml: the composed world_yaml is byte-checked in the golden),
+//                                             validate_07/08/09 (a world's bad metallic and bad roughness, an object's missing key), replayed by EveryGoldenExchangeReplays
+//   LibraryC.NoAnswerCarriesAMaterialRow      MK5: after a compose that carries pbr and carbon the format is spade.library/1, minor 2, the result keys are the ones of every compose, and
+//                                             no key anywhere in the answer is a material, a pbr or a pattern
 //   LibraryC.MisuseAnswersTwo                 a null handle, op or request answers 2, with the refusal when there is somewhere to put it
 //   LibraryC.AResponseIsFreedWithTheLibrarysFree   free(nullptr) and close(nullptr) are fine
 //   LibraryC.ReadsRunConcurrentlyOnOneHandle  four threads find the same entry and get the same answer
@@ -34,7 +38,9 @@
 #include "scene/compose.hpp"
 #include "scene/library_set.hpp"
 #include "scene/model_file.hpp"
+#include "scene/object_file.hpp"
 #include "scene/scene_file.hpp"
+#include "world/builder.hpp"
 #include "world/world_file.hpp"
 #include "unique_temp.hpp"
 
@@ -1037,3 +1043,136 @@ TEST(LibraryC, EveryResponseCarriesTheMinorTwo) {
 }
 
 }  // namespace
+
+// ---- realistic materials (MK3, MK4, MK5): the C side is a thin wrapper, so a material's keys travel inside the scene, world and object TEXTS and no JSON answer has a material row ----
+namespace {
+
+namespace sc = spade::scene;
+
+// A scene over gate.world.yaml with a pbr material and a carbon one (the palette gains both) and one asset.
+sc::SceneDesc materials_scene() {
+    const auto world = spade::load_world_file(scenes_dir() / "gate.world.yaml");
+    sc::SceneDesc s;
+    s.name = "materials";
+    s.world.file = "gate.world.yaml";
+    s.world.hash = sc::world_hash(*world).value();
+    spade::MaterialDesc paint;
+    paint.name = "paint";
+    paint.base_color = glm::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+    paint.pbr = spade::PbrDesc{0.75f, 0.125f};
+    spade::MaterialDesc weave;
+    weave.name = "weave";
+    weave.base_color = glm::vec4(0.0625f, 0.0625f, 0.0625f, 1.0f);
+    spade::SurfacePatternDesc carbon;
+    carbon.kind = spade::SurfacePatternKind::carbon;
+    carbon.colour_a = glm::vec3(0.0625f);
+    carbon.colour_b = glm::vec3(0.125f, 0.125f, 0.140625f);
+    carbon.scale_m = 0.25f;
+    weave.pattern = carbon;
+    weave.pbr = spade::PbrDesc{0.5f, 0.25f};
+    s.materials = {paint, weave};
+    s.assets.push_back(collider_only("block", {0.0f, 1.0f, 3.0f}));
+    return s;
+}
+
+Json default_root_open() { return Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}}; }
+
+std::string world_text_with_pbr(const std::string& flow) {
+    spade::Capacities caps;
+    caps.bodies = 2;
+    caps.force_elements = 4;
+    caps.sensors = 2;
+    caps.contacts = 1;
+    spade::MaterialDesc paint;
+    paint.name = "paint";
+    paint.pbr = spade::PbrDesc{0.5f, 0.25f};
+    spade::WorldBuilder b;
+    b.name("w").capacities(caps).plane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f).material(paint);
+    const std::string text = spade::world_to_yaml(b.build().value()).value();
+    const std::string good = "pbr: {metallic: 0.5, roughness: 0.25}";
+    return replace_all(text, good, "pbr: " + flow);
+}
+
+std::string object_text_with_pbr(const std::string& flow) {
+    sc::ObjectFile file;
+    file.object = collider_only("ball", {0.0f, 0.5f, 0.0f});
+    file.object.collider_materials = {"paint"};
+    file.object.visual = {"props/ball", "paint"};
+    spade::MaterialDesc paint;
+    paint.name = "paint";
+    paint.pbr = spade::PbrDesc{0.5f, 0.25f};
+    file.materials = {paint};
+    return replace_all(sc::object_to_yaml(file).value(), "pbr: {metallic: 0.5, roughness: 0.25}", "pbr: " + flow);
+}
+
+}  // namespace
+
+TEST(LibraryC, TheMaterialGoldensExist) {
+    struct Golden {
+        const char* file;
+        const char* description;
+        std::string op;
+        Json request;
+    };
+    const Golden goldens[] = {
+        {"compose_14_pbr_and_carbon_materials.json",
+         "a scene whose materials carry a pbr and a carbon pattern composes: world_yaml is the composed world at version 6 with both keys written, the manifest is the same shape as ever (no material row)",
+         "compose", compose_request(sc::scene_to_yaml(materials_scene()).value())},
+        {"validate_07_world_bad_metallic.json", "a world whose material's pbr.metallic is out of range is an answered result: one issue whose path names the material and the key, with its line and column", "validate",
+         Json{{"as", "world"}, {"text", world_text_with_pbr("{metallic: 1.5, roughness: 0.25}")}}},
+        {"validate_08_world_bad_roughness.json", "a world whose material's pbr.roughness is under the 0.04 floor: one issue naming the material and the key", "validate",
+         Json{{"as", "world"}, {"text", world_text_with_pbr("{metallic: 0.5, roughness: 0.01}")}}},
+        {"validate_09_object_pbr_missing_key.json", "an object whose material's pbr lacks metallic: one issue naming the material and the missing key", "validate",
+         Json{{"as", "object"}, {"text", object_text_with_pbr("{roughness: 0.25}")}}},
+    };
+    for (const Golden& g : goldens) {
+        if (fs::exists(fixtures() / g.file)) continue;
+        const Exchange ex = run(default_root_open(), g.op, g.request);
+        Json golden = Json::object();
+        golden["description"] = g.description;
+        golden["open"] = default_root_open();
+        golden["op"] = g.op;
+        golden["request"] = g.request;
+        golden["rc"] = ex.rc;
+        golden["response"] = ex.response;
+        ADD_FAILURE() << g.file << " is missing; it should hold:\n<<<GOLDEN\n" << replace_all(golden.dump(1), generic(fixtures()), "$FIXTURES") << "\nGOLDEN>>>";
+    }
+}
+
+// MK5. A client built for minor 2 reads an answer that carries pbr and carbon: nothing in the JSON moved.
+TEST(LibraryC, NoAnswerCarriesAMaterialRow) {
+    const Exchange ex = run(default_root_open(), "compose", compose_request(sc::scene_to_yaml(materials_scene()).value()));
+    ASSERT_EQ(ex.rc, 0) << ex.response.dump(2);
+    EXPECT_EQ(ex.response.at("format"), "spade.library/1");
+    EXPECT_EQ(ex.response.at("minor"), 2);
+    EXPECT_EQ(std::string(spade_lib_version()), "spade.library/1.2");
+    const std::string world_yaml = ex.response.at("result").at("world_yaml").get<std::string>();
+    EXPECT_NE(world_yaml.find("world_version: 6"), std::string::npos);
+    EXPECT_NE(world_yaml.find("pbr: {metallic: 0.75, roughness: 0.125}"), std::string::npos);
+    EXPECT_NE(world_yaml.find("pattern: {kind: carbon,"), std::string::npos);
+    // the result's keys are the ones of every compose
+    const Exchange plain = run(default_root_open(), "compose", compose_request(scene_text("flat")));
+    ASSERT_EQ(plain.rc, 0) << plain.response.dump(2);
+    std::set<std::string> with_materials, without;
+    for (const auto& [key, value] : ex.response.at("result").items()) with_materials.insert(key);
+    for (const auto& [key, value] : plain.response.at("result").items()) without.insert(key);
+    EXPECT_EQ(with_materials, without);
+    // and no key anywhere is a material, a pbr or a pattern
+    std::vector<std::string> keys;
+    std::vector<const Json*> stack = {&ex.response};
+    while (!stack.empty()) {
+        const Json* j = stack.back();
+        stack.pop_back();
+        if (j->is_object()) {
+            for (const auto& [key, value] : j->items()) {
+                keys.push_back(key);
+                stack.push_back(&value);
+            }
+        } else if (j->is_array()) {
+            for (const Json& v : *j) stack.push_back(&v);
+        }
+    }
+    for (const char* banned : {"materials", "material", "pbr", "pattern", "metallic", "roughness"}) {
+        EXPECT_EQ(std::count(keys.begin(), keys.end(), std::string(banned)), 0) << "an answer key named " << banned;
+    }
+}
