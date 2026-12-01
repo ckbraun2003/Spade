@@ -160,12 +160,22 @@ struct Metrics {
     return m;
 }
 
-// The 15 views' numbers once for the gating tests (the 4 x 4 reference), shared so a debug run pays for them once.
-[[nodiscard]] const std::vector<Metrics>& gated_metrics() {
-    static const std::vector<Metrics> all = [] {
+// The gating tests' numbers (the 4 x 4 reference), each with the index of its view in kViews. A release run takes all 15 views; a debug run (an unoptimised render of 15 supersampled frames is over half of ctest's
+// 60 s) takes every third (indices 0, 3, 6, 9, 12), which still spans every height and the three pitches.
+struct GatedView {
+    size_t index;
+    Metrics metrics;
+};
+[[nodiscard]] const std::vector<GatedView>& gated_metrics() {
+    static const std::vector<GatedView> all = [] {
         const RenderScene scene = ground_scene();
-        std::vector<Metrics> out;
-        for (const View& v : kViews) out.push_back(measure_view(scene, v, 4u));
+        std::vector<GatedView> out;
+#if defined(NDEBUG)
+        constexpr size_t kStride = 1;
+#else
+        constexpr size_t kStride = 3;
+#endif
+        for (size_t i = 0; i < kViews.size(); i += kStride) out.push_back(GatedView{i, measure_view(scene, kViews[i], 4u)});
         return out;
     }();
     return all;
@@ -181,13 +191,13 @@ TEST(RenderGridAa, WG0NoViewIsWorseThanTheMeasuredBaseline) {
     };
     constexpr std::array<Row, 15> baseline = {{{1.957, 4.54, 1.176}, {1.763, 4.83, 1.230}, {0.373, 0.15, 0.554}, {3.848, 6.06, 3.410}, {5.914, 12.69, 4.470}, {3.072, 8.52, 1.861}, {3.333, 4.98, 2.758}, {4.935, 6.78, 4.362},
                                                {5.617, 8.27, 3.545}, {1.002, 0.56, 0.834}, {2.046, 0.33, 2.037}, {3.648, 2.43, 2.674}, {0.258, 0.56, 0.075}, {0.326, 0.00, 0.365}, {0.818, 0.00, 0.723}}};
-    const std::vector<Metrics>& got = gated_metrics();
-    ASSERT_EQ(got.size(), kViews.size());
-    for (size_t i = 0; i < kViews.size(); ++i) {
+    for (const GatedView& g : gated_metrics()) {
+        const size_t i = g.index;
+        const Metrics& got = g.metrics;
         const std::string name = "height " + std::to_string(kViews[i].height_m) + " m, pitch " + std::to_string(kViews[i].pitch_deg) + " deg";
-        EXPECT_LE(got[i].mae, baseline[i].mae + 0.0015) << name;
-        EXPECT_LE(got[i].off16_pct, baseline[i].off16_pct + 0.005) << name;
-        EXPECT_LE(got[i].shimmer, baseline[i].shimmer + 0.0015) << name;
+        EXPECT_LE(got.mae, baseline[i].mae + 0.0015) << name;
+        EXPECT_LE(got.off16_pct, baseline[i].off16_pct + 0.005) << name;
+        EXPECT_LE(got.shimmer, baseline[i].shimmer + 0.0015) << name;
     }
 }
 
@@ -195,17 +205,45 @@ TEST(RenderGridAa, WG0NoViewIsWorseThanTheMeasuredBaseline) {
 // or more 0.09%, its shimmer under a quarter-pixel yaw 0.86 levels. The thresholds are those numbers with a margin (about 30%): mean error at most 1.0 level, at most 0.15% of the pixels off by 16 levels or more (the
 // horizon's own edge row excluded: it is the ground's hard edge, 0.56% of a frame, not the grid's), shimmer at most 1.1 levels. Test/Docs sets the literals.
 TEST(RenderGridAa, WG1ToWG3EveryViewIsCloseToTheSupersampledReferenceAndSteadyUnderASubpixelYaw) {
-    const std::vector<Metrics>& got = gated_metrics();
-    ASSERT_EQ(got.size(), kViews.size());
-    for (size_t i = 0; i < kViews.size(); ++i) {
+    for (const GatedView& g : gated_metrics()) {
+        const size_t i = g.index;
+        const Metrics& got = g.metrics;
         const std::string name = "height " + std::to_string(kViews[i].height_m) + " m, pitch " + std::to_string(kViews[i].pitch_deg) + " deg";
-        // the grid is in the frame, except at 300 m and 10 degrees: every ground pixel there is over 460 m away, where the grid has faded to under half a level by design
+        // The grid is in the frame, except at 300 m and 10 degrees: every ground pixel there is over 460 m away, where the grid has faded to under half a level by design. There the check is the other way round: the gridded
+        // frame differs from the ungridded one by at most 1 level in any byte, so the fade is bounded, not assumed.
         if (!(kViews[i].height_m == 300.0f && kViews[i].pitch_deg == 10.0f)) {
-            EXPECT_GT(got[i].grid_px, 0u) << name << ": the grid is in the frame";
+            EXPECT_GT(got.grid_px, 0u) << name << ": the grid is in the frame";
+        } else {
+            const RenderScene scene = ground_scene();
+            const Camera cam = camera_of(kViews[i].height_m, kViews[i].pitch_deg, 0.0f);
+            const Frame with_grid = render(scene, cam, kW, kH, true), without = render(scene, cam, kW, kH, false);
+            ASSERT_EQ(with_grid.bgrx.size(), without.bgrx.size());
+            int worst = 0;
+            for (size_t b = 0; b < with_grid.bgrx.size(); ++b) worst = std::max(worst, std::abs(static_cast<int>(with_grid.bgrx[b]) - static_cast<int>(without.bgrx[b])));
+            EXPECT_LE(worst, 1) << name << ": the faded grid changes no byte by more than 1 level";
         }
-        EXPECT_LE(got[i].mae, 1.0) << name << ": WG1 mean error in levels";
-        EXPECT_LE(got[i].off16_grid_pct, 0.15) << name << ": WG2 share of pixels off by 16 or more (the horizon's own edge row excluded), in percent";
-        EXPECT_LE(got[i].shimmer, 1.1) << name << ": WG3 shimmer in levels at 0.25 px";
+        EXPECT_LE(got.mae, 1.0) << name << ": WG1 mean error in levels";
+        EXPECT_LE(got.off16_grid_pct, 0.15) << name << ": WG2 share of pixels off by 16 or more (the horizon's own edge row excluded), in percent";
+        EXPECT_LE(got.shimmer, 1.1) << name << ": WG3 shimmer in levels at 0.25 px";
+    }
+}
+
+// WG0b -- the RAW ratchet at the fixed renderer's numbers. WG2 leaves the horizon's own edge row out of its count, so on its own it could hide a grid regression that lands on that row; this pins, per view, the RAW numbers
+// (mean error, the share off by 16 or more WITH the horizon row, shimmer) at what the fixed renderer measures (the 4 x 4 reference) plus 0.10 of margin in each, so no view can get worse without a test failing.
+TEST(RenderGridAa, WG0bTheRawNumbersOfEveryViewHoldAtTheFixedRenderersMeasurementPlusAMargin) {
+    struct Row {
+        double mae, off16_raw_pct, shimmer;
+    };
+    // after (4 x 4) + 0.10: mean error, share off by 16 or more (the horizon row included: 0.56% at the views that see it), shimmer
+    constexpr std::array<Row, 15> limit = {{{0.591, 0.70, 0.371}, {0.474, 0.17, 0.620}, {0.173, 0.10, 0.514}, {0.758, 0.66, 0.370}, {0.836, 0.10, 0.665}, {0.445, 0.10, 0.907}, {0.624, 0.66, 0.250}, {0.771, 0.10, 0.616},
+                                            {0.600, 0.10, 0.964}, {0.367, 0.66, 0.100}, {0.354, 0.10, 0.134}, {0.578, 0.10, 0.277}, {0.284, 0.66, 0.100}, {0.210, 0.10, 0.100}, {0.370, 0.10, 0.100}}};
+    for (const GatedView& g : gated_metrics()) {
+        const size_t i = g.index;
+        const Metrics& got = g.metrics;
+        const std::string name = "height " + std::to_string(kViews[i].height_m) + " m, pitch " + std::to_string(kViews[i].pitch_deg) + " deg";
+        EXPECT_LE(got.mae, limit[i].mae) << name << ": raw mean error";
+        EXPECT_LE(got.off16_pct, limit[i].off16_raw_pct) << name << ": raw share off by 16 or more, the horizon row included";
+        EXPECT_LE(got.shimmer, limit[i].shimmer) << name << ": raw shimmer";
     }
 }
 
