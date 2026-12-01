@@ -42,7 +42,7 @@
 
 namespace spade::editing::keymap {
 
-inline constexpr int kVersion = 1;
+inline constexpr int kKeymapVersion = 1;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The neutral value tree: null, bool, number, string, list, map. A map keeps its entries in file order and may hold the
@@ -222,7 +222,7 @@ struct Binding {
 };
 
 struct Keymap {
-    int version = kVersion;
+    int version = kKeymapVersion;
     std::string name;
     std::string editor = "spade";  // this editor's action prefix
     std::array<std::vector<Binding>, 3> contexts;  // by Context, each sorted by action
@@ -394,7 +394,7 @@ namespace detail {
     const Value* version = tree.find("keymap_version");
     if (version == nullptr) return std::unexpected(refuse("keymap_version: missing"));
     const std::optional<int> v = detail::whole_number(*version, 0, 1000000);
-    if (!v || *v != kVersion) return std::unexpected(refuse("keymap_version: not supported (this reads " + std::to_string(kVersion) + ")"));
+    if (!v || *v != kKeymapVersion) return std::unexpected(refuse("keymap_version: not supported (this reads " + std::to_string(kKeymapVersion) + ")"));
     km.version = *v;
     if (const Value* name = tree.find("name")) {
         if (name->kind != Value::Kind::string) return std::unexpected(refuse("name: must be a string"));
