@@ -15,7 +15,12 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "core/error.hpp"
+#include "render/camera_frame.hpp"
+#include "render/camera_lens.hpp"
+#include "render/camera_shade.hpp"
 #include "render/pbr_lite.hpp"
+#include "render/ray_scene.hpp"
+#include "core/srgb.hpp"
 #include "render/raster_cpu.hpp"
 #include "render/scene.hpp"
 #include "render/target.hpp"
@@ -386,4 +391,74 @@ TEST(RenderPbrRaster, MB10ARayMarchedSubtreeShadesLikeTheAnalyticSphere) {
     RenderScene plain = scene;
     plain.materials[0].pbr.reset();
     EXPECT_NE(draw(plain, cam), frame) << "the subtree without its pbr is the Lambert one";
+}
+
+// MB13 -- the camera sensor shares the shading. A wall facing the camera, a metal of roughness 0.3 under a sun tilted off the view axis: the image channel's colour bytes are within 1 level of the
+// sRGB encoding of shade_pixel_pbr at the pixel's own ray (the same function, one input apart from the quantiser), the sky pixel and the instance-id channel are what they are without the pbr, and
+// the wall's image differs from its Lambert one. CameraFrameDesc and RenderOptions gain nothing: the material carries the pbr.
+TEST(RenderPbrRaster, MB13TheCameraSensorShadesAPbrMaterialWithTheSameFunction) {
+    spade::render::RenderScene scene;
+    scene.materials.resize(1);
+    scene.materials[0].base_color = glm::vec4(0.8f, 0.7f, 0.5f, 1.0f);
+    scene.lighting.sun_direction = glm::normalize(glm::vec3(0.3f, 0.2f, -1.0f));  // toward the sun: out of the wall's face, to the camera's side
+    scene.lighting.sun_color = glm::vec3(1.0f);
+    scene.lighting.sun_intensity = 0.6f;
+    scene.lighting.ambient_color = glm::vec3(0.1f);
+    {
+        spade::render::MeshData m;
+        m.positions = {{-3.0f, -3.0f, 5.0f}, {3.0f, -3.0f, 5.0f}, {3.0f, 3.0f, 5.0f}, {-3.0f, 3.0f, 5.0f}};
+        m.normals = {{0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1}};
+        m.indices = {0, 2, 1, 0, 3, 2};
+        m.submesh_first_index = {0};
+        m.submesh_index_count = {6};
+        m.submesh_material = {0};
+        scene.meshes.push_back(m);
+        spade::render::DrawItem d;
+        d.mesh_index = 0;
+        scene.statics.push_back(d);
+    }
+    spade::render::RenderScene shiny = scene;
+    shiny.materials[0].pbr = PbrParams{1.0f, 0.3f};
+
+    spade::render::LensSpec lens;
+    lens.kind = spade::render::kLensPinhole;
+    lens.width = 16;
+    lens.height = 12;
+    lens.fx = lens.fy = 12.0;
+    lens.cx = 8.0;
+    lens.cy = 6.0;
+    spade::render::CameraFrameDesc d;
+    d.lens = lens;
+    d.position = glm::dvec3(0.0);
+    d.camera_to_world = glm::dmat3(1.0);
+    d.channels = spade::render::kChannelImage | spade::render::kChannelInstanceId;
+    const auto frame_of = [&](const spade::render::RenderScene& sc) {
+        auto rays = spade::render::RayScene::build(sc);
+        EXPECT_TRUE(rays.has_value());
+        auto frame = spade::render::render_camera_frame(sc, *rays, d);
+        EXPECT_TRUE(frame.has_value()) << (frame ? "" : frame.error().context);
+        return std::move(*frame);
+    };
+    const auto shiny_frame = frame_of(shiny), plain_frame = frame_of(scene);
+    EXPECT_NE(shiny_frame.image, plain_frame.image) << "the wall's image is not the Lambert one";
+    EXPECT_EQ(shiny_frame.instance_id, plain_frame.instance_id) << "the instance-id channel is unchanged";
+    const uint32_t w = lens.width, h = lens.height;
+    for (uint32_t c = 0; c < 3; ++c) {  // the sky corner (0, 0) is outside the wall at 12 px focal length, 5 m away, half 3 m
+        EXPECT_EQ(shiny_frame.image[(c * h + 0) * w + 0], plain_frame.image[(c * h + 0) * w + 0]) << "the sky pixel, channel " << c;
+    }
+    int checked = 0;
+    for (const auto& [i, j] : {std::pair<uint32_t, uint32_t>{8, 6}, {6, 5}, {10, 7}, {7, 8}, {9, 4}}) {
+        const glm::dvec3 cam = spade::render::lens_ray(lens, i + 0.5, j + 0.5);
+        const glm::dvec3 dir = glm::normalize(d.camera_to_world * cam);
+        const glm::dvec3 hit = dir * (5.0 / dir.z);
+        if (std::abs(hit.x) > 3.0 || std::abs(hit.y) > 3.0) continue;
+        const spade::render::PbrShaded want = spade::render::shade_pixel_pbr(glm::vec3(0.8f, 0.7f, 0.5f), PbrParams{1.0f, 0.3f}, scene.lighting, glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(-dir));
+        const glm::vec3 lin = want.combined();
+        const int ref[3] = {spade::srgb_from_linear(static_cast<double>(lin.x)), spade::srgb_from_linear(static_cast<double>(lin.y)), spade::srgb_from_linear(static_cast<double>(lin.z))};
+        for (uint32_t c = 0; c < 3; ++c) {
+            EXPECT_LE(std::abs(static_cast<int>(shiny_frame.image[(c * h + j) * w + i]) - ref[c]), 1) << "pixel " << i << "," << j << " channel " << c;
+        }
+        ++checked;
+    }
+    EXPECT_GE(checked, 4);
 }
