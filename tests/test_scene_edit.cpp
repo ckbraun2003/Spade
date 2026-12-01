@@ -265,7 +265,9 @@ TEST(SceneEdit, SetMemberPoseRecordsAndKeepsTheOriginalSourcePose) {
     EXPECT_EQ(text_of(*c), start);
     // only that member's lines changed; the other members have no source_pose
     for (std::size_t i = 0; i < 8; ++i) {
-        if (i != 2) EXPECT_FALSE(find_group(*a, "track")->members[i].source_pose.has_value()) << i;
+        if (i != 2) {
+            EXPECT_FALSE(find_group(*a, "track")->members[i].source_pose.has_value()) << i;
+        }
     }
     // a group-level edit never writes one
     const auto moved = sc::move_group(*a, "track", pose({5.0f, 0.0f, 5.0f}));
