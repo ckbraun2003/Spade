@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include "core/error.hpp"
@@ -22,6 +23,7 @@
 #include "render/camera_lens.hpp"
 #include "render/camera_shade.hpp"
 #include "render/pbr_lite.hpp"
+#include "render/shadow.hpp"
 #include "render/ray_scene.hpp"
 #include "core/srgb.hpp"
 #include "render/raster_cpu.hpp"
@@ -204,7 +206,10 @@ TEST(RenderPbrRaster, MB9ACoarseSphereShowsOneSmoothHighlightWhereTheAnalyticSph
             const glm::dvec3 o(eye);
             const double b = glm::dot(o, dir), c = glm::dot(o, o) - 1.0, disc = b * b - c;
             got[y * kSide + x] = luma_of(at(mesh, static_cast<int>(x), static_cast<int>(y)));
-            if (disc < 0.0) continue;
+            if (disc < 0.0) {
+                got[y * kSide + x] = -1.0;  // the sky (the maxima count below reads it as lower than any surface)
+                continue;
+            }
             const double s = -b - std::sqrt(disc);
             const glm::dvec3 hit = o + dir * s;
             const spade::render::PbrShaded px = spade::render::shade_pixel_pbr(glm::vec3(0.8f), PbrParams{0.0f, 0.25f}, scene.lighting, glm::vec3(hit), glm::vec3(glm::normalize(o - hit)));
@@ -255,6 +260,43 @@ TEST(RenderPbrRaster, MB9ACoarseSphereShowsOneSmoothHighlightWhereTheAnalyticSph
     core(got, gx, gy, got_blobs);
     EXPECT_EQ(ref_blobs, 1) << "the analytic sphere has one highlight";
     EXPECT_EQ(got_blobs, 1) << "the coarse mesh shows ONE smooth highlight, not one per facet";
+    {
+        // The local maxima of the sphere's luma, by plateau: a region of equal-valued pixels (8-connected) no neighbour of which is brighter. The sky is below everything. One: the highlight.
+        std::vector<int> region(got.size(), -1);
+        const auto value = [&](int x, int y) { return (x < 0 || y < 0 || x >= static_cast<int>(kSide) || y >= static_cast<int>(kSide)) ? -1.0 : got[static_cast<size_t>(y) * kSide + static_cast<size_t>(x)]; };
+        int maxima = 0, regions = 0;
+        for (int y = 0; y < static_cast<int>(kSide); ++y) {
+            for (int x = 0; x < static_cast<int>(kSide); ++x) {
+                const size_t i = static_cast<size_t>(y) * kSide + static_cast<size_t>(x);
+                if (got[i] < 0.0 || region[i] >= 0) continue;
+                const double v = got[i];
+                std::vector<std::pair<int, int>> stack{{x, y}};
+                region[i] = regions;
+                bool is_max = true;
+                while (!stack.empty()) {
+                    const auto [px, py] = stack.back();
+                    stack.pop_back();
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            if (dx == 0 && dy == 0) continue;
+                            const double n = value(px + dx, py + dy);
+                            if (n > v) is_max = false;
+                            if (n == v) {
+                                const size_t j = static_cast<size_t>(py + dy) * kSide + static_cast<size_t>(px + dx);
+                                if (region[j] < 0) {
+                                    region[j] = regions;
+                                    stack.push_back({px + dx, py + dy});
+                                }
+                            }
+                        }
+                    }
+                }
+                ++regions;
+                if (is_max) ++maxima;
+            }
+        }
+        EXPECT_EQ(maxima, 1) << "the sphere's luma has exactly one local maximum: the highlight";
+    }
     EXPECT_NEAR(gx, rx, 1.5) << "the highlight's centroid, x";
     EXPECT_NEAR(gy, ry, 1.5) << "the highlight's centroid, y";
 }
@@ -562,12 +604,40 @@ TEST(RenderPbrRaster, MB11MeasureTheHighlightsAliasingAgainstA4x4Supersample) {
             if (print) std::printf("PBR alias sun (%.1f %.1f %.1f) roughness %.2f: pixels %d mean %.2f share16 %.4f worst %.1f\n", sun.x, sun.y, sun.z, r, a.pixels, a.mean_err, a.share_16, a.worst);
             EXPECT_GT(a.pixels, 1000);
             // measured on this tree (release, 64 px sphere, 3 suns x 4 roughnesses): mean error at most 0.33 levels, no pixel off by 16 or more, worst 11.9 (roughness 0.04, sun 0.5 0.4 0.8); Gouraud baseline worst 3.7.
-            // The limits are twice the measured worst, placeholders for Test/Docs to set.
-            EXPECT_LT(a.mean_err, 0.7);
+            // The literals are Test/Docs' (MB11): mean under 0.5, none at 16, worst under 14.
+            EXPECT_LT(a.mean_err, 0.5);
             EXPECT_EQ(a.share_16, 0.0);
-            EXPECT_LT(a.worst, 24.0);
+            EXPECT_LT(a.worst, 14.0);
         }
     }
+}
+
+// MB11, the rest: the roughness-0.04 frame rendered twice is byte-equal, and the shading's float output is finite and non-negative at every pixel of the sphere's frame (the lobe at the floor is the sharpest thing
+// the model makes).
+TEST(RenderPbrRaster, MB11TheSharpestLobeRendersTwiceToTheSameBytesAndTheShadingIsFiniteOverTheFrame) {
+    const Camera cam = camera_at(glm::vec3(0.0f, 0.0f, 2.6f));
+    const RenderScene scene = shiny_sphere_scene(0.04f, true);
+    EXPECT_EQ(draw_n(scene, cam, 64), draw_n(scene, cam, 64));
+    const glm::vec3 eye(0.0f, 0.0f, 2.6f);
+    const double t = std::tan(static_cast<double>(cam.fov_y_radians) * 0.5);
+    int covered = 0;
+    for (uint32_t y = 0; y < 64; ++y) {
+        for (uint32_t x = 0; x < 64; ++x) {
+            const glm::dvec3 dir = glm::normalize(glm::dvec3((2.0 * (x + 0.5) / 64.0 - 1.0) * t, (1.0 - 2.0 * (y + 0.5) / 64.0) * t, -1.0));
+            const glm::dvec3 o(eye);
+            const double bq = glm::dot(o, dir), disc = bq * bq - (glm::dot(o, o) - 1.0);
+            if (disc < 0.0) continue;
+            const glm::dvec3 hit = o + dir * (-bq - std::sqrt(disc));
+            const spade::render::PbrShaded px = spade::render::shade_pixel_pbr(glm::vec3(0.8f), PbrParams{0.0f, 0.04f}, scene.lighting, glm::vec3(hit), glm::vec3(glm::normalize(o - hit)));
+            const glm::vec3 c = px.combined();
+            for (int k = 0; k < 3; ++k) {
+                EXPECT_TRUE(std::isfinite(c[k]) && c[k] >= 0.0f) << "pixel " << x << "," << y << " channel " << k;
+                EXPECT_TRUE(std::isfinite(px.specular_sun[k]) && px.specular_sun[k] >= 0.0f);
+            }
+            ++covered;
+        }
+    }
+    EXPECT_GT(covered, 1000);
 }
 
 // MB12 -- the cost, NAMED. The same 512 px sphere frame with and without pbr, median of 5 renders each; SPADE_PBR_COST=1 prints both and the ratio. Nothing is asserted (a wall-clock limit is a flaky test);
@@ -589,4 +659,347 @@ TEST(RenderPbrRaster, MB12NameThePerPixelCostOfPbrAgainstGouraud) {
     };
     const double plain = median_ms(shiny_sphere_scene(0.3f, false)), pbr = median_ms(shiny_sphere_scene(0.3f, true));
     std::printf("PBR cost: gouraud %.2f ms, pbr %.2f ms, ratio %.2f\n", plain, pbr, pbr / plain);
+}
+
+
+// ===========================================================================================================================================================================================
+// Test/Docs' read of 8e25b74f (the lead's items 1, 3, 4, 5): the sensor refuses what the raster refuses; the shadow on the raster; grid and haze after the shading; one function through three paths.
+// ===========================================================================================================================================================================================
+
+namespace {
+
+[[nodiscard]] RenderScene sensor_wall_scene() {
+    RenderScene scene;
+    scene.materials.resize(1);
+    scene.materials[0].base_color = glm::vec4(0.8f, 0.7f, 0.5f, 1.0f);
+    scene.lighting.sun_direction = glm::normalize(glm::vec3(0.3f, 0.2f, -1.0f));
+    scene.lighting.sun_color = glm::vec3(1.0f);
+    scene.lighting.sun_intensity = 0.6f;
+    scene.lighting.ambient_color = glm::vec3(0.1f);
+    spade::render::MeshData m;
+    m.positions = {{-3.0f, -3.0f, 5.0f}, {3.0f, -3.0f, 5.0f}, {3.0f, 3.0f, 5.0f}, {-3.0f, 3.0f, 5.0f}};
+    m.normals = {{0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1}};
+    m.indices = {0, 2, 1, 0, 3, 2};
+    m.submesh_first_index = {0};
+    m.submesh_index_count = {6};
+    m.submesh_material = {0};
+    scene.meshes.push_back(m);
+    spade::render::DrawItem d;
+    d.mesh_index = 0;
+    scene.statics.push_back(d);
+    return scene;
+}
+
+[[nodiscard]] spade::render::CameraFrameDesc sensor_desc() {
+    spade::render::LensSpec lens;
+    lens.kind = spade::render::kLensPinhole;
+    lens.width = 16;
+    lens.height = 12;
+    lens.fx = lens.fy = 12.0;
+    lens.cx = 8.0;
+    lens.cy = 6.0;
+    spade::render::CameraFrameDesc d;
+    d.lens = lens;
+    d.position = glm::dvec3(0.0);
+    d.camera_to_world = glm::dmat3(1.0);
+    d.channels = spade::render::kChannelImage | spade::render::kChannelInstanceId;
+    return d;
+}
+
+[[nodiscard]] spade::Result<spade::render::CameraFrame> sensor_frame(const RenderScene& scene) {
+    auto rays = spade::render::RayScene::build(scene);
+    EXPECT_TRUE(rays.has_value()) << (rays ? "" : rays.error().context);
+    if (!rays) return std::unexpected(rays.error());
+    return spade::render::render_camera_frame(scene, *rays, sensor_desc());
+}
+
+}  // namespace
+
+// The carbon pin's twin for the sensor. render() refuses a pattern kind it cannot draw (carbon is kind 5 until slice D) by name before any pixel; a camera frame refuses it the same way, naming the material and the
+// kind, and writes no frame. (It passed before the sensor validated: the sensor drew a carbon material as if it had no pattern.)
+TEST(RenderPbrRaster, TheCameraSensorRefusesACarbonMaterialByNameAndWritesNoFrame) {
+    RenderScene scene = sensor_wall_scene();
+    spade::render::SurfacePattern carbon;
+    carbon.kind = static_cast<spade::render::PatternKind>(5);
+    scene.materials[0].pattern = carbon;
+    const auto frame = sensor_frame(scene);
+    ASSERT_FALSE(frame.has_value()) << "a carbon material is refused by the sensor, not drawn";
+    EXPECT_NE(frame.error().context.find("materials[0].pattern"), std::string::npos) << frame.error().context;
+    EXPECT_NE(frame.error().context.find("kind 5"), std::string::npos) << frame.error().context;
+}
+
+// A pbr the renderers cannot use is refused by the sensor by name too, as render() refuses it (the sensor took *material.pbr as it was).
+TEST(RenderPbrRaster, TheCameraSensorRefusesAPbrOutOfRangeByName) {
+    for (const PbrParams bad : {PbrParams{-0.1f, 0.5f}, PbrParams{1.1f, 0.5f}, PbrParams{0.5f, 0.039f}, PbrParams{0.5f, 1.001f}, PbrParams{std::nanf(""), 0.5f}, PbrParams{0.5f, std::nanf("")}}) {
+        RenderScene scene = sensor_wall_scene();
+        scene.materials[0].pbr = bad;
+        const auto frame = sensor_frame(scene);
+        ASSERT_FALSE(frame.has_value()) << bad.metallic << " " << bad.roughness;
+        EXPECT_NE(frame.error().context.find("materials[0].pbr"), std::string::npos) << frame.error().context;
+    }
+    RenderScene good = sensor_wall_scene();
+    good.materials[0].pbr = PbrParams{0.5f, 0.5f};
+    EXPECT_TRUE(sensor_frame(good).has_value()) << "an in-range pbr draws";
+}
+
+namespace {
+
+[[nodiscard]] std::vector<uint8_t> draw_with(const RenderScene& scene, const Camera& cam, bool shadows, bool grid, float haze) {
+    std::vector<uint8_t> px(static_cast<size_t>(kSide) * kSide * 4u, 0u);
+    spade::render::RenderTarget target{.pixels = std::span<uint8_t>(px), .width = kSide, .height = kSide, .stride = kSide * 4u};
+    RenderOptions o;
+    o.overlays = false;
+    o.shadows = shadows;
+    o.ground_grid = grid;
+    o.horizon_blend_strength = haze;
+    const auto r = spade::render::render(scene, cam, o, target);
+    EXPECT_TRUE(r.has_value()) << (r ? "" : r.error().context);
+    return px;
+}
+
+// The ray of pixel (x, y) of a kSide x kSide frame, in the camera's world frame, in double.
+[[nodiscard]] glm::dvec3 pixel_ray(const Camera& cam, uint32_t x, uint32_t y) {
+    const glm::dquat q(static_cast<double>(cam.orientation.w), static_cast<double>(cam.orientation.x), static_cast<double>(cam.orientation.y), static_cast<double>(cam.orientation.z));
+    const double t = std::tan(static_cast<double>(cam.fov_y_radians) * 0.5);
+    return glm::normalize(q * glm::dvec3((2.0 * (x + 0.5) / kSide - 1.0) * t, (1.0 - 2.0 * (y + 0.5) / kSide) * t, -1.0));
+}
+
+[[nodiscard]] int channel_of(const std::vector<uint8_t>& f, uint32_t x, uint32_t y, int c) {  // c 0 = r, 1 = g, 2 = b
+    return f[(static_cast<size_t>(y) * kSide + x) * 4u + static_cast<size_t>(2 - c)];
+}
+
+[[nodiscard]] spade::render::PbrShaded ground_shade(const RenderScene& scene, const PbrParams& params, const glm::vec3& base, const glm::dvec3& dir) {
+    return spade::render::shade_pixel_pbr(base, params, scene.lighting, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(-dir));
+}
+
+[[nodiscard]] spade::render::MeshData box_mesh(float h) {
+    spade::render::MeshData m;
+    for (int a = 0; a < 3; ++a) {
+        for (const float s : {1.0f, -1.0f}) {
+            glm::vec3 n(0.0f), u(0.0f), v(0.0f);
+            n[a] = s;
+            u[(a + 1) % 3] = 1.0f;
+            v[(a + 2) % 3] = 1.0f;
+            const uint32_t base = static_cast<uint32_t>(m.positions.size());
+            for (const glm::vec3& p : {n * h + (-u - v) * h, n * h + (u - v) * h, n * h + (u + v) * h, n * h + (-u + v) * h}) {
+                m.positions.push_back(p);
+                m.normals.push_back(n);
+            }
+            if (s > 0.0f) m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+            else m.indices.insert(m.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+        }
+    }
+    m.submesh_first_index = {0};
+    m.submesh_index_count = {static_cast<uint32_t>(m.indices.size())};
+    m.submesh_material = {0};
+    return m;
+}
+
+[[nodiscard]] Camera ground_camera(float height, float pitch_rad) {
+    Camera cam;
+    cam.position = glm::vec3(0.0f, height, 0.0f);
+    cam.orientation = glm::angleAxis(-pitch_rad, glm::vec3(1.0f, 0.0f, 0.0f));
+    return cam;
+}
+
+}  // namespace
+
+// MB8 -- the shadow on the RASTER, shadows ON. A glossy dielectric ground, a low sun placed so the mirror lobe falls in the frame, a box floating above it casting a shadow. The pixels the shadow does not touch are
+// byte-equal to the shadows-off frame and equal the model's whole shading. Every pixel it changes lies between the whole shading and the shadow's floor (the map's edge is soft, so a penumbra pixel is part way), and a
+// FULLY shadowed pixel (the shadow's floor, within 1 level) is the unshadowed pixel's ambient diffuse plus its sky reflection and nothing else: the sun's diffuse and the sun's specular both gone. At least 20 pixels
+// are fully shadowed, and at least one of them had real specular (over 10 levels) that the shadow removed.
+TEST(RenderPbrRaster, MB8AShadowRemovesTheSunsDiffuseAndSpecularAndKeepsTheAmbientAndTheReflection) {
+    const PbrParams params{0.0f, 0.3f};
+    const glm::vec3 base(0.6f);
+    Material m{glm::vec4(base, 1.0f), 0u};
+    m.pbr = params;
+    RenderScene scene = base_scene(m, glm::vec3(0.1f, 0.6f, -0.8f));
+    scene.lighting.ambient_color = glm::vec3(0.2f);
+    scene.lighting.sky_zenith = glm::vec3(0.2f, 0.3f, 0.6f);
+    scene.lighting.sky_horizon = glm::vec3(0.6f, 0.7f, 0.9f);
+    scene.bounds = spade::render::Aabb{.min = glm::vec3(-8.0f, -1.0f, -16.0f), .max = glm::vec3(8.0f, 6.0f, 6.0f)};
+    scene.ground_planes.push_back(spade::render::GroundPlane{.normal = glm::vec3(0.0f, 1.0f, 0.0f), .offset = 0.0f, .material = 0});
+    scene.has_ground = true;
+    scene.meshes.push_back(box_mesh(1.5f));
+    spade::render::DrawItem box;
+    box.mesh_index = 0;
+    // The camera looks down -z; the sun is behind the scene (so the mirror lobe is in view), which throws a box's shadow toward the camera: a box at z = -12, 3 m up, shades the ground around z = -8.
+    box.local_to_world = glm::translate(glm::mat4(1.0f), glm::vec3(0.5f, 3.0f, -12.0f));
+    scene.statics.push_back(box);
+    const auto map = spade::render::build_static_shadow_map(scene);
+    ASSERT_TRUE(map.has_value()) << (map ? "" : map.error().context);
+    scene.static_shadow = *map;
+
+    const Camera cam = ground_camera(6.0f, 0.6435f);  // eye 6 m up, looking down toward 8 m ahead
+    const auto lit = draw_with(scene, cam, false, false, 0.0f), shadowed = draw_with(scene, cam, true, false, 0.0f);
+    int changed = 0, fully = 0, strong_specular = 0;
+    for (uint32_t y = 0; y < kSide; ++y) {
+        for (uint32_t x = 0; x < kSide; ++x) {
+            const glm::dvec3 dir = pixel_ray(cam, x, y);
+            if (dir.y > -0.05) continue;
+            const glm::dvec3 hit = glm::dvec3(cam.position) + dir * (6.0 / -dir.y);
+            if (std::abs(hit.x) > 7.0 || hit.z < -15.0 || hit.z > 5.0) continue;
+            {
+                // a pixel the box covers shows the box, not the ground: the ray against the box's slabs (centre 0.5, 3, -12, half 1.5) before it reaches the ground
+                const glm::dvec3 lo(-1.0, 1.5, -13.5), hi(2.0, 4.5, -10.5), o(cam.position);
+                double t0 = 0.0, t1 = 6.0 / -dir.y;
+                bool covered = true;
+                for (int a = 0; a < 3 && covered; ++a) {
+                    if (std::abs(dir[a]) < 1.0e-12) {
+                        covered = o[a] >= lo[a] && o[a] <= hi[a];
+                        continue;
+                    }
+                    double ta = (lo[a] - o[a]) / dir[a], tb = (hi[a] - o[a]) / dir[a];
+                    if (ta > tb) std::swap(ta, tb);
+                    t0 = std::max(t0, ta);
+                    t1 = std::min(t1, tb);
+                    covered = t0 <= t1;
+                }
+                if (covered) continue;
+            }
+            // the box itself is also drawn: only pixels the box does not cover (the ground ray's own hit is below the box's underside) are compared
+            bool differs = false;
+            for (int c = 0; c < 3; ++c) differs = differs || channel_of(lit, x, y, c) != channel_of(shadowed, x, y, c);
+            const spade::render::PbrShaded shaded = ground_shade(scene, params, base, dir);
+            const glm::vec3 want_lit = glm::clamp(shaded.combined(), 0.0f, 1.0f) * 255.0f;
+            const glm::vec3 want_shadow = glm::clamp(shaded.diffuse - shaded.diffuse_sun + shaded.reflection, 0.0f, 1.0f) * 255.0f;  // the ambient diffuse and the reflection: no sun
+            bool full = true;
+            for (int c = 0; c < 3; ++c) {
+                const int got_lit = channel_of(lit, x, y, c), got_sh = channel_of(shadowed, x, y, c);
+                const int ws = static_cast<int>(std::lround(want_shadow[c])), wl = static_cast<int>(std::lround(want_lit[c]));
+                if (!differs) {
+                    EXPECT_EQ(got_lit, got_sh) << "outside the shadow the frames are the same, pixel " << x << "," << y;
+                } else {
+                    EXPECT_GE(got_sh, std::min(ws, wl) - 1) << "pixel " << x << "," << y << " channel " << c << ": a shadow only darkens, never below the shadow's floor";
+                    EXPECT_LE(got_sh, std::max(ws, wl) + 1) << "pixel " << x << "," << y << " channel " << c;
+                    EXPECT_LE(std::abs(got_lit - wl), 1) << "the lit pixel " << x << "," << y << " channel " << c << " is the whole shading";
+                    if (std::abs(got_sh - ws) > 1) full = false;
+                }
+            }
+            if (differs) {
+                ++changed;
+                if (full) {
+                    ++fully;
+                    if (shaded.specular_sun.x * 255.0f > 10.0f) ++strong_specular;
+                }
+            }
+        }
+    }
+    EXPECT_GT(changed, 20) << "the box's shadow must reach the frame";
+    EXPECT_GT(fully, 20) << "at least 20 pixels are fully shadowed (the shadow's floor within 1 level), of " << changed << " changed";
+    EXPECT_GT(strong_specular, 0) << "at least one fully shadowed pixel lost a real specular highlight";
+}
+
+// MB10 (grid and haze) -- they act AFTER the shading. A pbr ground under a bright sky, the horizon in view: with the grid alone, every pixel it changes moves toward the grid colour (between the plain pixel and 90 within
+// 1 level) and some do change; with the haze alone, every ground channel lies between the plain pixel and the sky behind it, and the farthest ground row has closed at least half its gap to the sky; with both, the
+// near rows still show the grid lines (they differ from the haze-only frame).
+TEST(RenderPbrRaster, MB10TheGridAndTheHazeActAfterThePbrShading) {
+    const PbrParams params{0.0f, 0.4f};
+    Material m{glm::vec4(0.6f, 0.6f, 0.6f, 1.0f), 0u};
+    m.pbr = params;
+    RenderScene scene = base_scene(m, glm::vec3(0.1f, 0.6f, -0.8f));
+    scene.lighting.sky_zenith = glm::vec3(0.2f, 0.3f, 0.6f);
+    scene.lighting.sky_horizon = glm::vec3(0.6f, 0.7f, 0.9f);
+    scene.ground_planes.push_back(spade::render::GroundPlane{.normal = glm::vec3(0.0f, 1.0f, 0.0f), .offset = 0.0f, .material = 0});
+    scene.has_ground = true;
+    const Camera cam = ground_camera(3.0f, 0.35f);
+    const auto plain = draw_with(scene, cam, false, false, 0.0f);
+    const auto grid = draw_with(scene, cam, false, true, 0.0f);
+    const auto haze = draw_with(scene, cam, false, false, 1.0f);
+    const auto both = draw_with(scene, cam, false, true, 1.0f);
+    const int grid_byte = static_cast<int>(spade::render::to_byte(0.353f));
+    const auto between = [](int v, int a, int b) { return v >= std::min(a, b) - 1 && v <= std::max(a, b) + 1; };
+    int grid_changed = 0, near_rows_grid_in_both = 0;
+    uint32_t far_row = kSide;
+    for (uint32_t y = 0; y < kSide; ++y) {
+        for (uint32_t x = 0; x < kSide; ++x) {
+            const glm::dvec3 dir = pixel_ray(cam, x, y);
+            if (dir.y > -0.002) continue;
+            far_row = std::min(far_row, y);
+            const glm::vec3 sky = glm::clamp(spade::render::sky_gradient_color(scene.lighting, glm::vec3(dir)), 0.0f, 1.0f) * 255.0f;
+            for (int c = 0; c < 3; ++c) {
+                const int p = channel_of(plain, x, y, c);
+                EXPECT_TRUE(between(channel_of(grid, x, y, c), p, grid_byte)) << "grid pixel " << x << "," << y << " channel " << c;
+                EXPECT_TRUE(between(channel_of(haze, x, y, c), p, static_cast<int>(std::lround(sky[c])))) << "haze pixel " << x << "," << y << " channel " << c;
+                if (channel_of(grid, x, y, c) != p) ++grid_changed;
+                if (y > kSide - 12 && channel_of(both, x, y, c) != channel_of(haze, x, y, c)) ++near_rows_grid_in_both;
+            }
+        }
+    }
+    EXPECT_GT(grid_changed, 30) << "the grid draws lines on the pbr ground";
+    EXPECT_GT(near_rows_grid_in_both, 10) << "with the haze on, the near rows still show the grid";
+    ASSERT_LT(far_row, kSide);
+    // the farthest ground row: the haze has closed at least half of the gap to the sky
+    const uint32_t xm = kSide / 2;
+    const glm::dvec3 dir = pixel_ray(cam, xm, far_row);
+    const glm::vec3 sky = glm::clamp(spade::render::sky_gradient_color(scene.lighting, glm::vec3(dir)), 0.0f, 1.0f) * 255.0f;
+    double gap_plain = 0.0, gap_haze = 0.0;
+    for (int c = 0; c < 3; ++c) {
+        gap_plain += std::abs(channel_of(plain, xm, far_row, c) - sky[c]);
+        gap_haze += std::abs(channel_of(haze, xm, far_row, c) - sky[c]);
+    }
+    EXPECT_LT(gap_haze, 0.5 * gap_plain) << "far pixels converge to the haze colour: the gap to the sky " << gap_plain << " -> " << gap_haze;
+}
+
+// MB14 -- one function through three paths. One material, one eye, one sun, one flat floor at y = 0 drawn three ways: as a mesh quad, as the analytic ground, as the top face of a marched slab. Every sampled pixel of
+// each equals shade_pixel_pbr at that pixel's own ray (within 1 level), so the three paths are equal to the function and so to each other.
+TEST(RenderPbrRaster, MB14TheMeshTheAnalyticGroundAndAMarchedSlabAreAllTheOneFunction) {
+    const PbrParams params{0.3f, 0.35f};
+    const glm::vec3 base(0.7f, 0.5f, 0.3f);
+    Material m{glm::vec4(base, 1.0f), 0u};
+    m.pbr = params;
+    const glm::vec3 toward_sun(0.1f, 0.6f, -0.8f);
+    const Camera cam = ground_camera(3.0f, 0.6f);
+
+    RenderScene mesh = base_scene(m, toward_sun);
+    mesh.lighting.sky_zenith = glm::vec3(0.2f, 0.3f, 0.6f);
+    mesh.lighting.sky_horizon = glm::vec3(0.6f, 0.7f, 0.9f);
+    {
+        spade::render::MeshData q;
+        constexpr float h = 30.0f;
+        q.positions = {{-h, 0.0f, -h}, {-h, 0.0f, h}, {h, 0.0f, h}, {h, 0.0f, -h}};
+        q.normals = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+        q.indices = {0, 1, 2, 0, 2, 3};
+        q.submesh_first_index = {0};
+        q.submesh_index_count = {6};
+        q.submesh_material = {0};
+        mesh.meshes.push_back(q);
+        spade::render::DrawItem d;
+        d.mesh_index = 0;
+        mesh.statics.push_back(d);
+    }
+    RenderScene ground = base_scene(m, toward_sun);
+    ground.lighting = mesh.lighting;
+    ground.ground_planes.push_back(spade::render::GroundPlane{.normal = glm::vec3(0.0f, 1.0f, 0.0f), .offset = 0.0f, .material = 0});
+    ground.has_ground = true;
+
+    spade::WorldBuilder b;
+    b.name("pbr-slab").capacities(spade::Capacities{.bodies = 1, .force_elements = 1, .sensors = 1, .contacts = 1});
+    b.box(glm::vec3(30.0f, 1.0f, 30.0f), spade::SdfPose{.position = {0.0f, -1.0f, 0.0f}}).box(glm::vec3(0.1f), spade::SdfPose{.position = {80.0f, 0.0f, 0.0f}}).subtract();
+    const auto world = b.build();
+    ASSERT_TRUE(world) << (world ? "" : world.error().context);
+    auto made = spade::render::scene_from_world(*world, {});
+    ASSERT_TRUE(made) << (made ? "" : made.error().context);
+    RenderScene slab = std::move(*made);
+    ASSERT_EQ(slab.csg_subtrees.size(), 1u);
+    slab.meshes[slab.statics[0].mesh_index].indices.clear();
+    slab.materials[0] = m;
+    slab.lighting = mesh.lighting;
+    slab.bounds = mesh.bounds;
+
+    int checked = 0;
+    for (const auto& [name, scene] : {std::pair<const char*, const RenderScene*>{"mesh", &mesh}, {"ground", &ground}, {"slab", &slab}}) {
+        const auto f = draw_with(*scene, cam, false, false, 0.0f);
+        for (const auto& [px, py] : {std::pair<uint32_t, uint32_t>{48, 60}, {30, 70}, {70, 80}, {48, 90}, {20, 85}, {80, 66}}) {
+            const glm::dvec3 dir = pixel_ray(cam, px, py);
+            ASSERT_LT(dir.y, -0.2) << "the sample is on the floor";
+            const spade::render::PbrShaded shaded = ground_shade(*scene, params, base, dir);
+            const glm::vec3 want = glm::clamp(shaded.combined(), 0.0f, 1.0f) * 255.0f;
+            for (int c = 0; c < 3; ++c) {
+                EXPECT_LE(std::abs(channel_of(f, px, py, c) - static_cast<int>(std::lround(want[c]))), 1) << name << " pixel " << px << "," << py << " channel " << c;
+            }
+            ++checked;
+        }
+    }
+    EXPECT_EQ(checked, 18);
 }

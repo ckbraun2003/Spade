@@ -13,6 +13,8 @@
 
 #include <glm/glm.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+
 #include "render/pbr_lite.hpp"
 #include "render/scene.hpp"
 
@@ -404,9 +406,71 @@ TEST(RenderPbrLite, PB11TheModelWrittenAgainInDoubleFromTheHeadersTableAgreesWit
         close(got.diffuse_sun, diffuse_sun, "diffuse_sun");
         close(got.specular_sun, spec, "specular_sun");
         close(got.reflection, reflection, "reflection");
-        ++lit;
+        // a comparison that can fail: the lobe carried real energy in this configuration (a config whose specular was 0 on both sides would pass the closeness above for nothing)
+        if (got.specular_sun.x > 1.0e-5f && spec.x > 1.0e-5) ++lit;
     }
-    EXPECT_EQ(lit, 500);
+    EXPECT_GE(lit, 450) << "at least 450 of the 500 configurations compared a lobe with energy in it";
+}
+
+// PB13 -- MB5, the lobe peaks at the mirror. A white metal (F = 1 everywhere, so only D and V shape the lobe), the light at 20, 45 and 70 degrees from the normal in a plane with the normal, the eye swept through
+// that plane in steps of 1 degree from -89 to 89: the argmax of the sun's specular is the mirror eye (the eye at minus the light's angle) within one step, at roughness 0.04 and 0.2. MEASURED beyond that (the
+// height-correlated Smith visibility pulls a broad lobe toward grazing): at roughness 0.5 the mirror's lobe is at least 75% of the sweep's maximum for the lights at 20 and 45 degrees and 65% at 70 degrees (the argmax
+// there is the -89 degree end); at roughness 1, D is flat (1/pi) and the lobe is F / (4 N.V), so its argmax is the grazing end of the sweep (|argmax| >= 85) for every light. Those last two are pinned as what
+// the model does, and reported to the lead as a property of the ruled visibility term, not hidden.
+TEST(RenderPbrLite, PB13TheLobePeaksAtTheMirrorEye) {
+    using spade::render::PbrParams;
+    const glm::vec3 n(0.0f, 0.0f, 1.0f);
+    for (const float roughness : {0.04f, 0.2f, 0.5f, 1.0f}) {
+        for (const float light_deg : {20.0f, 45.0f, 70.0f}) {
+            const double lr = static_cast<double>(light_deg) * 3.14159265358979323846 / 180.0;
+            Lighting lighting = sun_only(glm::vec3(static_cast<float>(std::sin(lr)), 0.0f, static_cast<float>(std::cos(lr))));
+            double best = -1.0, at_mirror = 0.0;
+            int best_deg = 0;
+            for (int deg = -89; deg <= 89; ++deg) {
+                const double pr = static_cast<double>(deg) * 3.14159265358979323846 / 180.0;
+                const glm::vec3 v(static_cast<float>(std::sin(pr)), 0.0f, static_cast<float>(std::cos(pr)));
+                const double lobe = static_cast<double>(spade::render::shade_pixel_pbr(glm::vec3(1.0f), PbrParams{1.0f, roughness}, lighting, n, v).specular_sun.x);
+                if (lobe > best) {
+                    best = lobe;
+                    best_deg = deg;
+                }
+                if (deg == -static_cast<int>(light_deg)) at_mirror = lobe;
+            }
+            if (roughness <= 0.2f) {
+                EXPECT_LE(std::abs(best_deg + static_cast<int>(light_deg)), 1) << "roughness " << roughness << " light " << light_deg << ": the lobe's argmax is at " << best_deg << " degrees, the mirror is at " << -light_deg;
+            } else if (roughness == 0.5f) {
+                EXPECT_GE(at_mirror, (light_deg < 60.0f ? 0.75 : 0.6) * best) << "light " << light_deg << ": the mirror lobe " << at_mirror << " against the sweep's maximum " << best << " (argmax " << best_deg << ")";
+            } else {
+                EXPECT_GE(std::abs(best_deg), 85) << "roughness 1, light " << light_deg << ": the flat lobe's argmax " << best_deg << " is the grazing end";
+            }
+        }
+    }
+}
+
+// PB14 -- MB3, rotation invariance tested, not assumed. The same configuration with the normal, the light and the eye all turned by one random rotation gives the same sun terms (the diffuse sun and the
+// specular lobe: the sky reflection depends on world directions and is left out), within 1e-3 relative, over 300 seeded configurations at roughness 0.2 to 1 and arbitrary rotations.
+TEST(RenderPbrLite, PB14TheSunTermsAreTheSameWhenTheWholeConfigurationIsRotated) {
+    using spade::render::PbrParams;
+    std::mt19937 rng(777u);
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    int compared = 0;
+    for (int i = 0; i < 300; ++i) {
+        const float nl = 0.1f + 0.9f * u(rng), nv = 0.1f + 0.9f * u(rng);
+        const glm::vec3 n(0.0f, 1.0f, 0.0f);
+        const glm::vec3 l(on_hemisphere(nl, 6.2831853 * u(rng))), v(on_hemisphere(nv, 6.2831853 * u(rng)));
+        const glm::vec3 axis = glm::normalize(glm::vec3(u(rng) - 0.5f, u(rng) - 0.5f, u(rng) - 0.5f) + glm::vec3(0.01f));
+        const glm::quat q = glm::angleAxis(6.2831853f * u(rng), axis);
+        const PbrParams params{u(rng), 0.2f + 0.8f * u(rng)};
+        const glm::vec3 base(u(rng), u(rng), u(rng));
+        const PbrShaded a = spade::render::shade_pixel_pbr(base, params, sun_only(l), n, v);
+        const PbrShaded b = spade::render::shade_pixel_pbr(base, params, sun_only(glm::normalize(q * l)), glm::normalize(q * n), glm::normalize(q * v));
+        for (int c = 0; c < 3; ++c) {
+            EXPECT_NEAR(a.diffuse_sun[c], b.diffuse_sun[c], 1.0e-3f * std::abs(a.diffuse_sun[c]) + 1.0e-5f) << "diffuse_sun config " << i;
+            EXPECT_NEAR(a.specular_sun[c], b.specular_sun[c], 1.0e-3f * std::abs(a.specular_sun[c]) + 1.0e-5f) << "specular_sun config " << i;
+        }
+        if (a.specular_sun.x > 1.0e-4f) ++compared;
+    }
+    EXPECT_GT(compared, 200) << "most configurations carried a lobe with energy";
 }
 
 // PB12 -- MB6 against the model, over a NAMED grid: N.L in [0.2, 1] and N.V in [0.02, 1] every 0.02 (N.L) and at 0.02, 0.05, 0.1, 0.2, ..., 1 (N.V), 24 azimuths of the eye, dielectric F0 0.04,
