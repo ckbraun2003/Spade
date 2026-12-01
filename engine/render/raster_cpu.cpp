@@ -1012,6 +1012,9 @@ void draw_mesh_item(FrameBuffers& fb, const ViewContext& vc, const RenderScene& 
     if (item.mesh_index >= scene.meshes.size()) {
         return;  // kNoMesh, or an out-of-range slot -- nothing to draw.
     }
+    if (!layer_drawn(item.layer, options.layer_mask)) {
+        return;  // the prop layer: a masked item is absent (no colour, depth or surface record)
+    }
     // RND-8: this item's pixels record whether it is a wall in the flow;
     // draw_mesh_triangle_shaded() adds each triangle's normal.
     const SurfaceScope surface_scope(fb, SurfaceInfo{glm::vec3(0.0f), item.flow_wall, item.flow_gain});
@@ -1262,6 +1265,7 @@ void draw_csg_subtrees(FrameBuffers& fb, const ViewContext& vc, const RenderScen
     for (const CsgSubtree& sub : scene.csg_subtrees) {
         // render() has refused an empty program and a draw item past the statics.
         const DrawItem& item = scene.statics[sub.draw_item];
+        if (!layer_drawn(item.layer, options.layer_mask)) continue;  // the prop layer: a masked subtree is not marched
         const uint32_t material_index = item.material_override != kNoMaterial ? item.material_override : 0u;
         const Material& resolved =
             material_index < scene.materials.size() ? scene.materials[material_index] : scene.materials[0];
@@ -1874,12 +1878,13 @@ constexpr double kBodyTickHalfWidth = 0.02;
 // gain meshes, without anyone having to remember to turn it off. A flag for
 // "marker ON TOP of a mesh" can be added when someone can say why they want
 // one -- adding it now would be speculative.
-void append_body_markers(OverlayGeometry& out, const RenderScene& scene) {
+void append_body_markers(OverlayGeometry& out, const RenderScene& scene, uint32_t layer_mask) {
     const std::array<uint8_t, 3> rgb{kDroneR, kDroneG, kDroneB};
     for (const DrawItem& item : scene.dynamics) {
         if (item.mesh_index != kNoMesh) {
             continue;  // this body draws itself -- see this function's own comment.
         }
+        if (!layer_drawn(item.layer, layer_mask)) continue;  // the prop layer: a masked body has no marker either
         const glm::vec3 position(item.local_to_world[3]);
         const glm::quat orientation = glm::quat_cast(glm::mat3(item.local_to_world));
         const Vec3 base = vec3d(position);
@@ -2328,7 +2333,7 @@ OverlayGeometry overlay_geometry(const RenderScene& scene, const RenderOptions& 
     if (options.spawn_markers) {
         append_spawn_markers(out, scene);
     }
-    append_body_markers(out, scene);
+    append_body_markers(out, scene, options.layer_mask);
     return out;
 }
 
@@ -2492,6 +2497,14 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
             }
         }
     }
+    // The prop layer: a bad layer is refused by name before any pixel, whatever the mask (a hidden item with layer 0 is refused too).
+    for (const std::vector<DrawItem>* items : {&scene.statics, &scene.dynamics}) {
+        for (size_t i = 0; i < items->size(); ++i) {
+            if (const std::string why = layer_refusal((*items)[i].layer); !why.empty()) {
+                return std::unexpected(Error{Code::invalid_argument, std::string("render: ") + (items == &scene.statics ? "statics[" : "dynamics[") + std::to_string(i) + "].layer: " + why});
+            }
+        }
+    }
     for (const std::vector<DrawItem>* items : {&scene.statics, &scene.dynamics}) {
         for (size_t i = 0; i < items->size(); ++i) {
             if ((*items)[i].planar_textured && !scene.planar_texture) {
@@ -2622,10 +2635,23 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
     // (or, given `shadow_scratch`, reuses) a per-frame working copy.
     std::optional<ShadowMap> frame_shadow;  // the folded copy: the static map with the dynamics added
     std::optional<ShadowMap> frame_focus;   // the dynamic casters' own map (rendering/soft-shadows)
+    std::optional<ShadowMap> masked_static; // the static map rebuilt without the casters a layer mask hides (the prop layer), when there are any
     ShadowSet shadow_set;
     const ShadowSet* shadow = nullptr;
     if (options.shadows && options.mode == DrawMode::shaded && scene.static_shadow.has_value()) {
-        shadow_set.statics = &*scene.static_shadow;
+        // The prop layer: a frame whose mask hides a static caster cannot read the cached map (it holds that caster's shadow), so it builds one
+        // without it, the same size and the same light fit (scene.bounds); the cache itself is never touched, so the next frame that hides nothing reads it again.
+        const ShadowMap* static_map = &*scene.static_shadow;
+        for (const DrawItem& item : scene.statics) {
+            if (item.layer.has_value() && item.casts_shadow && !item.see_through && !layer_drawn(item.layer, options.layer_mask)) {
+                Result<ShadowMap> rebuilt = build_static_shadow_map(scene, scene.static_shadow->size, options.layer_mask);
+                if (!rebuilt) return std::unexpected(Error{rebuilt.error().code, "render: " + rebuilt.error().context});
+                masked_static = std::move(*rebuilt);
+                static_map = &*masked_static;
+                break;
+            }
+        }
+        shadow_set.statics = static_map;
         shadow_set.filter_texels = options.shadow_filter_texels;
         shadow = &shadow_set;
         // The dynamic casters get a map fitted to themselves where that is finer than the world's (the sun is
@@ -2634,15 +2660,15 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
         // fold into a per-frame copy of the static map, as before.
         if (!scene.dynamics.empty() && options.dynamic_shadow_size > 0u) {
             frame_focus = build_focus_shadow_map(scene, options.dynamic_shadow_size, options.shadow_filter_texels,
-                                                 *scene.static_shadow, shadow_scratch);
+                                                 *static_map, shadow_scratch, options.layer_mask);
             if (frame_focus.has_value()) {
                 shadow_set.focus = &*frame_focus;
             }
         }
         if (!scene.dynamics.empty() && !frame_focus.has_value()) {
             ShadowMap& built = frame_shadow.emplace();
-            built.size = scene.static_shadow->size;
-            built.light_view_proj = scene.static_shadow->light_view_proj;
+            built.size = static_map->size;
+            built.light_view_proj = static_map->light_view_proj;
             // `shadow_scratch` (I3's own second fix, raster_cpu.hpp's doc
             // comment): when the caller supplies a persistent buffer,
             // reclaim whatever capacity it already grew on a previous
@@ -2653,8 +2679,8 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
             if (shadow_scratch != nullptr) {
                 built.depth = std::move(*shadow_scratch);
             }
-            built.depth.assign(scene.static_shadow->depth.begin(), scene.static_shadow->depth.end());
-            rasterize_shadow_casters(scene.meshes, scene.dynamics, built);
+            built.depth.assign(static_map->depth.begin(), static_map->depth.end());
+            rasterize_shadow_casters(scene.meshes, scene.dynamics, built, options.layer_mask);
             shadow_set.statics = &built;
         }
     }

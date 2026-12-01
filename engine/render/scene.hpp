@@ -584,7 +584,6 @@ struct DrawItem {
 
     // The render layer (the prop layer slice; render/layer_gate.hpp's rule): unset, the default, is always drawn and always pickable, whatever RenderOptions::layer_mask says;
     // 1 to 31 draws iff that bit of the mask is set; 0 and 32 or more are refused by name ("statics[i].layer: ..."). A masked item is ABSENT: no colour, depth, shadow or pick.
-    // RED STUB: nothing reads it yet.
     std::optional<uint8_t> layer{};
 };
 

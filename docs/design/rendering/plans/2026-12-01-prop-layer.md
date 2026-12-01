@@ -19,7 +19,7 @@ A masked item draws nothing: no colour, no depth, no shadow, no pick. That is wh
 1. RED (CPU): DrawItem::layer + render() refusals + draw gate + pick, one test file `test_render_item_layer.cpp` (PL1-PL3, PL5, PL6) and the scene_from_world copy test (PL7); GREEN CPU.
 2. RED (GL, gpu class, `--gpu-alone`): PL4, the same two cases against the CPU frame inside the existing parity band, and the same refusals; GREEN GL.
 3. Gates: the changed suites in debug, every render golden unchanged (PL1), `-L gpu` whole, BitPortability, gcc on the changed .cpp.
-Sizing: CPU 3 d, GL 3 d, copies and pick 1.5 d, gates 1 d: about 8 d (the lead's d8-10).
+Sizing (re-done from the code, accepted by the lead 12-01): CPU gate and the shadow rule 1.7 d, RayScene and pick 0.7 d, GL 1.2 d (the per-frame batch skip plus a masked static shadow map uploaded to the working texture, and the gpu-class test), `scene_from_world` copies with the pattern copy (PL9) 1.0 d, gates 0.7 d: about 5.1 d. The shadow rule is one `build_static_shadow_map(scene, size, layer_mask)` per frame that hides a layered static caster (same size, same light fit from `scene.bounds`); the cached map is never touched. `static_shadow_build_count()` is the test observable (PL3c).
 
 ## 4. What it does not do
 
@@ -29,4 +29,4 @@ No layer on a body's dynamic item from a sim (a host sets `DrawItem::layer` itse
 
 5.1 (shadows) DECIDED 12-01: a hidden item casts no shadow (section 2), at the price of a shadow-map rebuild (or a bypass of the cache) on a frame that hides a layered static; pinned by a test.
 5.2 (sensors) DECIDED 12-01: the mask applies to render(), GL draw and pick_at only; `render_camera_frame` and every sensor path see every item; pinned by a test.
-5.3 (dynamics) `DrawItem::layer` on dynamics is honoured by the gate like statics; `update_dynamics` rebuilds `scene.dynamics` each tick, so a host that wants a hidden body sets the layer after the update (or I add `BodyPose::layer`: 0.3 d, say if wanted).
+5.3 (dynamics) DECIDED 12-01 (Test/Docs PL10): `DrawItem::layer` on dynamics is honoured by the gate like statics; `BodyPose::layer` is NOT built (YAGNI). `update_dynamics` rebuilds `scene.dynamics` each tick, so a host that wants a hidden body sets the layer after the update; if a user needs it later it is one bar (the layer survives the per-tick rebuild).
