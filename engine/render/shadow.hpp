@@ -170,6 +170,11 @@ struct ShadowSet {
 // mode yet.
 [[nodiscard]] Result<ShadowMap> build_static_shadow_map(const RenderScene& scene, uint32_t size = 1024);
 
+// A diagnostic for tests (the prop layer slice, PL3c): how many static shadow maps this process has built, by build_static_shadow_map and by render()'s masked-frame rebuild. It
+// changes no output. A frame that hides no static caster must not move it (it reads the cached map); one that hides a layered static caster moves it by one.
+// RED STUB: always 0.
+[[nodiscard]] uint64_t static_shadow_build_count() noexcept;
+
 // Depth-only rasterises `items` (each entry's MeshData looked up via
 // `item.mesh_index` into `meshes`, transformed by `item.local_to_world`, the
 // SAME lookup/transform convention as raster_cpu.cpp's own draw_mesh_item)

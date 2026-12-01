@@ -310,6 +310,8 @@ Result<ShadowMap> build_static_shadow_map(const RenderScene& scene, uint32_t siz
     return map;
 }
 
+uint64_t static_shadow_build_count() noexcept { return 0u; }  // RED STUB
+
 float shadow_texel_metres(const ShadowMap& map) {
     const glm::mat4& m = map.light_view_proj;
     const float per_metre = std::min(glm::length(glm::vec3(m[0][0], m[1][0], m[2][0])),

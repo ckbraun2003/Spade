@@ -41,6 +41,7 @@ struct Ray {
     glm::dvec3 direction{0.0, 0.0, 1.0};  // unit
     double t_min = 0.0;                   // a hit needs t > t_min
     double t_max = std::numeric_limits<double>::infinity();  // and t <= t_max
+    uint32_t layer_mask = 0xFFFFFFFFu;    // an item on layer n (1..31) is hit only if bit n is set; an unlayered item always is. RED STUB: nothing reads it yet.
 };
 
 struct RayHit {
