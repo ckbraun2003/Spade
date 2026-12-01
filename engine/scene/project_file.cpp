@@ -310,4 +310,8 @@ Result<ProjectFile> load_project_file(const std::filesystem::path& path) {
     return file;
 }
 
+Result<std::vector<LibraryRootSpec>> project_library_roots(const std::filesystem::path&, const ProjectFile&) {
+    return std::unexpected(Error{Code::internal, "project_library_roots: not built"});  // RED stub
+}
+
 }  // namespace spade::scene

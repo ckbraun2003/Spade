@@ -7,13 +7,24 @@
 //   ProjectFile.TheVersionGateIsSchemaMismatchAndReadFirst        a project_version this build does not read, before any other key
 //   ProjectFile.UnknownMissingAndDuplicateKeysAreRefusedAtEveryLevel   each with its dotted path and its line
 //   ProjectFile.LoadingAFileThatIsNotThereIsAnIoError             the path in the message
+//   ProjectFile.TheNameRulesIncludeWindowsDeviceNames             PF3: CON, NUL, COM1, LPT9 ... (any case, with or without an extension after a dot) cannot be a project's name
+//   ProjectFile.LibraryFoldersMayNotNestOrDifferOnlyInCase        PF3: a library's folder inside another's (either way round) is refused, naming the path
+//   ProjectFile.OriginFieldsAreChecked                            PF3: a version of 0, a hash that is not "sha256:<64 lowercase hex>", an empty name
+//   ProjectFile.TheVersionIsReadFirstAndRefusedByPathWhenBad      PF2: missing, duplicate and non-integer project_version are refused naming the key and the line
+//   ProjectFile.TheFileNameIsTheProjectName                       PF4: <name>.spade-project.yaml whose name differs from its stem is refused by load_project_file, naming both
+//   ProjectFile.RootsAreResolvedAgainstTheProjectFolderAndNothingElse   PF5: absolute roots in the file's order for open_libraries; a relative project file is refused; the environment changes nothing
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "scene/library_set.hpp"
 #include "scene/project_file.hpp"
+#include "unique_temp.hpp"
 
 namespace {
 
@@ -27,7 +38,7 @@ constexpr std::string_view kBody = R"YAML(project_version: 1
 project:
   name: "race_day"
   libraries:
-    - {name: "default", path: "library/default", origin: {name: "default", version: 3, hash: "0x00000000deadbeef"}, writable: false}
+    - {name: "default", path: "library/default", origin: {name: "default", version: 3, hash: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}, writable: false}
     - {name: "mine", path: "library/mine", writable: true}
   scenes:
     - "scenes/lap.scene.yaml"
@@ -41,7 +52,7 @@ ProjectFile race_day() {
     ProjectLibrary standard;
     standard.name = "default";
     standard.path = "library/default";
-    standard.origin = ProjectOrigin{"default", 3, "0x00000000deadbeef"};
+    standard.origin = ProjectOrigin{"default", 3, "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"};
     ProjectLibrary mine;
     mine.name = "mine";
     mine.path = "library/mine";
@@ -96,7 +107,7 @@ TEST(ProjectFile, TheTextIsPinnedAndSurvivesTextAndBack) {
     ASSERT_EQ(back->libraries.size(), 2u);
     ASSERT_TRUE(back->libraries[0].origin.has_value());
     EXPECT_EQ(back->libraries[0].origin->version, 3u);
-    EXPECT_EQ(back->libraries[0].origin->hash, "0x00000000deadbeef");
+    EXPECT_EQ(back->libraries[0].origin->hash, "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     EXPECT_FALSE(back->libraries[0].writable);
     EXPECT_TRUE(back->libraries[1].writable);
     ASSERT_EQ(back->scenes.size(), 2u);
@@ -199,7 +210,7 @@ TEST(ProjectFile, UnknownMissingAndDuplicateKeysAreRefusedAtEveryLevel) {
     EXPECT_TRUE(refuses(with(body, "  scenes:\n    - \"scenes/lap.scene.yaml\"\n    - \"scenes/hover.scene.yaml\"\n", ""), Code::invalid_argument, "scenes"));
     EXPECT_TRUE(refuses(with(body, "{name: \"mine\", ", "{name: \"mine\", name: \"again\", "), Code::invalid_argument, "name"));
     EXPECT_TRUE(refuses(with(body, "writable: true}", "writable: true, color: 1}"), Code::invalid_argument, "color"));
-    EXPECT_TRUE(refuses(with(body, "hash: \"0x00000000deadbeef\"}", "hash: \"0x00000000deadbeef\", extra: 1}"), Code::invalid_argument, "extra"));
+    EXPECT_TRUE(refuses(with(body, "hash: \"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}", "hash: \"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", extra: 1}"), Code::invalid_argument, "extra"));
     EXPECT_TRUE(refuses(with(body, ", writable: false}", "}"), Code::invalid_argument, "writable"));
     EXPECT_TRUE(refuses(with(body, "writable: true}", "writable: maybe}"), Code::invalid_argument, "writable"));
     // the line is named, for the unknown key and for the missing and the duplicate ones
@@ -214,4 +225,119 @@ TEST(ProjectFile, LoadingAFileThatIsNotThereIsAnIoError) {
     ASSERT_FALSE(r.has_value());
     EXPECT_EQ(r.error().code, Code::io_error);
     EXPECT_NE(r.error().context.find("no_such"), std::string::npos);
+}
+
+TEST(ProjectFile, TheNameRulesIncludeWindowsDeviceNames) {
+    for (const char* bad : {"CON", "con", "Nul", "PRN", "aux", "COM1", "com9", "LPT1", "lpt9", "con.backup", "NUL.x"}) {
+        ProjectFile p = race_day();
+        p.name = bad;
+        EXPECT_TRUE(refused(p, "project.name")) << bad << " is a Windows device name";
+    }
+    for (const char* fine : {"console", "com10", "lpt0", "comet", "race day", "race-day"}) {
+        ProjectFile p = race_day();
+        p.name = fine;
+        EXPECT_TRUE(spade::scene::validate_project_file(p).has_value()) << fine;
+    }
+}
+
+TEST(ProjectFile, LibraryFoldersMayNotNestOrDifferOnlyInCase) {
+    ProjectFile p = race_day();
+    p.libraries[1].path = "library/default/extra";
+    EXPECT_TRUE(refused(p, "project.libraries[1].path")) << "inside another library's folder";
+    p = race_day();
+    p.libraries[0].path = "library/mine/default";
+    EXPECT_TRUE(refused(p, "project.libraries[1].path")) << "an earlier folder inside a later one: the later one is named";
+    p = race_day();
+    p.libraries[1].path = "Library/Default/x";
+    EXPECT_TRUE(refused(p, "project.libraries[1].path")) << "nesting is checked without regard to case";
+    p = race_day();
+    p.libraries[1].path = "library/default2";
+    EXPECT_TRUE(spade::scene::validate_project_file(p).has_value()) << "a name that merely starts the same is not nested";
+}
+
+TEST(ProjectFile, OriginFieldsAreChecked) {
+    ProjectFile p = race_day();
+    p.libraries[0].origin->version = 0;
+    EXPECT_TRUE(refused(p, "project.libraries[0].origin.version"));
+    for (const char* bad : {"0x00000000deadbeef", "sha256:", "sha256:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                            "sha256:0123456789abcdef", "sha1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                            "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"}) {
+        p = race_day();
+        p.libraries[0].origin->hash = bad;
+        EXPECT_TRUE(refused(p, "project.libraries[0].origin.hash")) << bad;
+    }
+    p = race_day();
+    p.libraries[0].origin->name.clear();
+    EXPECT_TRUE(refused(p, "project.libraries[0].origin.name"));
+}
+
+TEST(ProjectFile, TheVersionIsReadFirstAndRefusedByPathWhenBad) {
+    const std::string body(kBody);
+    EXPECT_TRUE(refuses(with(body, "project_version: 1\n", ""), Code::invalid_argument, "project_version"));
+    EXPECT_TRUE(refuses(with(body, "project_version: 1\n", "project_version: 1\nproject_version: 1\n"), Code::invalid_argument, "duplicate key 'project_version'"));
+    EXPECT_TRUE(refuses(with(body, "project_version: 1\n", "project_version: one\n"), Code::invalid_argument, "project_version"));
+    EXPECT_TRUE(refuses(with(body, "project_version: 1\n", "project_version: 1.5\n"), Code::invalid_argument, "project_version"));
+    EXPECT_TRUE(refuses(with(body, "project_version: 1\n", "project_version: 0\n"), Code::schema_mismatch, "schema version 0"));
+    // and the line is named
+    EXPECT_TRUE(refuses(with(body, "project_version: 1\n", "project_version: one\n"), Code::invalid_argument, "line 1"));
+}
+
+TEST(ProjectFile, TheFileNameIsTheProjectName) {
+    const spade::test::TempDir temp("project_stem");
+    const std::string text = spade::scene::project_to_yaml(race_day()).value();
+    const auto write = [&](const std::string& file_name) {
+        const std::filesystem::path path = temp.path() / file_name;
+        std::ofstream(path, std::ios::binary) << text;
+        return path;
+    };
+    EXPECT_TRUE(spade::scene::load_project_file(write("race_day.spade-project.yaml")).has_value());
+    const auto wrong = spade::scene::load_project_file(write("other.spade-project.yaml"));
+    ASSERT_FALSE(wrong.has_value());
+    EXPECT_EQ(wrong.error().code, Code::invalid_argument);
+    EXPECT_NE(wrong.error().context.find("other"), std::string::npos) << wrong.error().context;
+    EXPECT_NE(wrong.error().context.find("race_day"), std::string::npos) << wrong.error().context;
+    const auto not_a_project_name = spade::scene::load_project_file(write("race_day.yaml"));
+    ASSERT_FALSE(not_a_project_name.has_value()) << "the file name ends .spade-project.yaml";
+    EXPECT_NE(not_a_project_name.error().context.find(".spade-project.yaml"), std::string::npos);
+}
+
+namespace {
+void set_env(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+}  // namespace
+
+TEST(ProjectFile, RootsAreResolvedAgainstTheProjectFolderAndNothingElse) {
+    const spade::test::TempDir temp("project_roots");
+    const std::filesystem::path file = temp.path() / "race_day" / "race_day.spade-project.yaml";
+    const ProjectFile p = race_day();
+    const auto roots = spade::scene::project_library_roots(file, p);
+    ASSERT_TRUE(roots.has_value()) << roots.error().context;
+    ASSERT_EQ(roots->size(), 2u);
+    EXPECT_EQ((*roots)[0].name, "default");
+    EXPECT_EQ((*roots)[0].path, temp.path() / "race_day" / "library" / "default");
+    EXPECT_TRUE((*roots)[0].path.is_absolute());
+    EXPECT_FALSE((*roots)[0].writable);
+    EXPECT_EQ((*roots)[1].name, "mine");
+    EXPECT_EQ((*roots)[1].path, temp.path() / "race_day" / "library" / "mine");
+    EXPECT_TRUE((*roots)[1].writable);
+
+    // a relative project file: the folder it names is not known
+    const auto relative = spade::scene::project_library_roots("race_day/race_day.spade-project.yaml", p);
+    ASSERT_FALSE(relative.has_value());
+    EXPECT_NE(relative.error().context.find("race_day.spade-project.yaml"), std::string::npos);
+
+    // nothing is read from the environment
+    set_env("SPADE_LIBRARY", "Z:/garbage");
+    set_env("SPADE_HOME", "Z:/garbage");
+    const auto again = spade::scene::project_library_roots(file, p);
+    ASSERT_TRUE(again.has_value());
+    ASSERT_EQ(again->size(), roots->size());
+    for (std::size_t i = 0; i < roots->size(); ++i) {
+        EXPECT_EQ((*again)[i].path, (*roots)[i].path);
+    }
 }

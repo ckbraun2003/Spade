@@ -8,7 +8,8 @@
 // THE TEXT, top-level keys in this order:
 //   project_version: 1
 //   project:
-//     name:           the project's name; also the file's stem (<name>.spade-project.yaml), so it holds none of  / \ : * ? " < > |
+//     name:           the project's name; also the file's stem (<name>.spade-project.yaml), so it holds none of  / \ : * ? " < > | , does not end in a space
+//                     or a dot and is not a Windows device name (CON, NUL, COM1 ...)
 //     libraries:      [{name, path, origin, writable}] in display order. `name` is the root's name ([a-z][a-z0-9_]*), unique; `path` the root's
 //                     folder (relative, forward slashes, no '..'), unique; `origin` OPTIONAL, written only when set: {name, version, hash}, what
 //                     the copy started from (the library it was copied from, that root's version, the copy's hash at copy time), so "the copy
@@ -30,6 +31,7 @@
 #include <vector>
 
 #include "core/error.hpp"
+#include "scene/library_set.hpp"
 
 namespace spade::scene {
 
@@ -66,7 +68,12 @@ struct ProjectFile {
 // and the line and column.
 [[nodiscard]] Result<ProjectFile> project_from_yaml(std::string_view text);
 
-// Reads `path` and runs project_from_yaml(). io_error when it cannot be read; a parse diagnostic comes back prefixed with the path.
+// Reads `path` and runs project_from_yaml(). io_error when it cannot be read; a parse diagnostic comes back prefixed with the path. The file's name must
+// be <name>.spade-project.yaml with the project's own name (invalid_argument naming both otherwise).
 [[nodiscard]] Result<ProjectFile> load_project_file(const std::filesystem::path& path);
+
+// The libraries as the roots open_libraries() takes: in the file's order, each folder joined to the project file's folder (absolute). `project_file`
+// must be absolute (invalid_argument naming it otherwise). Nothing is read from the environment.
+[[nodiscard]] Result<std::vector<LibraryRootSpec>> project_library_roots(const std::filesystem::path& project_file, const ProjectFile& file);
 
 }  // namespace spade::scene
