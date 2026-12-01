@@ -179,7 +179,9 @@ add_executable(spade_tests
     test_render_item_layer.cpp
     test_render_pick_layer.cpp
     test_render_world_layer.cpp
+    test_render_grid_aa.cpp
     test_render_camera_follow.cpp
+    test_view_decor.cpp
     test_camera_shade.cpp
     test_camera_frame.cpp
     test_camera_mount.cpp
@@ -199,7 +201,9 @@ add_executable(spade_tests
     test_group_file.cpp
     test_project_file.cpp
     test_project.cpp
+    test_format_doc.cpp
     test_library_group.cpp
+    test_scene_bounds.cpp
     test_library_starters.cpp
     test_group_generators.cpp
     test_scene_v7.cpp
@@ -799,7 +803,7 @@ endif()
 # <GL/gl.h> beside it. glad is linked here, not through render_gl: the test
 # calls GL itself, and render_gl keeps its own private function table.
 if(SPADE_RENDER_GL AND TARGET glfw)
-    target_sources(spade_tests PRIVATE test_gpu_gl_renderer.cpp test_gpu_csg_upload_cost.cpp test_gpu_blowup_field.cpp test_gpu_item_layer.cpp)
+    target_sources(spade_tests PRIVATE test_gpu_gl_renderer.cpp test_gpu_csg_upload_cost.cpp test_gpu_blowup_field.cpp test_gpu_item_layer.cpp test_gpu_grid_aa.cpp)
     target_link_libraries(spade_tests PRIVATE spade::render_gl glfw glad)
     target_compile_definitions(spade_tests PRIVATE GLFW_INCLUDE_NONE)
 endif()

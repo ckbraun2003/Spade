@@ -19,7 +19,11 @@ struct Ray {
     glm::vec3 direction{0.0f, 0.0f, -1.0f};   // unit
 };
 
-// Screen pixel -> world ray.
+// Screen pixel -> world ray. The pixel is pick_at's (render/pick.hpp; the one pixel
+// convention in Spade, TD's WP1 ruling): continuous framebuffer pixels, the origin the
+// top-left CORNER, so (0.5, 0.5) is the first pixel's centre and (width / 2, height / 2)
+// the frame's centre. A mouse position goes straight through, and the gizmo's project()
+// returns the same pixels.
 //
 // THE CONVENTION IS THE ENGINE'S AND IS NOT NEGOTIABLE HERE: camera space is
 // right-handed with FORWARD = local -Z (raster_cpu.cpp's own derivation), and
@@ -34,8 +38,8 @@ struct Ray {
     const float h = static_cast<float>(height == 0u ? 1u : height);
     const float tan_half = std::tan(camera.fov_y_radians * 0.5f);
     const float aspect = w / h;
-    const float ndc_x = (2.0f * (px + 0.5f) / w - 1.0f) * aspect * tan_half;
-    const float ndc_y = (1.0f - 2.0f * (py + 0.5f) / h) * tan_half;
+    const float ndc_x = (2.0f * px / w - 1.0f) * aspect * tan_half;
+    const float ndc_y = (1.0f - 2.0f * py / h) * tan_half;
     const glm::vec3 dir_cam = glm::normalize(glm::vec3(ndc_x, ndc_y, -1.0f));
     Ray r;
     r.origin = camera.position;

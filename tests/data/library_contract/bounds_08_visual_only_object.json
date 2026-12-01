@@ -1,0 +1,42 @@
+{
+ "description": "an object with no collider: ok, no box, one no_bounds warning (not a refusal)",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "bounds:object.ghost"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": null,
+   "min": null
+  },
+  "warnings": [
+   {
+    "code": "no_bounds",
+    "field": null,
+    "id": "bounds:object.ghost",
+    "issues": [],
+    "message": "'bounds:object.ghost' has no collider, so no box is known (a visual-only object: the mesh box is not read yet)",
+    "path": null,
+    "root": "bounds",
+    "severity": "warning"
+   }
+  ]
+ }
+}

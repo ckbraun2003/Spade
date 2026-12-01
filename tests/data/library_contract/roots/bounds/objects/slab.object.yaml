@@ -1,0 +1,21 @@
+object_version: 1
+
+object:
+  name: "slab"
+  pose: {position: [10, 0, 0], orientation: [1, 0, 0, 0], scale: 1}
+  collider:
+    sdf:
+      transforms:
+        # [0]
+        - world_to_local: [1, 0, 0, 0,
+                           0, 1, 0, 0,
+                           0, 0, 1, 0,
+                           0, 0, 0, 1]
+          scale: 1
+      nodes:
+        - {prim: box, transform: 0, params: [1, 0.5, 2, 0]}
+      node_materials: ["m"]
+  visual: {mesh_ref: "", material: ""}
+
+materials:
+  - {name: "m", base_color: [0.5, 0.5, 0.5, 1], shading: "lambert"}

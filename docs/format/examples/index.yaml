@@ -1,0 +1,15 @@
+# A single-folder library index (library_version 2): the list of what one folder offers. HAND-WRITTEN, never regenerated, so unlike the
+# other examples it is read and validated but not re-saved byte for byte. Each entry has a `name`, a `category`, a `file` relative to the
+# index (forward slashes, no '..') and an optional `thumbnail`. A library ROOT (library.yaml, library_version 3) names its per-kind
+# indexes, whose entries also carry an `id` (kind first, e.g. object.box); see assets/library/library.yaml and assets/library/index.yaml.
+
+library_version: 2
+
+entries:
+  - name: "Box"
+    category: "primitives"
+    file: "primitives/box.object.yaml"
+
+  - name: "Crate"
+    category: "bodies"
+    file: "bodies/crate.model.yaml"

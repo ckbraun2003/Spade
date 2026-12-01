@@ -1,0 +1,45 @@
+{
+ "description": "a generator ref: 4 wall pairs, 4 m clear width",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "generator": {
+   "name": "wall_corridor",
+   "params": {
+    "segments": 4,
+    "width": 4.0
+   }
+  }
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    2.2000229358673096,
+    2.0000228881835938,
+    12.000022888183594
+   ],
+   "min": [
+    -2.2000229358673096,
+    -2.288818359375e-05,
+    -2.2888185412739404e-05
+   ]
+  },
+  "warnings": []
+ }
+}

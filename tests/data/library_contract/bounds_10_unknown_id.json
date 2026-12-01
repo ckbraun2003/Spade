@@ -1,0 +1,36 @@
+{
+ "description": "an id that is not there is entry_not_found",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 1,
+ "request": {
+  "entry": "bounds:object.no_such"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": false,
+  "op": "bounds",
+  "refusal": {
+   "code": "entry_not_found",
+   "field": null,
+   "id": "bounds:object.no_such",
+   "issues": [],
+   "message": "root 'bounds' has no entry 'bounds:object.no_such'",
+   "path": null,
+   "root": "bounds",
+   "severity": "error"
+  }
+ }
+}

@@ -1176,14 +1176,49 @@ float distance_to_nearest_line(float c, float spacing) {
     return abs(c - k * spacing);
 }
 
-// render/scene.hpp's ground_grid_coverage(), with the basis precomputed.
-float ground_grid_coverage(vec3 hit, vec3 u, vec3 v, float view_distance) {
+// render/scene.hpp's ground_grid_tent_area(), ground_grid_axis_coverage() and ground_grid_coverage(), with the basis
+// precomputed: one family of lines box-filtered over the pixel's footprint (the tent's exact area function), fading
+// into the mean once the lines are denser than a pixel, then the two families, then the rational fade.
+float ground_grid_tent_area(float x, float hw) {
+    if (x <= -hw) return 0.0;
+    if (x >= hw) return hw;
+    if (x <= 0.0) return (x + hw) * (x + hw) / (2.0 * hw);
+    return hw - (hw - x) * (hw - x) / (2.0 * hw);
+}
+
+float ground_grid_axis_coverage(float c, float spacing, float hw, float fw) {
+    if (!(fw < 1.0e9)) fw = 1.0e9;
+    float k_line = floor(c / spacing + 0.5);
+    float s = c - k_line * spacing;
+    float line;
+    if (fw < 1.0e-5) {
+        float d = abs(s);
+        line = d < hw ? 1.0 - d / hw : 0.0;
+    } else {
+        line = (ground_grid_tent_area(s + 0.5 * fw, hw) - ground_grid_tent_area(s - 0.5 * fw, hw)) / fw;
+    }
+    float half_spacing = 0.5 * spacing;
+    float k = (fw - half_spacing) / half_spacing;
+    k = k < 0.0 ? 0.0 : (k > 1.0 ? 1.0 : k);
+    float mean = hw / spacing < 1.0 ? hw / spacing : 1.0;
+    return line + (mean - line) * k;
+}
+
+float ground_grid_coverage(vec3 hit, vec3 n, vec3 u, vec3 v, vec3 ray, vec3 step_x, vec3 step_y, float t, float view_distance) {
     float hw = uGridHalfWidth * (1.0 + view_distance * uGridWidthGrowth);
-    float d = min(distance_to_nearest_line(dot(hit, u), uGridSpacing),
-                  distance_to_nearest_line(dot(hit, v), uGridSpacing));
-    if (d >= hw) return 0.0;
+    float denom = dot(n, ray);
+    float kx = dot(n, step_x) / denom;
+    float ky = dot(n, step_y) / denom;
+    vec3 dx = (step_x - ray * kx) * t;
+    vec3 dy = (step_y - ray * ky) * t;
+    float fu = abs(dot(u, dx)) + abs(dot(u, dy));
+    float fv = abs(dot(v, dx)) + abs(dot(v, dy));
+    float cov_u = ground_grid_axis_coverage(dot(hit, u), uGridSpacing, hw, fu);
+    float cov_v = ground_grid_axis_coverage(dot(hit, v), uGridSpacing, hw, fv);
+    float edge = cov_u + cov_v - cov_u * cov_v;
+    if (edge == 0.0) return 0.0;
     float r = view_distance / uGridFadeDistance;
-    return (1.0 - d / hw) * (1.0 / (1.0 + r * r));
+    return edge * (1.0 / (1.0 + r * r));
 }
 
 void main() {
@@ -1230,7 +1265,10 @@ void main() {
         // Shaded, then shadowed, then gridded, then blended: raster_cpu's order.
         color = uPlanes[best].color - uPlanes[best].sun * (1.0 - sample_shadow(hit, uPlanes[best].normal));
         if (uGridEnabled != 0u) {
-            float cov = ground_grid_coverage(hit, uPlanes[best].grid_u, uPlanes[best].grid_v, view_distance);
+            // What the ray changes by one pixel (right, down): the same terms the ray itself is built from.
+            vec3 step_x = uRight * (2.0 * uAspect / (uInvTanHalfFov * uViewport.x));
+            vec3 step_y = uUp * (-2.0 / (uInvTanHalfFov * uViewport.y));
+            float cov = ground_grid_coverage(hit, uPlanes[best].normal, uPlanes[best].grid_u, uPlanes[best].grid_v, ray, step_x, step_y, best_t, view_distance);
             color = color + (uGridColor - color) * cov;
         }
         color = horizon_blend(color, sky, view_distance);

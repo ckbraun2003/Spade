@@ -1,0 +1,50 @@
+{
+ "description": "a group with a visual-only member: the known member's box and a bounds_partial warning naming the skipped one",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "bounds:group.mixed"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    1.000030517578125,
+    0.500030517578125,
+    2.000030517578125
+   ],
+   "min": [
+    -1.000030517578125,
+    -0.500030517578125,
+    -2.000030517578125
+   ]
+  },
+  "warnings": [
+   {
+    "code": "bounds_partial",
+    "field": null,
+    "id": "bounds:group.mixed",
+    "issues": [],
+    "message": "the box of 'bounds:group.mixed' leaves out the members with no box: 'g'",
+    "path": null,
+    "root": "bounds",
+    "severity": "warning"
+   }
+  ]
+ }
+}

@@ -121,6 +121,17 @@ class EditorRun {
                 if (!body) return std::unexpected(body.error());
                 omega.assign(ref.rotor_count, 0.0f);
                 const analysis::Controls c = names_[i] == piloted ? controls : analysis::Controls{};
+                // The pilot's arm button is the simulation's armed flag (Simulation::set_armed), set when it
+                // changes and read back off the rotor rows, so a snapshot of the run carries it and nothing
+                // here can drift from it. The controller's raw command then follows (arming lifts the command to
+                // the idle floor, disarming zeroes it; the controller's own command overwrites either).
+                if (ref.rotor_count > 0) {
+                    const Result<const vehicles::RotorRow*> row = run_->sim.rotor(ref, 0);
+                    if (!row) return std::unexpected(row.error());
+                    if (((*row)->armed != 0u) != c.armed) {
+                        if (Result<void> a = run_->sim.set_armed(ref, c.armed); !a) return a;
+                    }
+                }
                 if (Result<void> r = flight_[i]->command(c, **body, omega); !r) return r;
                 if (Result<void> r = run_->sim.set_rotor_commands(ref, omega); !r) return r;
             }

@@ -1,0 +1,14 @@
+object_version: 1
+
+object:
+  name: "ghost"
+  pose: {position: [0, 0, 0], orientation: [1, 0, 0, 0], scale: 1}
+  collider:
+    sdf:
+      transforms: []
+      nodes: []
+      node_materials: []
+  visual: {mesh_ref: "gates/ghost", material: "m"}
+
+materials:
+  - {name: "m", base_color: [0.5, 0.5, 0.5, 1], shading: "lambert"}

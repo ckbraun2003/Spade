@@ -547,3 +547,98 @@ TEST(EditorRun, ARebuildKeepsTheLiveWindUnlessTheDocumentsWindChanged) {
     ASSERT_TRUE(run.rebuild(support::sample_scene(), windier).has_value());
     EXPECT_EQ(run.wind(), windier.environment.wind) << "the edited document's wind wins";
 }
+
+// B1 (the pilot's arm and disarm reach Physics' Simulation::set_armed): Arm is the armed lane on every rotor row of the piloted
+// drone and of no other vehicle, Disarm clears it, and the lane is read back off the rows, so it is the simulation's own state.
+namespace {
+
+[[nodiscard]] std::vector<uint32_t> armed_lanes(const ed::EditorRun& run, std::string_view name) {
+    std::vector<uint32_t> lanes;
+    const std::optional<spade::VehicleRef> ref = run.vehicle_ref(name);
+    EXPECT_TRUE(ref.has_value()) << name;
+    if (!ref) return lanes;
+    for (uint32_t r = 0; r < ref->rotor_count; ++r) {
+        const Result<const spade::vehicles::RotorRow*> row = run.sim().rotor(*ref, r);
+        EXPECT_TRUE(row.has_value());
+        if (row) lanes.push_back((*row)->armed);
+    }
+    return lanes;
+}
+
+// Every rotor's commanded speed (omega_cmd). set_rotor_commands is the raw door and never looks at the armed lane, so the lane alone does not
+// show a disarmed drone is still: its commands must be zero as well (the lead, O167).
+[[nodiscard]] std::vector<float> commands(const ed::EditorRun& run, std::string_view name) {
+    std::vector<float> out;
+    const std::optional<spade::VehicleRef> ref = run.vehicle_ref(name);
+    EXPECT_TRUE(ref.has_value()) << name;
+    if (!ref) return out;
+    for (uint32_t r = 0; r < ref->rotor_count; ++r) {
+        const Result<const spade::vehicles::RotorRow*> row = run.sim().rotor(*ref, r);
+        EXPECT_TRUE(row.has_value());
+        if (row) out.push_back((*row)->omega_cmd);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(EditorRun, TheArmButtonIsTheSimulationsArmedFlag) {
+    const spade::scene::SceneDesc s =
+        with_library_drone(support::sample_scene(), "reference_quad", "quad", glm::vec3(4.0f, 0.3f, 4.0f));
+    Result<ed::EditorRun> run = ed::EditorRun::start(s, support::sample_world(), ed::records_for(support::hover_scene()));
+    ASSERT_TRUE(run.has_value()) << run.error().context;
+    ASSERT_TRUE(run->flies("quad"));
+    const uint32_t rotors = run->vehicle_ref("quad")->rotor_count;
+    ASSERT_GT(rotors, 0u);
+    const std::vector<uint32_t> disarmed(rotors, 0u);
+    const std::vector<uint32_t> armed(rotors, 1u);
+    EXPECT_EQ(armed_lanes(*run, "quad"), disarmed) << "a spawned drone is disarmed";
+    EXPECT_EQ(commands(*run, "quad"), std::vector<float>(rotors, 0.0f)) << "and commanded nothing";
+
+    spade::analysis::Controls controls;
+    controls.armed = true;
+    controls.throttle = 0.1f;
+    ASSERT_TRUE(run->step(3, "quad", controls).has_value());
+    EXPECT_EQ(armed_lanes(*run, "quad"), armed) << "Arm: the lane on every rotor row of the piloted drone";
+    for (const float cmd : commands(*run, "quad")) EXPECT_GT(cmd, 0.0f) << "an armed drone is commanded at least its idle";
+    for (std::size_t i = 0; i < s.vehicles.size(); ++i) {
+        if (s.vehicles[i].name != "quad") {
+            const std::vector<uint32_t> lanes = armed_lanes(*run, s.vehicles[i].name);
+            EXPECT_EQ(std::count(lanes.begin(), lanes.end(), 1u), 0) << s.vehicles[i].name << " is not the piloted drone";
+            // A vehicle Run does not fly keeps the command its scene started it with (the sample scene's hover quad spins at its hover speed); only a flown, unpiloted one is commanded nothing.
+            if (!run->flies(s.vehicles[i].name)) continue;
+            for (const float cmd : commands(*run, s.vehicles[i].name)) {
+                EXPECT_EQ(cmd, 0.0f) << s.vehicles[i].name << " is not the piloted drone: no command";
+            }
+        }
+    }
+
+    ASSERT_TRUE(run->step(2, "quad", controls).has_value());
+    EXPECT_EQ(armed_lanes(*run, "quad"), armed) << "it stays armed while the pilot holds the arm";
+
+    controls.armed = false;
+    ASSERT_TRUE(run->step(1, "quad", controls).has_value());
+    EXPECT_EQ(armed_lanes(*run, "quad"), disarmed) << "Disarm: the lane clears";
+    EXPECT_EQ(commands(*run, "quad"), std::vector<float>(rotors, 0.0f)) << "Disarm: every rotor's command is zero";
+
+    ASSERT_TRUE(run->step(2).has_value());
+    EXPECT_EQ(armed_lanes(*run, "quad"), disarmed) << "a step with nobody piloted leaves it disarmed";
+    EXPECT_EQ(commands(*run, "quad"), std::vector<float>(rotors, 0.0f)) << "and its commands zero";
+}
+
+TEST(EditorRun, AnArmedRunsPilotedDroneIsDisarmedWhenAnotherIsPiloted) {
+    const spade::scene::SceneDesc s =
+        with_library_drone(support::sample_scene(), "reference_quad", "quad", glm::vec3(4.0f, 0.3f, 4.0f));
+    Result<ed::EditorRun> run = ed::EditorRun::start(s, support::sample_world(), ed::records_for(support::hover_scene()));
+    ASSERT_TRUE(run.has_value()) << run.error().context;
+    spade::analysis::Controls controls;
+    controls.armed = true;
+    controls.throttle = 0.1f;
+    ASSERT_TRUE(run->step(1, "quad", controls).has_value());
+    const uint32_t rotors = run->vehicle_ref("quad")->rotor_count;
+    ASSERT_EQ(armed_lanes(*run, "quad"), std::vector<uint32_t>(rotors, 1u));
+    // The pilot moves to a name the run does not have: every flown drone is commanded disarmed, so "quad" is too.
+    ASSERT_TRUE(run->step(1, "nobody", controls).has_value());
+    EXPECT_EQ(armed_lanes(*run, "quad"), std::vector<uint32_t>(rotors, 0u));
+    EXPECT_EQ(commands(*run, "quad"), std::vector<float>(rotors, 0.0f)) << "the drone left behind is commanded nothing";
+}

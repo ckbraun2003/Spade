@@ -1,0 +1,6 @@
+group_version: 1
+group:
+  name: "hollow"
+  members:
+    - {name: "g", object: "bounds:object.ghost", pose: {position: [0, 0, 0], orientation: [1, 0, 0, 0], scale: 1}}
+  spawns: []

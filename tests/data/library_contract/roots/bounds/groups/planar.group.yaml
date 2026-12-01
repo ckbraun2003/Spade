@@ -1,0 +1,7 @@
+group_version: 1
+group:
+  name: "planar"
+  members:
+    - {name: "a", object: "bounds:object.slab", pose: {position: [0, 0, 0], orientation: [1, 0, 0, 0], scale: 1}}
+    - {name: "p", object: "bounds:object.plane", pose: {position: [0, 0, 0], orientation: [1, 0, 0, 0], scale: 1}}
+  spawns: []

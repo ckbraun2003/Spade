@@ -5,7 +5,7 @@
 //                                             real library. KAT's test double replays the same files. `message` is ignored (it is for people
 //                                             and may change); `$FIXTURES` is this folder, so the files carry no machine's path
 //   LibraryC.TheGoldenFilesCoverTheSlice      every op the slice answers has a golden, and so does each refusal code it can raise
-//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.1"
+//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.2", the format and the minor every response carries
 //   LibraryC.MisuseAnswersTwo                 a null handle, op or request answers 2, with the refusal when there is somewhere to put it
 //   LibraryC.AResponseIsFreedWithTheLibrarysFree   free(nullptr) and close(nullptr) are fine
 //   LibraryC.ReadsRunConcurrentlyOnOneHandle  four threads find the same entry and get the same answer
@@ -30,7 +30,9 @@
 #include <nlohmann/json.hpp>
 
 #include "../tools/library_c/spade_library.h"
+#include "scene/bounds.hpp"
 #include "scene/compose.hpp"
+#include "scene/library_set.hpp"
 #include "scene/model_file.hpp"
 #include "scene/scene_file.hpp"
 #include "world/world_file.hpp"
@@ -171,18 +173,25 @@ TEST(LibraryC, TheGoldenFilesCoverTheSlice) {
             }
         }
     }
-    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile", "compose"}) {
+    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile", "compose", "bounds"}) {
         EXPECT_TRUE(ops.count(op) != 0) << "no golden exchange for op " << op;
     }
     for (const char* code :
          {"invalid_request", "unknown_op", "unsupported_format", "not_implemented", "relative_path", "duplicate_root", "open_failed", "root_unavailable",
           "root_not_loaded", "bare_id", "entry_not_found", "store_file_missing", "hash_mismatch", "adjust_out_of_range", "scene_invalid", "world_hash_mismatch",
-          "compose_refused", "world_file_missing", "world_path_escapes", "capacity_exceeded"}) {
+          "compose_refused", "world_file_missing", "world_path_escapes", "capacity_exceeded", "invalid_entry", "invalid_generator", "unbounded", "no_bounds",
+          "bounds_partial"}) {
         EXPECT_TRUE(codes.count(code) != 0) << "no golden exchange raises " << code;
     }
 }
 
-TEST(LibraryC, TheVersionStringIsTheFormat) { EXPECT_STREQ(spade_lib_version(), "spade.library/1.1"); }
+TEST(LibraryC, TheVersionStringIsTheFormat) {
+    EXPECT_STREQ(spade_lib_version(), "spade.library/1.2");
+    // the string and the response say the same pair: format "spade.library/1", minor 2
+    const Exchange ex = run(Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}}, "hash_text", Json{{"text", "abc"}});
+    ASSERT_EQ(ex.rc, 0) << ex.response.dump(2);
+    EXPECT_EQ(std::string(spade_lib_version()), ex.response.at("format").get<std::string>() + "." + std::to_string(ex.response.at("minor").get<int>()));
+}
 
 TEST(LibraryC, MisuseAnswersTwo) {
     char* response = nullptr;
@@ -623,7 +632,7 @@ spade::scene::SceneDesc v7_scene() {
     g.source = "default:group.gate_ring";
     g.source_hash = "sha256:" + std::string(64, 'b');
     g.pose.position = {10.0f, 0.0f, 2.0f};
-    g.pose.rotation = glm::angleAxis(0.5f, glm::vec3(0, 1, 0));
+    g.pose.rotation = glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f);  // a quarter turn about y, as literals: the same bits on every compiler (a golden pins the answer)
     g.pose.scale = 2.0f;
     g.members.push_back(collider_only("one", {1.0f, 1.0f, 0.0f}));
     g.members[0].source = "default:object.gate";
@@ -646,6 +655,63 @@ spade::scene::SceneDesc v7_scene() {
 }
 
 }  // namespace
+
+namespace {
+
+// A group with a start point and no edit, no layer, no view: the plain case of the manifest.
+spade::scene::SceneDesc plain_group_scene() {
+    namespace sc = spade::scene;
+    const auto world = spade::load_world_file(scenes_dir() / "gate.world.yaml");
+    sc::SceneDesc s;
+    s.name = "plain_group";
+    s.world.file = "gate.world.yaml";
+    s.world.hash = sc::world_hash(*world).value();
+    sc::SceneGroup g;
+    g.name = "slalom";
+    g.source = "default:group.slalom";
+    g.source_hash = "sha256:" + std::string(64, 'a');
+    g.pose.position = {0.0f, 0.0f, 4.0f};
+    for (const char* name : {"pole_1", "pole_2"}) {
+        g.members.push_back(collider_only(name, {name[5] == '1' ? -1.5f : 1.5f, 1.0f, name[5] == '1' ? 0.0f : 3.0f}));
+        g.members.back().source = "default:object.pole";
+        g.members.back().source_hash = "sha256:" + std::string(64, 'd');
+    }
+    sc::SceneSpawn start;
+    start.name = "start";
+    start.pose.position = {0.0f, 0.25f, -1.0f};
+    g.spawns.push_back(start);
+    s.groups.push_back(g);
+    return s;
+}
+
+}  // namespace
+
+// C25: the two manifest exchanges are golden files (replayed by EveryGoldenExchangeReplays). A missing one fails here with the exact file it should hold, written from the
+// live answer, so the file is checked in by reading it once and then replayed against the library for good.
+TEST(LibraryC, TheGroupManifestGoldensExist) {
+    namespace sc = spade::scene;
+    struct Golden {
+        const char* file;
+        const char* description;
+        sc::SceneDesc scene;
+    };
+    const Golden goldens[] = {
+        {"compose_12_group_manifest.json", "a scene with a group and its start point composes: one row per member named <group>/<member> at its world pose, the group's list, no views, no edited member", plain_group_scene()},
+        {"compose_13_edited_member_and_views.json", "a group with an edited member, layers and a view: edited is true on exactly the member with a source_pose, layers on the rows, the views come back", v7_scene()},
+    };
+    for (const Golden& g : goldens) {
+        if (fs::exists(fixtures() / g.file)) continue;
+        const Exchange ex = compose_call(sc::scene_to_yaml(g.scene).value());
+        Json golden = Json::object();
+        golden["description"] = g.description;
+        golden["open"] = Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}};
+        golden["op"] = "compose";
+        golden["request"] = compose_request(sc::scene_to_yaml(g.scene).value());
+        golden["rc"] = ex.rc;
+        golden["response"] = ex.response;
+        ADD_FAILURE() << g.file << " is missing; it should hold:\n<<<GOLDEN\n" << replace_all(golden.dump(1), generic(fixtures()), "$FIXTURES") << "\nGOLDEN>>>";
+    }
+}
 
 TEST(LibraryC, ComposeManifestCarriesGroupsLayersAndViews) {
     namespace sc = spade::scene;
@@ -746,10 +812,227 @@ TEST(LibraryC, ASceneRefusalNamesTheDottedFieldOfItsKey) {
     EXPECT_TRUE(ex.response.at("refusal").at("field").is_null()) << ex.response.dump(2);
 }
 
+// The `bounds` op (spade.library/1.2; Test/Docs E11-E16). The roots are the shipped library as "default" and the bounds fixture as "bounds".
+namespace {
+
+Json bounds_open() {
+    return Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / ".." / ".." / ".." / "assets" / "library")}},
+                                       Json{{"name", "bounds"}, {"path", generic(fixtures() / "roots" / "bounds")}}})}};
+}
+
+Exchange bounds_call(const Json& request) { return run(bounds_open(), "bounds", request); }
+
+Json generator_ref(const std::string& name, Json params) { return Json{{"generator", Json{{"name", name}, {"params", std::move(params)}}}}; }
+
+spade::scene::LibrarySet bounds_roots() {
+    namespace sc = spade::scene;
+    sc::LibraryRootSpec def;
+    def.name = "default";
+    def.path = fs::path(SPADE_REPO_DIR) / "assets" / "library";
+    sc::LibraryRootSpec fixture;
+    fixture.name = "bounds";
+    fixture.path = fixtures() / "roots" / "bounds";
+    return sc::open_libraries(std::vector<sc::LibraryRootSpec>{def, fixture}).value();
+}
+
+float num(const Json& v) { return v.get<float>(); }
+
+}  // namespace
+
+// E16: the minor is 2 on every response, the format is still spade.library/1.
+TEST(LibraryC, TheVersionIsFormat1Minor2) {
+    const Exchange ex = run(bounds_open(), "hash_text", Json{{"text", "abc"}});
+    ASSERT_EQ(ex.rc, 0) << ex.response.dump(2);
+    EXPECT_EQ(ex.response.at("format"), "spade.library/1");
+    EXPECT_EQ(ex.response.at("minor"), 2);
+    const Exchange refused = run(Json(), "no_such_op", Json::object());
+    EXPECT_EQ(refused.response.at("minor"), 2) << "a refusal carries it too";
+    // a request that names the format still works, with or without a minor
+    const Exchange named = run(bounds_open(), "hash_text", Json{{"format", "spade.library/1"}, {"text", "abc"}});
+    ASSERT_EQ(named.rc, 0) << named.response.dump(2);
+    EXPECT_EQ(named.response.at("result"), ex.response.at("result")) << "the old ops' result is what it was";
+}
+
+// E11, E12: the box of an entry through the op, in the entry's own frame, equal to the C++ call bit for bit.
+TEST(LibraryC, BoundsOfAnObjectAndAGroupThroughTheOp) {
+    namespace sc = spade::scene;
+    const sc::LibrarySet set = bounds_roots();
+    // the slab, a box of half extents (1, 0.5, 2): the numbers are worked from its collider (the file's pose is not applied), sdf_bounds' padding added to them
+    const Exchange slab = bounds_call(Json{{"entry", "bounds:object.slab"}});
+    ASSERT_EQ(slab.rc, 0) << slab.response.dump(2);
+    const Json& result = slab.response.at("result");
+    ASSERT_EQ(result.at("min").size(), 3u);
+    const float lo[3] = {-1.0f, -0.5f, -2.0f}, hi[3] = {1.0f, 0.5f, 2.0f};
+    for (int a = 0; a < 3; ++a) {
+        EXPECT_LE(num(result.at("min")[a]), lo[a]) << a;
+        EXPECT_GE(num(result.at("max")[a]), hi[a]) << a;
+        EXPECT_NEAR(num(result.at("min")[a]), lo[a], 3.1e-5f) << a;
+        EXPECT_NEAR(num(result.at("max")[a]), hi[a], 3.1e-5f) << a;
+    }
+    EXPECT_EQ(slab.response.at("warnings").size(), 0u);
+    EXPECT_EQ(slab.response.at("op"), "bounds");
+    // a group: the union, the same floats as the C++ call
+    for (const char* id : {"bounds:group.stack", "bounds:group.turned", "default:group.gate_ring"}) {
+        const Exchange ex = bounds_call(Json{{"entry", id}});
+        ASSERT_EQ(ex.rc, 0) << id << ex.response.dump(2);
+        const auto direct = sc::entry_bounds(set, id);
+        ASSERT_TRUE(direct.has_value() && direct->box.has_value()) << id;
+        for (int a = 0; a < 3; ++a) {
+            EXPECT_EQ(num(ex.response.at("result").at("min")[a]), direct->box->min[a]) << id << " min " << a;
+            EXPECT_EQ(num(ex.response.at("result").at("max")[a]), direct->box->max[a]) << id << " max " << a;
+            EXPECT_LE(num(ex.response.at("result").at("min")[a]), num(ex.response.at("result").at("max")[a]));
+        }
+    }
+}
+
+// E13: a generator ref goes through make_generated: all four answer, the ring's radius sets the box, a bad parameter is the generator's own refusal.
+TEST(LibraryC, BoundsOfAGeneratorRef) {
+    namespace sc = spade::scene;
+    const sc::LibrarySet set = bounds_roots();
+    const auto extent = [](const Exchange& ex, int axis) {
+        return num(ex.response.at("result").at("max")[axis]) - num(ex.response.at("result").at("min")[axis]);
+    };
+    const Exchange small = bounds_call(generator_ref("gate_ring", Json{{"count", 8}, {"radius", 10.0}}));
+    const Exchange big = bounds_call(generator_ref("gate_ring", Json{{"count", 8}, {"radius", 14.0}}));
+    ASSERT_EQ(small.rc, 0) << small.response.dump(2);
+    ASSERT_EQ(big.rc, 0) << big.response.dump(2);
+    EXPECT_NEAR(extent(big, 0) - extent(small, 0), 8.0f, 1e-4f);
+    EXPECT_NEAR(extent(big, 2) - extent(small, 2), 8.0f, 1e-4f);
+    const struct {
+        const char* name;
+        Json params;
+    } all[] = {{"gate_ring", Json{{"count", 8}, {"radius", 10.0}}},
+               {"figure_eight", Json{{"count", 12}, {"radius", 8.0}}},
+               {"slalom", Json{{"count", 6}, {"spacing", 3.0}}},
+               {"wall_corridor", Json{{"segments", 4}, {"width", 4.0}}}};
+    for (const auto& g : all) {
+        const Exchange ex = bounds_call(generator_ref(g.name, g.params));
+        ASSERT_EQ(ex.rc, 0) << g.name << ex.response.dump(2);
+        sc::SceneGeneratorRef ref;
+        ref.name = g.name;
+        for (auto it = g.params.begin(); it != g.params.end(); ++it) ref.params.emplace_back(it.key(), it.value().get<double>());
+        const auto direct = sc::generated_bounds(set, ref);
+        ASSERT_TRUE(direct.has_value() && direct->box.has_value()) << g.name;
+        for (int a = 0; a < 3; ++a) {
+            EXPECT_EQ(num(ex.response.at("result").at("min")[a]), direct->box->min[a]) << g.name << a;
+            EXPECT_EQ(num(ex.response.at("result").at("max")[a]), direct->box->max[a]) << g.name << a;
+        }
+    }
+    // the generator's words, as a refusal not a warning, with the field of the parameter
+    const Exchange bad = bounds_call(generator_ref("gate_ring", Json{{"count", 8}, {"radius", 0.5}}));
+    ASSERT_EQ(bad.rc, 1) << bad.response.dump(2);
+    EXPECT_EQ(bad.response.at("refusal").at("code"), "invalid_generator");
+    EXPECT_EQ(bad.response.at("refusal").at("field"), "generator.params.radius");
+    EXPECT_NE(bad.response.at("refusal").at("message").get<std::string>().find("ring radius"), std::string::npos);
+    const Exchange unknown = bounds_call(generator_ref("no_such", Json{{"count", 8}}));
+    ASSERT_EQ(unknown.rc, 1);
+    EXPECT_EQ(unknown.response.at("refusal").at("code"), "invalid_generator");
+    EXPECT_EQ(unknown.response.at("refusal").at("field"), "generator.name");
+}
+
+// E14: no box is an answer with a warning, never a refusal; the rest are refusals with their codes.
+TEST(LibraryC, BoundsAnswersNoneWithAWarningAndRefusesTheRest) {
+    const auto warning_code = [](const Exchange& ex) { return ex.response.at("warnings")[0].at("code").get<std::string>(); };
+    const Exchange ghost = bounds_call(Json{{"entry", "bounds:object.ghost"}});
+    ASSERT_EQ(ghost.rc, 0) << ghost.response.dump(2);
+    EXPECT_TRUE(ghost.response.at("result").at("min").is_null());
+    EXPECT_TRUE(ghost.response.at("result").at("max").is_null());
+    ASSERT_EQ(ghost.response.at("warnings").size(), 1u);
+    EXPECT_EQ(warning_code(ghost), "no_bounds");
+    EXPECT_EQ(ghost.response.at("warnings")[0].at("severity"), "warning");
+    EXPECT_EQ(ghost.response.at("warnings")[0].at("id"), "bounds:object.ghost");
+    // the mesh and opaque entries too
+    for (const char* id : {"bounds:mesh.body", "bounds:gateset.gates", "bounds:group.hollow"}) {
+        const Exchange ex = bounds_call(Json{{"entry", id}});
+        ASSERT_EQ(ex.rc, 0) << id << ex.response.dump(2);
+        EXPECT_TRUE(ex.response.at("result").at("min").is_null()) << id;
+        EXPECT_EQ(warning_code(ex), "no_bounds") << id;
+    }
+    // a group with some members unknown: the known members' box and bounds_partial naming the skipped one
+    const Exchange mixed = bounds_call(Json{{"entry", "bounds:group.mixed"}});
+    ASSERT_EQ(mixed.rc, 0) << mixed.response.dump(2);
+    EXPECT_FALSE(mixed.response.at("result").at("min").is_null());
+    ASSERT_EQ(mixed.response.at("warnings").size(), 1u);
+    EXPECT_EQ(warning_code(mixed), "bounds_partial");
+    EXPECT_NE(mixed.response.at("warnings")[0].at("message").get<std::string>().find("'g'"), std::string::npos);
+    // refusals
+    const struct {
+        const char* id;
+        const char* code;
+    } refused[] = {{"bounds:object.no_such", "entry_not_found"}, {"object.gate", "bare_id"},        {"nowhere:object.gate", "root_not_loaded"},
+                   {"bounds:object.plane", "unbounded"},        {"bounds:group.planar", "unbounded"}, {"default:world.open_field", "invalid_entry"}};
+    for (const auto& r : refused) {
+        const Exchange ex = bounds_call(Json{{"entry", r.id}});
+        ASSERT_EQ(ex.rc, 1) << r.id << ex.response.dump(2);
+        EXPECT_EQ(ex.response.at("ok"), false) << r.id;
+        EXPECT_EQ(ex.response.at("refusal").at("code"), r.code) << r.id;
+    }
+}
+
+// E11: exactly one of `entry` and `generator`, one entry per call, no other key.
+TEST(LibraryC, BoundsRequestShape) {
+    const auto refused = [](const Json& request, const char* field) {
+        const Exchange ex = bounds_call(request);
+        EXPECT_EQ(ex.rc, 1) << request.dump();
+        if (ex.rc != 1) return;
+        EXPECT_EQ(ex.response.at("refusal").at("code"), "invalid_request") << request.dump();
+        EXPECT_EQ(ex.response.at("refusal").at("field"), field) << request.dump();
+    };
+    refused(Json::object(), "entry");
+    refused(Json{{"entry", Json::array({"bounds:object.slab", "bounds:object.flat"})}}, "entry");
+    refused(Json{{"entry", "bounds:object.slab"}, {"generator", Json{{"name", "slalom"}, {"params", Json{{"count", 6}, {"spacing", 3.0}}}}}}, "generator");
+    refused(Json{{"entry", "bounds:object.slab"}, {"pose", Json::array({0, 0, 0})}}, "pose");
+    refused(Json{{"generator", Json{{"name", "slalom"}}}}, "generator.params");
+}
+
+// E15: the goldens for the op. A missing file fails here with the text it should hold, written from the live answer; once checked in, EveryGoldenExchangeReplays replays it.
+TEST(LibraryC, TheBoundsGoldensExist) {
+    const Json ring = Json{{"count", 8}, {"radius", 10.0}};
+    const struct {
+        const char* file;
+        const char* description;
+        Json request;
+    } cases[] = {
+        {"bounds_01_object_slab.json", "the box of an object: a slab of half extents (1, 0.5, 2), in the entry's own frame (the file's pose is not applied), with sdf_bounds' padding", Json{{"entry", "bounds:object.slab"}}},
+        {"bounds_02_group_stack.json", "a group of two slabs that only translate: the union", Json{{"entry", "bounds:group.stack"}}},
+        {"bounds_03_group_gate_ring.json", "a shipped group: the starter gate ring", Json{{"entry", "default:group.gate_ring"}}},
+        {"bounds_04_generator_gate_ring.json", "a generator ref: a ring of 8 gates at radius 10", generator_ref("gate_ring", ring)},
+        {"bounds_05_generator_figure_eight.json", "a generator ref: a figure-eight of 12 gates at radius 8", generator_ref("figure_eight", Json{{"count", 12}, {"radius", 8.0}})},
+        {"bounds_06_generator_slalom.json", "a generator ref: 6 poles 3 m apart", generator_ref("slalom", Json{{"count", 6}, {"spacing", 3.0}})},
+        {"bounds_07_generator_wall_corridor.json", "a generator ref: 4 wall pairs, 4 m clear width", generator_ref("wall_corridor", Json{{"segments", 4}, {"width", 4.0}})},
+        {"bounds_08_visual_only_object.json", "an object with no collider: ok, no box, one no_bounds warning (not a refusal)", Json{{"entry", "bounds:object.ghost"}}},
+        {"bounds_09_partial_group.json", "a group with a visual-only member: the known member's box and a bounds_partial warning naming the skipped one", Json{{"entry", "bounds:group.mixed"}}},
+        {"bounds_10_unknown_id.json", "an id that is not there is entry_not_found", Json{{"entry", "bounds:object.no_such"}}},
+        {"bounds_11_bad_generator_parameter.json", "a bad parameter is the generator's own refusal, by its field", generator_ref("gate_ring", Json{{"count", 8}, {"radius", 0.5}})},
+        {"bounds_12_two_entries.json", "one entry per call: a list is invalid_request", Json{{"entry", Json::array({"bounds:object.slab", "bounds:object.flat"})}}},
+        {"bounds_13_both_keys.json", "exactly one of entry and generator: both is invalid_request", Json{{"entry", "bounds:object.slab"}, {"generator", Json{{"name", "gate_ring"}, {"params", ring}}}}},
+        {"bounds_14_unbounded_plane.json", "a plane collider fills half of space: refused unbounded", Json{{"entry", "bounds:object.plane"}}},
+        {"bounds_15_world_entry.json", "a world entry has no placing box: invalid_entry", Json{{"entry", "default:world.open_field"}}},
+        {"bounds_16_mesh_entry.json", "a mesh entry: no box known yet, one no_bounds warning", Json{{"entry", "bounds:mesh.body"}}},
+        {"bounds_18_model.json", "a model: the union of its parts' boxes through their mounts (two box parts, one mounted turned a quarter)", Json{{"entry", "bounds:model.duo"}}},
+        {"bounds_19_drone_with_a_model_file.json", "a drone entry with a model file answers its model's box", Json{{"entry", "bounds:drone.duo"}}},
+        {"bounds_20_part_entry.json", "a part entry: no box known yet, one no_bounds warning", Json{{"entry", "default:part.motor.cf_7x16_coreless"}}},
+        {"bounds_17_turned_group.json", "a group whose member is turned a quarter and scaled 2: the box of the turned corners", Json{{"entry", "bounds:group.turned"}}},
+    };
+    for (const auto& c : cases) {
+        if (fs::exists(fixtures() / c.file)) continue;
+        const Exchange ex = bounds_call(c.request);
+        const std::string here = generic(fixtures());
+        Json golden = Json::object();
+        golden["description"] = c.description;
+        golden["open"] = Json::parse(replace_all(bounds_open().dump(), here, "$FIXTURES"));
+        golden["op"] = "bounds";
+        golden["request"] = c.request;
+        golden["rc"] = ex.rc;
+        golden["response"] = ex.response;
+        ADD_FAILURE() << c.file << " is missing; it should hold:\n<<<GOLDEN\n" << replace_all(golden.dump(1), here, "$FIXTURES") << "\nGOLDEN>>>";
+    }
+}
+
 // C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).
-TEST(LibraryC, EveryResponseCarriesTheMinorOne) {
+TEST(LibraryC, EveryResponseCarriesTheMinorTwo) {
     for (const fs::path& file : golden_files()) {
-        EXPECT_EQ(load_golden(file).at("response").at("minor"), 1) << file.filename().string();
+        EXPECT_EQ(load_golden(file).at("response").at("minor"), 2) << file.filename().string();
     }
 }
 

@@ -1,0 +1,45 @@
+{
+ "description": "a generator ref: 6 poles 3 m apart",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "generator": {
+   "name": "slalom",
+   "params": {
+    "count": 6,
+    "spacing": 3.0
+   }
+  }
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    1.5500153303146362,
+    2.0000152587890625,
+    19.050016403198242
+   ],
+   "min": [
+    -1.5500153303146362,
+    -1.52587890625e-05,
+    3.949984550476074
+   ]
+  },
+  "warnings": []
+ }
+}

@@ -13,7 +13,7 @@
 namespace spade::libc {
 
 inline constexpr std::string_view kFormat = "spade.library/1";
-inline constexpr int kMinor = 1;
+inline constexpr int kMinor = 2;  // 1.2: the `bounds` op (1.1 shipped compose); every response carries it
 
 // An opened set of roots. Defined in library_json.cpp.
 class Library;

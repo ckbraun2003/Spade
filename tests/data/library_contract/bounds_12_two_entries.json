@@ -1,0 +1,39 @@
+{
+ "description": "one entry per call: a list is invalid_request",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 1,
+ "request": {
+  "entry": [
+   "bounds:object.slab",
+   "bounds:object.flat"
+  ]
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": false,
+  "op": "bounds",
+  "refusal": {
+   "code": "invalid_request",
+   "field": "entry",
+   "id": null,
+   "issues": [],
+   "message": "'entry' must be a string",
+   "path": null,
+   "root": null,
+   "severity": "error"
+  }
+ }
+}

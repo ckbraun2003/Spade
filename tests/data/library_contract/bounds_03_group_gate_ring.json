@@ -1,0 +1,39 @@
+{
+ "description": "a shipped group: the starter gate ring",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 0,
+ "request": {
+  "entry": "default:group.gate_ring"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": true,
+  "op": "bounds",
+  "result": {
+   "max": [
+    8.850013732910156,
+    1.7000130414962769,
+    8.850013732910156
+   ],
+   "min": [
+    -8.850013732910156,
+    -1.2993812561035156e-05,
+    -8.850013732910156
+   ]
+  },
+  "warnings": []
+ }
+}

@@ -20,7 +20,7 @@
  "rc": 0,
  "response": {
   "format": "spade.library/1",
-  "minor": 1,
+  "minor": 2,
   "op": "resolve",
   "ok": true,
   "result": {

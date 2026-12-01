@@ -1,0 +1,36 @@
+{
+ "description": "a plane collider fills half of space: refused unbounded",
+ "op": "bounds",
+ "open": {
+  "roots": [
+   {
+    "name": "default",
+    "path": "$FIXTURES/../../../assets/library"
+   },
+   {
+    "name": "bounds",
+    "path": "$FIXTURES/roots/bounds"
+   }
+  ]
+ },
+ "rc": 1,
+ "request": {
+  "entry": "bounds:object.plane"
+ },
+ "response": {
+  "format": "spade.library/1",
+  "minor": 2,
+  "ok": false,
+  "op": "bounds",
+  "refusal": {
+   "code": "unbounded",
+   "field": null,
+   "id": "bounds:object.plane",
+   "issues": [],
+   "message": "'bounds:object.plane': the solid is unbounded: a plane or a heightfield fills half of space, so bound it inside an intersect or cut it from a bounded shape",
+   "path": null,
+   "root": "bounds",
+   "severity": "error"
+  }
+ }
+}

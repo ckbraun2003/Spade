@@ -2000,6 +2000,7 @@ struct PixelRays {
     Vec3 cam;
     Vec3 forward;
     std::vector<Vec3> col, row;
+    Vec3 step_x, step_y;  // what a ray changes by one pixel right and one pixel down (the analytic grid's footprint)
     [[nodiscard]] Vec3 dir(uint32_t x, uint32_t y) const { return (col[x] + row[y]) + forward; }
 };
 
@@ -2021,6 +2022,8 @@ struct PixelRays {
     // argument this hoist relies on and its byte-exactness verification.
     const BackgroundRayBasis basis = background_ray_basis(camQ);
     rays.forward = basis.forward_world;
+    rays.step_x = basis.right_world * (2.0 * aspect / f / static_cast<double>(vc.width));
+    rays.step_y = basis.up_world * (-2.0 / f / static_cast<double>(vc.height));
     rays.col.resize(width);
     for (uint32_t x = 0; x < width; ++x) {
         const double x_ndc = 2.0 * (static_cast<double>(x) + 0.5) / static_cast<double>(vc.width) - 1.0;
@@ -2213,7 +2216,8 @@ void draw_sky_and_ground_background(FrameBuffers& fb, const ViewContext& vc, con
                         static_cast<float>(best_t);
 
                     if (grid != nullptr) {
-                        const float cov = ground_grid_coverage(hitf, gp.normal, view_distance, *grid);
+                        const float cov = ground_grid_coverage(hitf, gp.normal, vec3f(dirWorld), vec3f(rays.step_x), vec3f(rays.step_y),
+                                                               static_cast<float>(best_t), view_distance, *grid);
                         // base + (line - base) * cov -- EXACT when cov is 0.
                         color = color + (grid->color - color) * cov;
                     }

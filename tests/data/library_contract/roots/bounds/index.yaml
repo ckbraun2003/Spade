@@ -1,0 +1,55 @@
+index_version: 1
+entries:
+  - id: object.slab
+    name: Slab
+    category: Objects
+    file: objects/slab.object.yaml
+  - id: object.flat
+    name: Flat
+    category: Objects
+    file: objects/flat.object.yaml
+  - id: object.ghost
+    name: Ghost
+    category: Objects
+    file: objects/ghost.object.yaml
+  - id: object.plane
+    name: Plane
+    category: Objects
+    file: objects/plane.object.yaml
+  - id: group.stack
+    name: Stack
+    category: Groups
+    file: groups/stack.group.yaml
+  - id: group.turned
+    name: Turned
+    category: Groups
+    file: groups/turned.group.yaml
+  - id: group.mixed
+    name: Mixed
+    category: Groups
+    file: groups/mixed.group.yaml
+  - id: group.hollow
+    name: Hollow
+    category: Groups
+    file: groups/hollow.group.yaml
+  - id: group.planar
+    name: Planar
+    category: Groups
+    file: groups/planar.group.yaml
+  - id: model.duo
+    name: Duo
+    category: Models
+    file: models/duo.model.yaml
+  - id: drone.duo
+    name: Duo drone
+    category: Drones
+    file: models/duo.model.yaml
+  - id: mesh.body
+    name: Body
+    category: Meshes
+    file: meshes/body.glb
+  - id: gateset.gates
+    name: Sets
+    category: Sets
+    type: some.gate_set.v5
+    file: sets/gates.json
