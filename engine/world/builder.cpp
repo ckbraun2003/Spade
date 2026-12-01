@@ -376,6 +376,16 @@ Result<void> validate_material(const MaterialDesc& material, std::string_view la
     if (material.pattern) {
         if (Result<void> r = validate_surface_pattern(*material.pattern, label); !r) return r;
     }
+    if (material.pbr) {
+        // PBR-lite (world file schema v6): metallic 0..1, roughness 0.04..1 (a perfectly smooth surface would be an impossible highlight), both finite.
+        const std::string at = std::string(label) + " ('" + material.name + "') pbr: ";
+        if (!finite(material.pbr->metallic) || material.pbr->metallic < 0.0f || material.pbr->metallic > 1.0f) {
+            return std::unexpected(invalid(at + "metallic must be finite, 0..1"));
+        }
+        if (!finite(material.pbr->roughness) || material.pbr->roughness < kMinRoughness || material.pbr->roughness > 1.0f) {
+            return std::unexpected(invalid(at + "roughness must be finite, 0.04..1"));
+        }
+    }
     return {};
 }
 

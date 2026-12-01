@@ -82,7 +82,12 @@ namespace spade {
 // like node_labels: 0 is no layer, 1..31 puts the node's whole subtree on that layer; only the root, or a node with nothing but plain unions above it, may be layered, so
 // a layer never hides part of what a subtract, an intersect or a smooth_union works on; render-only, in no hash or digest). All three are written only when set, so the writer's rule keeps
 // every world that has none of them at version 2, 3 or 4, byte for byte, version line included. A version-4 document with any of the keys is refused naming it.
-inline constexpr uint32_t kWorldFileVersion = 5;
+//
+// VERSION 6 IS VERSION 5 PLUS TWO MORE OPTIONAL ADDITIONS (realistic materials, TD bars MK1-MK3, MD1): a material's `pbr: {metallic, roughness}` (PBR-lite, both keys
+// required: metallic 0..1, roughness 0.04..1) and a fifth `pattern` kind, `carbon` (a 2/2 twill by world position; uses colour_a, colour_b and scale_m, the tow width;
+// contrast, seed and axis do not apply to it and are refused). Both are render-only and written only when used, so every world with neither keeps the version it has,
+// byte for byte. A version-5 document with `pbr` or kind `carbon` is refused naming it and its schema.
+inline constexpr uint32_t kWorldFileVersion = 6;
 
 // The version a world with no version-3 content is written as, and the one the
 // diagnostics for shapes common to versions 2 and 3 name.

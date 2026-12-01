@@ -133,8 +133,8 @@ using spade::WorldDesc;
 }
 
 [[nodiscard]] std::string version_line(const std::string& text) {
-    const std::size_t at = text.find("world_version:");
-    return at == std::string::npos ? std::string() : text.substr(at, text.find('\n', at) - at);
+    const std::size_t at = text.find("\nworld_version:");  // at a line's start: the header comment names the key too
+    return at == std::string::npos ? std::string() : text.substr(at + 1, text.find('\n', at + 1) - at - 1);
 }
 
 }  // namespace
@@ -243,11 +243,13 @@ TEST(WorldFileV6, AV6KeyInAnOlderDocumentIsRefusedNamingIt) {
     for (const char* older : {"5", "4", "3", "2"}) {
         const std::string pbr_old = replace_once(pbr_text, "world_version: 6", std::string("world_version: ") + older);
         const std::string pbr_error = load_error(pbr_old);
-        EXPECT_TRUE(contains(pbr_error, "pbr")) << older << ": " << pbr_error;
-        EXPECT_TRUE(contains(pbr_error, "world_version 6") || contains(pbr_error, "version 6")) << older << ": " << pbr_error;
+        EXPECT_TRUE(contains(pbr_error, "'pbr'")) << older << ": " << pbr_error;
+        EXPECT_TRUE(contains(pbr_error, std::string("schema v") + older)) << older << ": " << pbr_error;
+        // carbon is a kind of `pattern` (a version 5 key): version 5 refuses the kind, an older document refuses the key
         const std::string carbon_old = replace_once(carbon_text, "world_version: 6", std::string("world_version: ") + older);
         const std::string carbon_error = load_error(carbon_old);
-        EXPECT_TRUE(contains(carbon_error, "carbon")) << older << ": " << carbon_error;
+        EXPECT_TRUE(contains(carbon_error, std::string(older) == "5" ? "carbon" : "'pattern'")) << older << ": " << carbon_error;
+        EXPECT_TRUE(contains(carbon_error, std::string("schema v") + older)) << older << ": " << carbon_error;
     }
     // a version this build does not read at all: the existing gate, not a key refusal
     const spade::Result<WorldDesc> future = spade::world_from_yaml(replace_once(pbr_text, "world_version: 6", "world_version: 7"));
@@ -367,7 +369,7 @@ TEST(WorldFileV6, CarbonUsesOnlyItsFields) {
         } else {
             ASSERT_FALSE(built.has_value()) << "carbon does not use " << row.field;
             EXPECT_TRUE(contains(built.error().context, row.field)) << built.error().context;
-            EXPECT_TRUE(contains(built.error().context, "apply")) << built.error().context;
+            EXPECT_TRUE(contains(built.error().context, "applies")) << built.error().context;
         }
         // in the file: the key, even stating its default, is refused naming it
         if (!row.used) {

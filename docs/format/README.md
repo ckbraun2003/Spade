@@ -13,7 +13,7 @@ mesh named by its content hash.
 
 | Kind | Extension | Constant | Version | Reader and writer (one validator each) | Example |
 |---|---|---|---|---|---|
-| world | `*.world.yaml` | `kWorldFileVersion` | 5 | `engine/world/world_file.hpp` | [bounce_lane.world.yaml](examples/bounce_lane.world.yaml) |
+| world | `*.world.yaml` | `kWorldFileVersion` | 6 | `engine/world/world_file.hpp` | [bounce_lane.world.yaml](examples/bounce_lane.world.yaml) |
 | scene | `*.scene.yaml` | `kSceneFileVersion` | 7 | `engine/scene/scene_file.hpp` | [bounce_lane.scene.yaml](examples/bounce_lane.scene.yaml) |
 | object | `*.object.yaml` | `kObjectFileVersion` | 1 | `engine/scene/object_file.hpp` | [box.object.yaml](examples/box.object.yaml) |
 | group | `*.group.yaml` | `kGroupFileVersion` | 1 | `engine/scene/group_file.hpp` | [slalom.group.yaml](examples/slalom.group.yaml) |

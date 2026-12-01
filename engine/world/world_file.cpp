@@ -90,6 +90,8 @@ constexpr std::string_view kFileHeader = R"YAML(# ==============================
 constexpr uint32_t kWorldFileAnchorVersion = 3;
 // The version that added the camera capacities and `sdf.node_labels`.
 constexpr uint32_t kWorldFileCameraVersion = 4;
+// The version that added a prop's `layer`, `sdf.node_layers` and a material's `pattern`.
+constexpr uint32_t kWorldFileLayerVersion = 5;
 
 [[nodiscard]] bool has_camera_capacities(const Capacities& caps) noexcept {
     return caps.cameras != 0 || caps.camera_pixels != 0 || caps.keypoint_groups != 0 || caps.keypoints_per_group != 0;
@@ -121,10 +123,19 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
     return false;
 }
 
-// THE LOWEST VERSION THAT HOLDS THE WORLD (world_file.hpp): 5 for a prop layer, a node layer or a material pattern, else 4 for a camera capacity or a non-zero node label, else 3 for
+// A material with a PBR-lite block or a carbon pattern: the version-6 content.
+[[nodiscard]] bool has_v6_content(const WorldDesc& world) noexcept {
+    for (const MaterialDesc& m : world.materials) {
+        if (m.pbr || (m.pattern && m.pattern->kind == SurfacePatternKind::carbon)) return true;
+    }
+    return false;
+}
+
+// THE LOWEST VERSION THAT HOLDS THE WORLD (world_file.hpp): 6 for a material's pbr or a carbon pattern, else 5 for a prop layer, a node layer or a material pattern, else 4 for a camera capacity or a non-zero node label, else 3 for
 // an anchor, else 2.
 [[nodiscard]] uint32_t lowest_version(const WorldDesc& world) noexcept {
-    if (has_v5_content(world)) return kWorldFileVersion;
+    if (has_v6_content(world)) return kWorldFileVersion;
+    if (has_v5_content(world)) return kWorldFileLayerVersion;
     if (has_camera_capacities(world.capacities) || has_node_labels(world.sdf)) return kWorldFileCameraVersion;
     return world.anchor ? kWorldFileAnchorVersion : kWorldFileBaseVersion;
 }
@@ -145,8 +156,11 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
                          ? "WRITES version 2, or 3 for a world with an anchor."
                      : version == kWorldFileCameraVersion
                          ? "WRITES version 2, 3 for a world with an anchor, or 4 for a world with cameras or node labels."
-                         : "WRITES version 2, 3 for a world with an anchor, 4 for a world with cameras or node labels, or 5 for a world "
-                           "with a prop layer, a node layer or a material pattern.");
+                     : version == kWorldFileLayerVersion
+                         ? "WRITES version 2, 3 for a world with an anchor, 4 for a world with cameras or node labels, or 5 for a world "
+                           "with a prop layer, a node layer or a material pattern."
+                         : "WRITES version 2, 3 for a world with an anchor, 4 for a world with cameras or node labels, 5 for a world "
+                           "with a prop layer, a node layer or a material pattern, or 6 for a world with a material's pbr or a carbon pattern.");
     }
     return header;
 }
@@ -600,7 +614,7 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
         if (Result<void> r = check_map(node, kWhat, {"transforms", "nodes"}, version); !r) {
             return std::unexpected(r.error());
         }
-    } else if (version >= kWorldFileVersion) {
+    } else if (version >= kWorldFileLayerVersion) {
         // Version 5 adds the optional `node_layers` to version 4's `node_labels`.
         if (Result<void> r = check_map(node, kWhat, {"transforms", "nodes", "node_materials", "node_labels", "node_layers"}, version); !r) {
             return std::unexpected(r.error());
@@ -673,7 +687,7 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
             program.node_labels.push_back(*l);
         }
     }
-    if (version >= kWorldFileVersion && yaml_text::has(node, "node_layers")) {
+    if (version >= kWorldFileLayerVersion && yaml_text::has(node, "node_layers")) {
         const YAML::Node layers = node["node_layers"];
         if (!layers.IsSequence()) {
             return std::unexpected(at(layers, "world.sdf.node_layers must be a sequence"));
@@ -715,7 +729,8 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
     materials.reserve(node.size());
     for (std::size_t i = 0; i < node.size(); ++i) {
         const Result<MaterialDesc> m =
-            yaml_text::parse_material(node[i], "world.materials[" + dec(i) + "]", "schema v" + dec(version), version >= kWorldFileVersion);
+            yaml_text::parse_material(node[i], "world.materials[" + dec(i) + "]", "schema v" + dec(version),
+                                      yaml_text::MaterialKeys{version >= kWorldFileLayerVersion, version >= kWorldFileVersion, version >= kWorldFileVersion});
         if (!m) return std::unexpected(m.error());
         materials.push_back(*m);
     }
@@ -756,7 +771,7 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
 
 [[nodiscard]] Result<PropDesc> parse_prop(const YAML::Node& node, std::string_view what, uint32_t version) {
     // Version 5 adds the optional `layer`; an older document names it an unknown key, blaming its own version.
-    if (Result<void> r = version >= kWorldFileVersion
+    if (Result<void> r = version >= kWorldFileLayerVersion
                              ? check_map(node, what, {"mesh_ref", "position", "orientation", "scale", "material", "layer"}, version)
                              : check_map(node, what, {"mesh_ref", "position", "orientation", "scale", "material"}, version);
         !r) {
@@ -782,7 +797,7 @@ constexpr uint32_t kWorldFileCameraVersion = 4;
         glm::quat((*orientation)[0], (*orientation)[1], (*orientation)[2], (*orientation)[3]);
     out.pose.scale = *scale;
     out.material = *material;
-    if (version >= kWorldFileVersion && yaml_text::has(node, "layer")) {
+    if (version >= kWorldFileLayerVersion && yaml_text::has(node, "layer")) {
         const std::string layer_what = std::string(what) + ".layer";
         const Result<uint32_t> layer = parse_uint<uint32_t>(node["layer"], layer_what);
         if (!layer) return std::unexpected(layer.error());

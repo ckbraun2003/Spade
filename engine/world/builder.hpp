@@ -199,6 +199,9 @@ struct PbrDesc {
     float roughness = 1.0f;
 };
 
+// The lowest roughness a PbrDesc may hold.
+inline constexpr float kMinRoughness = 0.04f;
+
 struct MaterialDesc {
     std::string name = "default";
     glm::vec4 base_color{0.800000012f, 0.800000012f, 0.800000012f, 1.0f};

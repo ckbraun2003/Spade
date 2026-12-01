@@ -582,12 +582,13 @@ inline constexpr std::string_view kAxisNames[] = {"x", "y", "z"};
     return out + "}";
 }
 
-// A material as one flow mapping, without the list dash. A pattern is written when the material has one (only the world file's reader takes it back).
+// A material as one flow mapping, without the list dash. A pattern and a pbr are written when the material has them (only the world file's reader takes them back).
 [[nodiscard]] inline std::string material_flow(const MaterialDesc& m) {
     std::string out = "{name: " + quote_yaml(m.name) + ", base_color: " +
                       float_list({m.base_color.x, m.base_color.y, m.base_color.z, m.base_color.w}) +
                       ", shading: " + quote_yaml(kShadingNames[static_cast<uint32_t>(m.shading)]);
     if (m.pattern) out += ", pattern: " + surface_pattern_flow(*m.pattern);
+    if (m.pbr) out += ", pbr: {metallic: " + format_float(m.pbr->metallic) + ", roughness: " + format_float(m.pbr->roughness) + "}";
     return out + "}";
 }
 
@@ -673,7 +674,8 @@ inline constexpr std::string_view kAxisNames[] = {"x", "y", "z"};
 
 // One `pattern:` mapping (world file schema v5). `what` names it ("world.materials[1] ('road').pattern"), so every refusal names the material and the key.
 // The kinds' own keys: contrast and seed only on asphalt and grass, axis only on stripes and grass, refused even when they state the default.
-[[nodiscard]] inline Result<SurfacePatternDesc> parse_surface_pattern(const YAML::Node& node, std::string_view what, std::string_view schema) {
+// `allow_carbon`: the kind `carbon` is a version 6 addition; an older document names it an unknown kind, blaming its own schema.
+[[nodiscard]] inline Result<SurfacePatternDesc> parse_surface_pattern(const YAML::Node& node, std::string_view what, std::string_view schema, bool allow_carbon) {
     if (Result<void> r = check_map(node, what, {"kind", "colour_a", "colour_b", "scale_m", "contrast", "seed", "axis"}, schema); !r) {
         return std::unexpected(r.error());
     }
@@ -684,7 +686,10 @@ inline constexpr std::string_view kAxisNames[] = {"x", "y", "z"};
     if (!kind_name) return std::unexpected(kind_name.error());
     const std::string_view* kind = std::find(std::begin(kPatternKindNames), std::end(kPatternKindNames), std::string_view(*kind_name));
     if (kind == std::end(kPatternKindNames)) {
-        return std::unexpected(at(*kind_node, std::string(what) + ".kind: unknown pattern kind '" + *kind_name + "' (checker | stripes | asphalt | grass, lower case)"));
+        return std::unexpected(at(*kind_node, std::string(what) + ".kind: unknown pattern kind '" + *kind_name + "' (checker | stripes | asphalt | grass | carbon, lower case)"));
+    }
+    if (!allow_carbon && static_cast<SurfacePatternKind>(kind - std::begin(kPatternKindNames)) == SurfacePatternKind::carbon) {
+        return std::unexpected(at(*kind_node, std::string(what) + ".kind: unknown pattern kind 'carbon' -- " + std::string(schema) + " does not define it (checker | stripes | asphalt | grass, lower case)"));
     }
     out.kind = static_cast<SurfacePatternKind>(kind - std::begin(kPatternKindNames));
     const bool noisy = out.kind == SurfacePatternKind::asphalt || out.kind == SurfacePatternKind::grass;
@@ -732,13 +737,39 @@ inline constexpr std::string_view kAxisNames[] = {"x", "y", "z"};
     return out;
 }
 
-// `allow_pattern` is the world file's (schema v5 and later): the scene and object files do not carry a pattern, so for them `pattern` is an unknown key.
+// One `pbr:` mapping (world file schema v6): both keys required, metallic 0..1, roughness 0.04..1. `what` names it, so a refusal names the material and the key.
+[[nodiscard]] inline Result<PbrDesc> parse_pbr(const YAML::Node& node, std::string_view what, std::string_view schema) {
+    if (Result<void> r = check_map(node, what, {"metallic", "roughness"}, schema); !r) return std::unexpected(r.error());
+    PbrDesc out;
+    const Result<float> metallic = float_field(node, "metallic", what);
+    if (!metallic) return std::unexpected(metallic.error());
+    if (*metallic < 0.0f || *metallic > 1.0f) return std::unexpected(at(node["metallic"], std::string(what) + ".metallic: " + format_float(*metallic) + " is outside 0..1"));
+    const Result<float> roughness = float_field(node, "roughness", what);
+    if (!roughness) return std::unexpected(roughness.error());
+    if (*roughness < kMinRoughness || *roughness > 1.0f) {
+        return std::unexpected(at(node["roughness"], std::string(what) + ".roughness: " + format_float(*roughness) + " is outside 0.04..1"));
+    }
+    out.metallic = *metallic;
+    out.roughness = *roughness;
+    return out;
+}
+
+// Which of a material's optional keys the document's schema defines: `pattern` (the world file's v5; the scene and object files from their later versions), the
+// pattern kind `carbon` and `pbr` (the world file's v6). Left out is a key an older document names unknown, blaming its own schema.
+struct MaterialKeys {
+    bool pattern = false;
+    bool carbon = false;
+    bool pbr = false;
+};
+
 [[nodiscard]] inline Result<MaterialDesc> parse_material(const YAML::Node& node,
                                                          std::string_view what,
                                                          std::string_view schema,
-                                                         bool allow_pattern = false) {
-    if (Result<void> r = allow_pattern ? check_map(node, what, {"name", "base_color", "shading", "pattern"}, schema)
-                                       : check_map(node, what, {"name", "base_color", "shading"}, schema);
+                                                         MaterialKeys keys = {}) {
+    if (Result<void> r = keys.pattern ? (keys.pbr ? check_map(node, what, {"name", "base_color", "shading", "pattern", "pbr"}, schema)
+                                                   : check_map(node, what, {"name", "base_color", "shading", "pattern"}, schema))
+                                      : (keys.pbr ? check_map(node, what, {"name", "base_color", "shading", "pbr"}, schema)
+                                                   : check_map(node, what, {"name", "base_color", "shading"}, schema));
         !r) {
         return std::unexpected(r.error());
     }
@@ -763,11 +794,16 @@ inline constexpr std::string_view kAxisNames[] = {"x", "y", "z"};
     out.base_color =
         glm::vec4((*base_color)[0], (*base_color)[1], (*base_color)[2], (*base_color)[3]);
     out.shading = static_cast<MaterialShading>(found - std::begin(kShadingNames));
-    if (allow_pattern && has(node, "pattern")) {
+    if (keys.pattern && has(node, "pattern")) {
         const Result<SurfacePatternDesc> pattern =
-            parse_surface_pattern(node["pattern"], std::string(what) + " ('" + out.name + "').pattern", schema);
+            parse_surface_pattern(node["pattern"], std::string(what) + " ('" + out.name + "').pattern", schema, keys.carbon);
         if (!pattern) return std::unexpected(pattern.error());
         out.pattern = *pattern;
+    }
+    if (keys.pbr && has(node, "pbr")) {
+        const Result<PbrDesc> pbr = parse_pbr(node["pbr"], std::string(what) + " ('" + out.name + "').pbr", schema);
+        if (!pbr) return std::unexpected(pbr.error());
+        out.pbr = *pbr;
     }
     return out;
 }

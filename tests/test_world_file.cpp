@@ -1027,32 +1027,33 @@ TEST(WorldFileRejects, EmptyDocument) {
 // caller may answer by upgrading instead. state/snapshot.cpp says the same
 // sentence about a versioned blob with the same code; one engine, one answer.
 //
-// version 6 (not 5, 4, 3 or 2) IS THE MISMATCH HERE, schema v2's own upgrade path
+// version 7 (not 6, 5, 4, 3 or 2) IS THE MISMATCH HERE, schema v2's own upgrade path
 // (kWorldFileMinReadVersion) is what made "world_version: 2" a version this
 // build reads -- that is exactly what WorldFile.HandAuthoredV2DocumentLoads
 // and the v1-upgrade tests below pin. Version 3 (v2 plus the optional anchor
 // key, L85 SP-2), version 4 (the camera capacity keys and sdf.node_labels,
-// Phase 3.4) and version 5 (a prop's layer and a material's pattern, H1b) became
-// versions this build reads as well, so version 6 is now the genuinely
-// unsupported future version, the same role 3, then 4, then 5 played before.
+// Phase 3.4), version 5 (a prop's layer and a material's pattern, H1b) and version 6
+// (a material's pbr and the carbon pattern) became versions this build reads as well,
+// so version 7 is now the genuinely unsupported future version, the same role 3, then
+// 4, 5 and 6 played before.
 TEST(WorldFileRejects, WrongSchemaVersionNamingBoth) {
     const spade::Result<WorldDesc> world =
-        spade::world_from_yaml(replace_first(kMinimalWorld, "world_version: 1", "world_version: 6"));
+        spade::world_from_yaml(replace_first(kMinimalWorld, "world_version: 1", "world_version: 7"));
     EXPECT_EQ(code_of(world), code(spade::Code::schema_mismatch));
-    EXPECT_TRUE(contains(why(world), "version 6")) << why(world);
-    EXPECT_TRUE(contains(why(world), "versions 1-5")) << why(world);
+    EXPECT_TRUE(contains(why(world), "version 7")) << why(world);
+    EXPECT_TRUE(contains(why(world), "versions 1-6")) << why(world);
     EXPECT_TRUE(contains(why(world), "line")) << why(world);
 }
 
 TEST(WorldFileRejects, AFutureVersionIsReportedAsAVersionNotAsUnknownKeys) {
-    // A v6 file is full of keys v1-v5 do not know. "unknown key 'thermals'" is
+    // A v7 file is full of keys v1-v6 do not know. "unknown key 'thermals'" is
     // a true but useless answer; the version check has to come first.
     const std::string v4 =
-        replace_first(replace_first(kMinimalWorld, "world_version: 1", "world_version: 6"),
+        replace_first(replace_first(kMinimalWorld, "world_version: 1", "world_version: 7"),
                       "name: \"minimal\"", "name: \"minimal\"\nthermals: {model: \"bubble\"}");
     const spade::Result<WorldDesc> world = spade::world_from_yaml(v4);
     EXPECT_EQ(code_of(world), code(spade::Code::schema_mismatch));
-    EXPECT_TRUE(contains(why(world), "schema version 6")) << why(world);
+    EXPECT_TRUE(contains(why(world), "schema version 7")) << why(world);
     EXPECT_FALSE(contains(why(world), "unknown key")) << why(world);
 }
 
@@ -1065,7 +1066,7 @@ TEST(WorldFileRejects, AVersionMismatchKeepsItsCodeThroughTheFileLayer) {
     {
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         ASSERT_TRUE(out.good());
-        const std::string v4 = replace_first(kMinimalWorld, "world_version: 1", "world_version: 6");
+        const std::string v4 = replace_first(kMinimalWorld, "world_version: 1", "world_version: 7");
         out.write(v4.data(), static_cast<std::streamsize>(v4.size()));
     }
     const spade::Result<WorldDesc> world = spade::load_world_file(path);
