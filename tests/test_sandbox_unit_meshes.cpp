@@ -31,18 +31,17 @@ spade::render::Camera level_camera() {
     return c;
 }
 
-// THE PIXEL WHOSE CENTRE IS THE FRAME CENTRE, WHICH IS NOT w/2.
+// THE PIXEL WHOSE CENTRE IS THE FRAME CENTRE IS w/2.
 //
-// ⚠ ray_from_screen samples the pixel CENTRE -- it adds 0.5 to the index, the
-// standard convention and the one the rasteriser uses. So for a 400-wide
-// frame, the ray through the exact middle comes from index 199.5, not 200.
-// Passing 200 offsets the ray by half a pixel, which is 0.0029 in direction
-// and about 0.02 m on the ground at 10 m. THREE CASES FAILED ON EXACTLY THAT
-// AND THE CODE WAS RIGHT EACH TIME -- the fixture was asking the wrong pixel.
-// ⭐ Kept as a named helper rather than a magic 199.5 so the next reader meets
-// the convention instead of rediscovering it.
+// ray_from_screen takes pick_at's pixel (render/pick.hpp, the one pixel convention in Spade since
+// TD's WP1 ruling): continuous framebuffer pixels with the origin at the top-left CORNER, so the
+// first pixel's centre is (0.5, 0.5) and the ray through the exact middle of a 400-wide frame
+// comes from 200. It used to take a pixel INDEX and add 0.5 itself (so the middle was 199.5, and
+// passing 200 offset the ray by half a pixel, 0.0029 in direction and about 0.02 m on the ground
+// at 10 m); that half pixel is what the gizmo's -0.5 cancelled, and both are gone.
+// Kept as a named helper so the next reader meets the convention instead of rediscovering it.
 [[nodiscard]] float centre_of(uint32_t extent) {
-    return static_cast<float>(extent) * 0.5f - 0.5f;
+    return static_cast<float>(extent) * 0.5f;
 }
 
 }  // namespace
