@@ -221,10 +221,20 @@ TEST(EditorAirflow, AProgramsRunOnTheWorkerIsBitIdenticalToOneThread) {
 // steady_state_time_constant() in vehicles/airframe_compile.cpp, carried on each RotorDesc as `tau`. The binding check
 // is the first frame at or after 6 tau (about 0.25% of omega and 0.5% of thrust left), with the 5% unchanged. The
 // first run of this test looked at frame 5 (t about 0.167 s) and read thrust 3.2876 N against a weight of 5.1583 N,
-// -36%: the rotors were still spinning up. Earlier in the run, the frame at about 5 is only REPORTED, beside what a
-// first-order lag from rest predicts with that tau, (1 - e^(-t/tau))^2, so the explanation is checked, not assumed.
+// -36%: the rotors were still spinning up. Earlier in the run, the frame at about 5 is REPORTED, beside what a
+// first-order lag from rest predicts with that tau, (1 - e^(-t/tau))^2, so the explanation is checked, not assumed,
+// and it must lie OUTSIDE the 5% (the bound has teeth: a check made too early fails, as the first run's did).
+//
+// THE GRID IS 10^3 AT 80 mm, THE SAME 0.8 m BOX AS BEFORE (20^3 at 40 mm), NOT A SMALLER BOX. The readout is the rotors' own
+// state (k_T w^2 from the drive and the lag), the flow plays no part in it: thrust / weight is 0.7277 at frame 6 on every
+// grid tried (16^3 at 40 mm, 14^3 at 50, 12^3 at 60, 10^3 at 80). The grid only has to hold the rotor discs and their
+// kernel support, which 12^3 at 40 mm (0.48 m) did not ("kernel support leaves the grid"). Debug paid for every cell of
+// every one of the 19 frames: 34 s alone and 60.8 s under load at 20^3 (the lead, O167), against the 60 s limit; a frame
+// at 10^3 costs 0.48 s in debug against 1.24 s at 16^3.
 TEST(EditorAirflow, TheFrameCarriesTheFlightReadoutAndHoverThrustHoldsTheWeight) {
-    const spade::scene::SceneDesc s = with_reference_quad();
+    spade::scene::SceneDesc s = with_reference_quad();
+    ASSERT_FALSE(s.airflow.empty());
+    s.airflow.back().cells = spade::physics::airflow::GridShape{10, 10, 10, 0.08f};
     ASSERT_FALSE(s.airflow.empty());
     const spade::scene::SceneAirflowRegion& region = s.airflow.back();
     const Result<ed::AirCases> cases = ed::air_cases(s, region);
@@ -259,6 +269,11 @@ TEST(EditorAirflow, TheFrameCarriesTheFlightReadoutAndHoverThrustHoldsTheWeight)
                     static_cast<double>(early->flight.thrust_n / early->flight.weight_n), lag * lag,
                     static_cast<unsigned long long>(frame->frames), frame->t_s);
     }
+
+    // The bound has teeth: the early frame (still spinning up, 36% under the weight at the first run) is outside it, so
+    // a settle time that is too short would fail below, not pass.
+    EXPECT_GT(std::abs(early->flight.thrust_n - early->flight.weight_n), 0.05f * early->flight.weight_n)
+        << "the early frame is already within 5%: the settle check would not separate a spun-up rotor from a spinning-up one";
 
     const ed::FlightReadout& f = frame->flight;
     // The figure the 5% is judged on, so a pass can be compared later.
