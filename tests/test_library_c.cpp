@@ -623,7 +623,7 @@ spade::scene::SceneDesc v7_scene() {
     g.source = "default:group.gate_ring";
     g.source_hash = "sha256:" + std::string(64, 'b');
     g.pose.position = {10.0f, 0.0f, 2.0f};
-    g.pose.rotation = glm::angleAxis(0.5f, glm::vec3(0, 1, 0));
+    g.pose.rotation = glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f);  // a quarter turn about y, as literals: the same bits on every compiler (a golden pins the answer)
     g.pose.scale = 2.0f;
     g.members.push_back(collider_only("one", {1.0f, 1.0f, 0.0f}));
     g.members[0].source = "default:object.gate";
@@ -646,6 +646,63 @@ spade::scene::SceneDesc v7_scene() {
 }
 
 }  // namespace
+
+namespace {
+
+// A group with a start point and no edit, no layer, no view: the plain case of the manifest.
+spade::scene::SceneDesc plain_group_scene() {
+    namespace sc = spade::scene;
+    const auto world = spade::load_world_file(scenes_dir() / "gate.world.yaml");
+    sc::SceneDesc s;
+    s.name = "plain_group";
+    s.world.file = "gate.world.yaml";
+    s.world.hash = sc::world_hash(*world).value();
+    sc::SceneGroup g;
+    g.name = "slalom";
+    g.source = "default:group.slalom";
+    g.source_hash = "sha256:" + std::string(64, 'a');
+    g.pose.position = {0.0f, 0.0f, 4.0f};
+    for (const char* name : {"pole_1", "pole_2"}) {
+        g.members.push_back(collider_only(name, {name[5] == '1' ? -1.5f : 1.5f, 1.0f, name[5] == '1' ? 0.0f : 3.0f}));
+        g.members.back().source = "default:object.pole";
+        g.members.back().source_hash = "sha256:" + std::string(64, 'd');
+    }
+    sc::SceneSpawn start;
+    start.name = "start";
+    start.pose.position = {0.0f, 0.25f, -1.0f};
+    g.spawns.push_back(start);
+    s.groups.push_back(g);
+    return s;
+}
+
+}  // namespace
+
+// C25: the two manifest exchanges are golden files (replayed by EveryGoldenExchangeReplays). A missing one fails here with the exact file it should hold, written from the
+// live answer, so the file is checked in by reading it once and then replayed against the library for good.
+TEST(LibraryC, TheGroupManifestGoldensExist) {
+    namespace sc = spade::scene;
+    struct Golden {
+        const char* file;
+        const char* description;
+        sc::SceneDesc scene;
+    };
+    const Golden goldens[] = {
+        {"compose_12_group_manifest.json", "a scene with a group and its start point composes: one row per member named <group>/<member> at its world pose, the group's list, no views, no edited member", plain_group_scene()},
+        {"compose_13_edited_member_and_views.json", "a group with an edited member, layers and a view: edited is true on exactly the member with a source_pose, layers on the rows, the views come back", v7_scene()},
+    };
+    for (const Golden& g : goldens) {
+        if (fs::exists(fixtures() / g.file)) continue;
+        const Exchange ex = compose_call(sc::scene_to_yaml(g.scene).value());
+        Json golden = Json::object();
+        golden["description"] = g.description;
+        golden["open"] = Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}};
+        golden["op"] = "compose";
+        golden["request"] = compose_request(sc::scene_to_yaml(g.scene).value());
+        golden["rc"] = ex.rc;
+        golden["response"] = ex.response;
+        ADD_FAILURE() << g.file << " is missing; it should hold:\n<<<GOLDEN\n" << replace_all(golden.dump(1), generic(fixtures()), "$FIXTURES") << "\nGOLDEN>>>";
+    }
+}
 
 TEST(LibraryC, ComposeManifestCarriesGroupsLayersAndViews) {
     namespace sc = spade::scene;

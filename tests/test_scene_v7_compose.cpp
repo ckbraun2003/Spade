@@ -6,12 +6,17 @@
 //   ComposeV7.TheRowsCarryTheGroupSourceAndEditedFlags               C7, C25: name <group>/<member>, group, source, source_hash, edited iff source_pose, layer, final pose; groups rows
 //   ComposeV7.GroupSpawnsAreTransformedAndAppended                   C7: <group>/<name> after the world's own, by the same arithmetic
 //   ComposeV7.ALayerIsCopiedOntoTheVisualAndNothingElseMoves         C15, C18: the collider is byte-equal with and without; the prop's layer is the key; unset stays unlayered
+//   ComposeV7.ATwoGroupSceneComposesToTheGoldenWorld                 C20: the composed world of two groups (one rotated and scaled) is the checked-in text, byte for byte: order is contract
 //   ComposeV7.ALayerChangesNothingButThePropsLayer                   C15: world_to_yaml equal once the layers are cleared, and a CPU Simulation from each steps to equal state_digest
 //   ComposeV7.AGroupedSceneMovesOneLineWhenTheGroupMoves             C21's basis: the same members under a moved group compose to the moved poses, nothing else changes
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -346,4 +351,42 @@ TEST(ComposeV7, ALayerChangesNothingButThePropsLayer) {
     ASSERT_EQ(layered_again.world.props[0].layer, 7u);
     EXPECT_EQ(digest_after(a), digest_after(layered_again)) << "ten ticks from each: the layer is render-only";
     EXPECT_EQ(digest_after(a), digest_after(b));
+}
+
+// C20, ORDER IS CONTRACT: top-level assets first, then the groups in order, which fixes the SDF program's bytes and the props' order. Two groups, the second turned a
+// quarter about y and scaled 2, with every number a float literal (the same bits on every compiler), are pinned by the world text they compose to. A missing or different
+// golden fails with the text the scene composes to now.
+TEST(ComposeV7, ATwoGroupSceneComposesToTheGoldenWorld) {
+    const spade::WorldDesc world = ground_world();
+    sc::SceneDesc s = scene_over(world);
+    s.assets.push_back(asset("top", {0.0f, 0.5f, -3.0f}));
+    sc::SceneGroup first;
+    first.name = "first";
+    first.pose = pose({2.0f, 0.0f, 1.0f});
+    first.members.push_back(asset("a", {1.0f, 0.5f, 0.0f}));
+    first.members.push_back(asset("b", {-1.0f, 0.5f, 2.0f}, glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f)));
+    sc::SceneSpawn start;
+    start.name = "start";
+    start.pose.position = {0.0f, 0.25f, -1.0f};
+    first.spawns.push_back(start);
+    sc::SceneGroup second;
+    second.name = "second";
+    second.pose = pose({-4.0f, 0.0f, 6.0f}, glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f), 2.0f);
+    second.members.push_back(asset("c", {1.0f, 0.5f, 0.5f}, glm::quat(1, 0, 0, 0), 1.5f));
+    second.members.push_back(asset("d", {0.0f, 0.5f, 2.0f}));
+    s.groups.push_back(first);
+    s.groups.push_back(second);
+
+    const std::string got = spade::world_to_yaml(compose_ok(s, world).world).value();
+    const std::filesystem::path file = std::filesystem::path(SPADE_REPO_DIR) / "tests" / "data" / "scene_v7" / "two_groups.world.yaml";
+    std::ifstream in(file, std::ios::binary);
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::string want = buffer.str();
+    want.erase(std::remove(want.begin(), want.end(), '\r'), want.end());
+    if (!in.good() && want.empty()) {
+        ADD_FAILURE() << file.generic_string() << " is missing; it should hold:\n<<<GOLDEN\n" << got << "GOLDEN>>>";
+    } else {
+        EXPECT_EQ(got, want) << "the two-group world changed; now:\n<<<GOLDEN\n" << got << "GOLDEN>>>";
+    }
 }

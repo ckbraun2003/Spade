@@ -10,11 +10,15 @@
 //   SceneEdit.UngroupReturnsWhatItDropped                           C23: plain, generated, and two edited members; the scene holds none of them; the composed world is the same
 //   SceneEdit.RegenerateRefusesEditedMembersAndEqualsAFreshCall     C29, C30c: lists every edited member, scene unchanged, succeeds after reset_member, equals a fresh generator call, back and forth is byte-exact
 //   SceneEdit.EveryOperationRefusesAnUnknownGroupOrMemberByName     C28
+//   SceneEdit.UngroupOfAGroupWithNoSpawnsComposesTheSameWorld       C23: world_to_yaml byte-equal; with a start point it differs by exactly that; an ungroup whose names collide is refused by name
+//   SceneEdit.SettingThePoseAMemberAlreadyHasChangesNothing         C22: unedited and edited, the text is byte-equal and no source_pose appears
+//   SceneEdit.EveryOperationLeavesTheCapacityToCompose              C28: a scene whose spare is at the limit still edits, and composes to capacity_exceeded after each operation
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -28,6 +32,7 @@
 #include "scene/scene_edit.hpp"
 #include "scene/scene_file.hpp"
 #include "world/builder.hpp"
+#include "world/world_file.hpp"
 
 namespace {
 
@@ -478,4 +483,112 @@ TEST(SceneEdit, EveryOperationRefusesAnUnknownGroupOrMemberByName) {
     ASSERT_FALSE(h.has_value());
     EXPECT_EQ(h.error().context.rfind("groups[0].pose", 0), 0u) << h.error().context;
     EXPECT_EQ(text_of(s), start);
+}
+
+TEST(SceneEdit, UngroupOfAGroupWithNoSpawnsComposesTheSameWorld) {
+    const sc::LibrarySet set = open_default();
+    const spade::WorldDesc world = ground_world();
+    sc::SceneDesc s = with_ring(set, "track", pose({4.0f, 0.0f, 1.0f}, glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f), 2.0f));
+    s.groups[0].spawns.clear();
+    s.groups[0].members[2].layer = 5;
+    const auto before = sc::compose(s, world);
+    ASSERT_TRUE(before.has_value()) << before.error().context;
+    const auto u = sc::ungroup(s, "track");
+    ASSERT_TRUE(u.has_value()) << u.error().context;
+    const auto after = sc::compose(u->scene, world);
+    ASSERT_TRUE(after.has_value()) << after.error().context;
+    EXPECT_EQ(spade::world_to_yaml(before->world).value(), spade::world_to_yaml(after->world).value());
+
+    // with a start point the worlds differ by exactly the start point
+    sc::SceneDesc with_start = with_ring(set);
+    const auto b2 = sc::compose(with_start, world);
+    const auto a2 = sc::compose(sc::ungroup(with_start, "track").value().scene, world);
+    ASSERT_TRUE(b2.has_value() && a2.has_value());
+    EXPECT_NE(spade::world_to_yaml(b2->world).value(), spade::world_to_yaml(a2->world).value());
+    sc::ComposedScene trimmed = *b2;
+    trimmed.world.spawns.clear();
+    EXPECT_EQ(spade::world_to_yaml(trimmed.world).value(), spade::world_to_yaml(a2->world).value());
+
+    // the first of two groups ungroups to the same world too (top-level assets come first, then the groups in order)
+    sc::SceneDesc two = with_ring(set, "a", pose({0.0f, 0.0f, 0.0f}));
+    two = sc::add_group(two, set, "default:group.slalom", "b", pose({9.0f, 0.0f, 0.0f})).value();
+    two.groups[0].spawns.clear();
+    two.groups[1].spawns.clear();
+    const auto two_before = sc::compose(two, world);
+    const auto two_after = sc::compose(sc::ungroup(two, "a").value().scene, world);
+    ASSERT_TRUE(two_before.has_value() && two_after.has_value());
+    EXPECT_EQ(spade::world_to_yaml(two_before->world).value(), spade::world_to_yaml(two_after->world).value());
+
+    // a name that would collide is refused by name and nothing changes: the scene already holds an asset named "track/gate_1"
+    sc::SceneDesc clash = with_ring(set);
+    sc::SceneAsset taken = clash.groups[0].members[0];
+    taken.name = "track/gate_1";
+    taken.source_pose.reset();
+    clash.assets.push_back(taken);
+    // (that scene is itself invalid, so it has no text: the input is compared by what it holds)
+    const sc::SceneDesc clash_before = clash;
+    const auto refused = sc::ungroup(clash, "track");
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_NE(refused.error().context.find("track/gate_1"), std::string::npos) << refused.error().context;
+    ASSERT_EQ(clash.assets.size(), clash_before.assets.size());
+    ASSERT_EQ(clash.groups.size(), 1u);
+    EXPECT_EQ(clash.groups[0].members.size(), clash_before.groups[0].members.size());
+    EXPECT_EQ(clash.assets.back().name, "track/gate_1");
+}
+
+TEST(SceneEdit, SettingThePoseAMemberAlreadyHasChangesNothing) {
+    const sc::LibrarySet set = open_default();
+    const sc::SceneDesc s = with_ring(set);
+    const std::string start = text_of(s);
+    const auto same = sc::set_member_pose(s, "track", "gate_4", s.groups[0].members[3].pose);
+    ASSERT_TRUE(same.has_value()) << same.error().context;
+    EXPECT_EQ(text_of(*same), start);
+    EXPECT_FALSE(find_group(*same, "track")->members[3].source_pose.has_value()) << "an unedited member does not become edited";
+
+    const auto edited = sc::set_member_pose(s, "track", "gate_4", pose({0.0f, 0.85f, 0.0f})).value();
+    const std::string edited_text = text_of(edited);
+    const auto again = sc::set_member_pose(edited, "track", "gate_4", edited.groups[0].members[3].pose);
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(text_of(*again), edited_text) << "an edited member keeps its source_pose and its pose";
+}
+
+TEST(SceneEdit, EveryOperationLeavesTheCapacityToCompose) {
+    const sc::LibrarySet set = open_default();
+    const spade::WorldDesc world = ground_world();
+    sc::SceneGeneratorRef ring;
+    ring.name = "gate_ring";
+    ring.params = {{"count", 8.0}, {"radius", 6.0}};
+    sc::SceneGeneratorRef bigger = ring;
+    bigger.params = {{"count", 10.0}, {"radius", 8.0}};
+    // the scene's spare is at the limit: a valid scene that compose refuses; the operations edit it all the same, and every result still composes to capacity_exceeded, by name
+    sc::SceneDesc full = empty_scene();
+    full.spare.bodies = std::numeric_limits<uint32_t>::max();
+    const auto over = [&](const char* op, const sc::SceneDesc& scene) {
+        const auto composed = sc::compose(scene, world);
+        ASSERT_FALSE(composed.has_value()) << op;
+        EXPECT_EQ(composed.error().code, Code::capacity_exceeded) << op << ": " << composed.error().context;
+        EXPECT_NE(composed.error().context.find("bodies"), std::string::npos) << op << ": " << composed.error().context;
+    };
+    over("the empty scene itself", full);
+    const auto added = sc::add_group(full, set, "default:group.gate_ring", "track", pose({0, 0, 0}));
+    ASSERT_TRUE(added.has_value()) << added.error().context;
+    over("add_group", *added);
+    const auto generated = sc::add_generated_group(full, set, ring, "gen", pose({0, 0, 0}));
+    ASSERT_TRUE(generated.has_value()) << generated.error().context;
+    over("add_generated_group", *generated);
+    const auto moved = sc::move_group(*generated, "gen", pose({1, 0, 1}));
+    ASSERT_TRUE(moved.has_value());
+    over("move_group", *moved);
+    const auto edited = sc::set_member_pose(*generated, "gen", "gate_1", pose({0, 0.85f, 0}));
+    ASSERT_TRUE(edited.has_value());
+    over("set_member_pose", *edited);
+    const auto reset = sc::reset_member(*edited, "gen", "gate_1");
+    ASSERT_TRUE(reset.has_value());
+    over("reset_member", *reset);
+    const auto regenerated = sc::regenerate_group(*generated, "gen", bigger);
+    ASSERT_TRUE(regenerated.has_value()) << regenerated.error().context;
+    over("regenerate_group", *regenerated);
+    const auto ungrouped = sc::ungroup(*generated, "gen");
+    ASSERT_TRUE(ungrouped.has_value());
+    over("ungroup", ungrouped->scene);
 }
