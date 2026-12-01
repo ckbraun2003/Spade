@@ -52,6 +52,12 @@ TEMPLATES = [
     # per-file flags), plan B's runner and kernels' host side.
     ("spike/airflow/", "spike/airflow/chain_runner.cpp",
      "a new spade_airflow_runner source the leg has not built yet"),
+    # spade_editing_reader (engine/editing/keymap_reader.cpp) reads a keymap file through yaml-cpp, linked PRIVATE
+    # with spade_warnings and spade_fp_strict, as spade_world is: the nearest compiled sibling of a new engine/editing/
+    # file is another target's line, with no yaml-cpp include. world_file.cpp's line has it (the lead, 2026-12-01).
+    # Read only for a file the volume's build lacks.
+    ("engine/editing/", "engine/world/world_file.cpp",
+     "a new spade_editing_reader source the leg has not built yet; it links yaml-cpp as spade_world does"),
 ]
 
 # <GL/gl.h> for a backend-on pass. The leg's image has no system GL headers,
