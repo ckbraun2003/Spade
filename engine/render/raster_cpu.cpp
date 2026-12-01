@@ -694,6 +694,8 @@ struct AtmosphereContext {
 struct PatternShade {
     const SurfacePattern* pattern = nullptr;
     float footprint_per_depth = 0.0f;
+    glm::vec3 eye{0.0f};                       // the camera, for the pixel's ray
+    glm::vec3 step_x{0.0f}, step_y{0.0f};      // what a ray of planar depth 1 changes by one pixel right and one pixel down (surface_pattern.hpp's pattern_footprint)
 };
 
 void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const ScreenPoint& v1, const ScreenPoint& v2,
@@ -806,7 +808,8 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
             }
             if (pattern != nullptr) {
                 // O168: the material's pattern at this pixel's own world point, the same hook, with the pixel's world size here (depth is 1 / invD) as the footprint.
-                color *= pattern_albedo(*pattern->pattern, world, pattern->footprint_per_depth / static_cast<float>(invD));
+                const float pattern_depth = 1.0f / static_cast<float>(invD);
+                color *= pattern_albedo(*pattern->pattern, world, pattern_footprint(pattern_depth, (world - pattern->eye) * static_cast<float>(invD), pattern->step_x, pattern->step_y, receiver_normal));
             }
             if (atmo.active()) {
                 // SR-17a: LAST, after shadowing. The atmosphere sits between
@@ -1097,6 +1100,17 @@ void draw_mesh_item(FrameBuffers& fb, const ViewContext& vc, const RenderScene& 
         if (patterned) {
             pattern_shade.pattern = &*material.pattern;
             pattern_shade.footprint_per_depth = static_cast<float>(2.0 * tan32(vc.fovY * 0.5) / static_cast<double>(vc.height));
+            pattern_shade.eye = glm::vec3(static_cast<float>(vc.camPos[0]), static_cast<float>(vc.camPos[1]), static_cast<float>(vc.camPos[2]));
+            {
+                // the ray's change per pixel, in world space: the camera's right and up axes times 2 aspect / (f W) and -2 / (f H), where f = 1 / tan(fov / 2) (the terms the background ray is built from)
+                double camQ[4];
+                quatConjugate(vc.camOrientationConj, camQ);
+                const Vec3 right_world = rotateByQuat(camQ, Vec3{1.0, 0.0, 0.0}), up_world = rotateByQuat(camQ, Vec3{0.0, 1.0, 0.0});
+                const double f = 1.0 / tan32(vc.fovY * 0.5);
+                const double aspect = static_cast<double>(vc.width) / static_cast<double>(vc.height);
+                pattern_shade.step_x = vec3f(right_world * (2.0 * aspect / f / static_cast<double>(vc.width)));
+                pattern_shade.step_y = vec3f(up_world * (-2.0 / f / static_cast<double>(vc.height)));
+            }
         }
         Material white_lit = material;
         if (texture != nullptr || patterned) white_lit.base_color = glm::vec4(1.0f, 1.0f, 1.0f, material.base_color.a);
@@ -2188,7 +2202,16 @@ void draw_sky_and_ground_background(FrameBuffers& fb, const ViewContext& vc, con
                 if (best_plane >= 0) {
                     const GroundPlane& gp = scene.ground_planes[static_cast<size_t>(best_plane)];
                     const uint32_t material_index = gp.material < scene.materials.size() ? gp.material : 0u;
-                    const ShadedColor sc = shade_vertex_color(scene.materials[material_index], scene.lighting, gp.normal);
+                    // O168 on the ground (realistic-materials slice A): a lambert ground whose material carries a pattern is lit as a WHITE material and takes its albedo from the pattern at the
+                    // hit, after the shadow, exactly as a mesh does, with the same footprint (surface_pattern.hpp's pattern_footprint).
+                    const Material& ground_material = scene.materials[material_index];
+                    const bool patterned_ground = ground_material.shading == 0u && ground_material.pattern.has_value() && ground_material.pattern->kind != PatternKind::none;
+                    Material white_ground;
+                    if (patterned_ground) {
+                        white_ground = ground_material;
+                        white_ground.base_color = glm::vec4(1.0f, 1.0f, 1.0f, ground_material.base_color.a);
+                    }
+                    const ShadedColor sc = shade_vertex_color(patterned_ground ? white_ground : ground_material, scene.lighting, gp.normal);
                     color = sc.combined;
                     const Vec3 hit = camPos + dirWorld * best_t;
                     if (shadow != nullptr) {
@@ -2196,6 +2219,11 @@ void draw_sky_and_ground_background(FrameBuffers& fb, const ViewContext& vc, con
                         // attenuated -- see apply_shadow()'s own comment.
                         const float lit = shadow->sample(vec3f(hit), gp.normal);
                         color = apply_shadow(sc, lit);
+                    }
+                    if (patterned_ground) {
+                        // t is the planar depth: dirWorld's component along the view axis is exactly 1 (forward + col + row, with col and row perpendicular to forward)
+                        color *= pattern_albedo(*ground_material.pattern, vec3f(hit),
+                                                pattern_footprint(static_cast<float>(best_t), vec3f(dirWorld), vec3f(rays.step_x), vec3f(rays.step_y), gp.normal));
                     }
 
                     // The infinite analytic grid and SR-17a's atmospheric

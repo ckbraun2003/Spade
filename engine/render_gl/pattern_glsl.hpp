@@ -79,7 +79,35 @@ uint pattern_noise16(uint seed, float ux, float uy, float uz) {
 
 float pattern_filter_weight(float feature, float footprint) {
     if (!(footprint > 0.0)) return 1.0;
-    return min(1.0, max(0.0, 2.0 * feature / footprint - 1.0));
+    return min(1.0, max(0.0, feature / footprint - 1.0));
+}
+
+// render/surface_pattern.hpp's pattern_footprint(): the extent, along each world axis, of the box that holds the pixel's diamond on the surface (the differential of the ray-plane hit). `ray` has planar depth 1, `step_x` and
+// `step_y` are what it changes by one pixel right and down; the cosine between the normal and the ray is floored at 1 / 16.
+vec3 pattern_footprint(float depth, vec3 ray, vec3 step_x, vec3 step_y, vec3 normal) {
+    float nn = dot(normal, normal);
+    float rr = dot(ray, ray);
+    if (!(nn > 0.0) || !(rr > 0.0)) return vec3(0.0);
+    float nr = dot(normal, ray);
+    float lim = 0.0625 * sqrt(nn * rr);
+    float denom = abs(nr) < lim ? (nr < 0.0 ? -lim : lim) : nr;
+    vec3 dx = (step_x - ray * (dot(normal, step_x) / denom)) * depth;
+    vec3 dy = (step_y - ray * (dot(normal, step_y) / denom)) * depth;
+    return abs(dx) + abs(dy);
+}
+
+float pattern_tri(float t) {
+    float m = t - 2.0 * floor(0.5 * t);
+    return m <= 1.0 ? m : 2.0 - m;
+}
+
+// render/surface_pattern.hpp's pattern_square_filtered(): a +1/-1 square wave of period 2, box-filtered exactly over `a` cells.
+float pattern_square_filtered(float u, float a) {
+    precise float c = min(PATTERN_LIMIT, max(-PATTERN_LIMIT, u));
+    precise float shifted = c + PATTERN_EDGE;
+    if (!(a > 1.0e-5)) return (int(floor(shifted)) & 1) != 0 ? -1.0 : 1.0;
+    if (a >= 1.0e4) return 0.0;
+    return (pattern_tri(shifted + 0.5 * a) - pattern_tri(shifted - 0.5 * a)) / a;
 }
 
 int pattern_cell(float v) {
@@ -88,24 +116,27 @@ int pattern_cell(float v) {
     return int(floor(shifted));
 }
 
-vec3 pattern_albedo(PatternParams p, vec3 position, float footprint) {
+vec3 pattern_albedo(PatternParams p, vec3 position, vec3 footprint) {
     if (p.kind == 0u) return p.colour_a.rgb;
     precise float inv = p.inv_scale;
     if (p.kind == 1u || p.kind == 2u) {
         precise float ux = position.x * inv;
         precise float uy = position.y * inv;
         precise float uz = position.z * inv;
-        int parity;
+        float wave;
         if (p.kind == 1u) {
-            parity = (pattern_cell(ux) + pattern_cell(uy) + pattern_cell(uz)) & 1;
+            wave = pattern_square_filtered(ux, footprint.x * inv) * pattern_square_filtered(uy, footprint.y * inv) * pattern_square_filtered(uz, footprint.z * inv);
+        } else if (p.axis == 1u) {
+            wave = pattern_square_filtered(uy, footprint.y * inv);
+        } else if (p.axis == 2u) {
+            wave = pattern_square_filtered(uz, footprint.z * inv);
         } else {
-            float u = p.axis == 1u ? uy : (p.axis == 2u ? uz : ux);
-            parity = pattern_cell(u) & 1;
+            wave = pattern_square_filtered(ux, footprint.x * inv);
         }
-        float w = pattern_filter_weight(p.scale, footprint);
         vec3 mean = 0.5 * (p.colour_a.rgb + p.colour_b.rgb);
-        return mean + w * ((parity != 0 ? p.colour_b.rgb : p.colour_a.rgb) - mean);
+        return mean + abs(wave) * ((wave >= 0.0 ? p.colour_a.rgb : p.colour_b.rgb) - mean);
     }
+    float footprint_m = max(footprint.x, max(footprint.y, footprint.z));
     float weight[3] = float[3](0.5, 0.25, 0.125);
     float v = 0.0;
     for (uint k = 0u; k < 3u; ++k) {
@@ -117,7 +148,7 @@ vec3 pattern_albedo(PatternParams p, vec3 position, float footprint) {
             if (p.axis == 1u) uy *= 0.25; else if (p.axis == 2u) uz *= 0.25; else ux *= 0.25;
         }
         float n = float(pattern_noise16(pattern_octave_seed(p.seed, k), ux, uy, uz)) * (1.0 / 65536.0);
-        float w = pattern_filter_weight(p.scale / mul, footprint);
+        float w = pattern_filter_weight(p.scale / mul, footprint_m);
         v += weight[k] * (0.5 + w * (n - 0.5));
     }
     {  // the 1 mm grain: a hash per cell, no smoothing
@@ -126,12 +157,15 @@ vec3 pattern_albedo(PatternParams p, vec3 position, float footprint) {
         precise float gz = min(1.0e9, max(-1.0e9, position.z * 1000.0));
         uint h = pattern_cell_hash(int(floor(gx)), int(floor(gy)), int(floor(gz)), pattern_octave_seed(p.seed, 3u)) >> 16u;
         float g = float(h) * (1.0 / 65536.0);
-        float w = pattern_filter_weight(0.001, footprint);
+        float w = pattern_filter_weight(0.001, footprint_m);
         v += 0.125 * (0.5 + w * (g - 0.5));
     }
     float m = min(1.0, max(0.0, p.contrast * v));
     return p.colour_a.rgb + (p.colour_b.rgb - p.colour_a.rgb) * m;
 }
+
+// A footprint of the same size along every axis (the isotropic case; 0 for no filtering).
+vec3 pattern_albedo(PatternParams p, vec3 position, float footprint) { return pattern_albedo(p, position, vec3(footprint)); }
 )GLSL";
 
 }  // namespace spade::render_gl

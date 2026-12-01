@@ -316,6 +316,8 @@ add_executable(spade_tests
     test_render_terrain.cpp
     test_render_surface_pattern.cpp
     test_render_pattern_cpu.cpp
+    test_render_ground_pattern.cpp
+    test_render_pattern_aa.cpp
     test_render_planar_texture.cpp
     test_render_flow_feed.cpp
     test_render_flow_field.cpp
@@ -754,6 +756,7 @@ if(SPADE_BUILD_SANDBOX)
         test_editor_workspace.cpp
         test_editor_display.cpp
         test_editor_gizmo.cpp
+        test_keymap.cpp
         test_png_reader.cpp
         test_library_thumbnails.cpp
         test_editor_library_save.cpp

@@ -1050,7 +1050,8 @@ layout(std430, binding = 8) readonly buffer Segments { uint uSegment[]; };    //
 layout(std430, binding = 12) readonly buffer PlanarFlags { uint uPlanar[]; };  // DrawItem::planar_textured, 1 or 0 (SP-4)
 // O168: a material's procedural pattern, one record a material (kind 0: none). pattern_albedo() is pattern_glsl.hpp's, which tests/test_gpu_pattern_glsl.cpp holds to the CPU module.
 layout(std430, binding = 13) readonly buffer PatternSet { PatternParams uPatterns[]; };
-uniform float uPatternFootprint;  // 2 tan(fov / 2) / height: the world size of one pixel at unit depth, raster_cpu's footprint_per_depth
+uniform vec3 uPatternStepX;  // what a ray of planar depth 1 changes by one pixel right (surface_pattern.hpp's pattern_footprint)
+uniform vec3 uPatternStepY;  // ... and by one pixel down
 
 // SP-4: the scene's planar texture, RGBA8 on unit 9, read by texelFetch with the CPU's own convention (render/planar_texture.hpp's sample_planar_texture): texel centres half a texel in from
 // the extent's edges, a bilinear blend of the four around the point, each index clamped. No GL filter and no sRGB decode, so the two renderers cannot disagree on the sampler.
@@ -1107,11 +1108,16 @@ void main() {
     // shade_surface is linear in `base` and applies the haze after. Shaded mode, opaque pass only, as raster_cpu.
     bool planar_applied = false;
     if (uPlanarOn != 0u && uPlanar[vInstance] != 0u && uSeeThrough == 0u) { base = planar_albedo(vWorld); planar_applied = true; }
-    // O168: a lambert material that carries a pattern (and no planar texture: that wins) is lit as a white material and takes its albedo from the pattern at this pixel's world point, the pixel's
-    // world size the footprint (the depth is 1 / gl_FragCoord.w). Shaded mode, opaque pass only, as raster_cpu.
+    // O168: a lambert material that carries a pattern (and no planar texture: that wins) is lit as a white material and takes its albedo from the pattern at this pixel's
+    // world point, filtered over the pixel's footprint on the triangle's own plane (the geometric normal from the world position's derivatives, taken in uniform flow; the depth is 1 / gl_FragCoord.w).
+    // Shaded mode, opaque pass only, as raster_cpu.
+    vec3 pattern_normal = cross(dFdx(vWorld), dFdy(vWorld));
     if (uMode == 0u && uSeeThrough == 0u && !planar_applied && m.shading == 0u) {
         PatternParams pattern = uPatterns[mi];
-        if (pattern.kind != 0u) { base = pattern_albedo(pattern, vWorld, uPatternFootprint / gl_FragCoord.w); }
+        if (pattern.kind != 0u) {
+            float pattern_depth = 1.0 / gl_FragCoord.w;
+            base = pattern_albedo(pattern, vWorld, pattern_footprint(pattern_depth, (vWorld - uCamPos) / pattern_depth, uPatternStepX, uPatternStepY, pattern_normal));
+        }
     }
     vec3 face = flow_face_normal(vWorld);  // in uniform control flow, as it asks
     vec3 shaded = shade_surface(m.shading, base, normalize(vNormal), vWorld, face);
@@ -1145,13 +1151,15 @@ struct GroundPlaneGpu {
     vec3 color;
     uint is_front;   // the camera is above the plane, decided on the host in double
     vec3 grid_u;     // ground_plane_basis()
-    float pad0;
+    uint pattern_slot;  // the material's index in the pattern set when the ground takes a pattern, else 0xFFFFFFFF
     vec3 grid_v;
     float pad1;
     vec3 sun;
     float pad2;
 };
 layout(std430, binding = 3) readonly buffer GroundPlanes { GroundPlaneGpu uPlanes[]; };
+// O168 on the ground: the same per-material pattern set the mesh pass reads (binding 13).
+layout(std430, binding = 13) readonly buffer PatternSet { PatternParams uPatterns[]; };
 
 uniform vec3 uCamPos;
 uniform vec3 uRight;
@@ -1264,10 +1272,14 @@ void main() {
         float view_distance = sqrt(dot(ray, ray)) * best_t;
         // Shaded, then shadowed, then gridded, then blended: raster_cpu's order.
         color = uPlanes[best].color - uPlanes[best].sun * (1.0 - sample_shadow(hit, uPlanes[best].normal));
+        // What the ray changes by one pixel (right, down): the same terms the ray itself is built from.
+        vec3 step_x = uRight * (2.0 * uAspect / (uInvTanHalfFov * uViewport.x));
+        vec3 step_y = uUp * (-2.0 / (uInvTanHalfFov * uViewport.y));
+        if (uPlanes[best].pattern_slot != 0xFFFFFFFFu) {
+            // a patterned ground was lit as a white material on the host: the albedo at the hit, after the shadow, as raster_cpu does
+            color *= pattern_albedo(uPatterns[uPlanes[best].pattern_slot], hit, pattern_footprint(best_t, ray, step_x, step_y, uPlanes[best].normal));
+        }
         if (uGridEnabled != 0u) {
-            // What the ray changes by one pixel (right, down): the same terms the ray itself is built from.
-            vec3 step_x = uRight * (2.0 * uAspect / (uInvTanHalfFov * uViewport.x));
-            vec3 step_y = uUp * (-2.0 / (uInvTanHalfFov * uViewport.y));
             float cov = ground_grid_coverage(hit, uPlanes[best].normal, uPlanes[best].grid_u, uPlanes[best].grid_v, ray, step_x, step_y, best_t, view_distance);
             color = color + (uGridColor - color) * cov;
         }
@@ -1908,7 +1920,7 @@ struct GpuGroundPlane {
     glm::vec3 color{0.0f};
     uint32_t is_front = 0;
     glm::vec3 grid_u{0.0f};
-    float pad0 = 0.0f;
+    uint32_t pattern_slot = 0xFFFFFFFFu;
     glm::vec3 grid_v{0.0f};
     float pad1 = 0.0f;
     glm::vec3 sun{0.0f};  // the sun term a shadowed ground pixel loses
@@ -2344,7 +2356,7 @@ struct GlRenderer::Impl {
     GLint u_sun_dir = -1, u_sun_color = -1, u_ambient = -1, u_sun_intensity = -1;
     GLint u_mode = -1, u_velocity_scale = -1, u_cam_pos = -1;
     GLint u_planar_on = -1, u_planar_extent = -1;
-    GLint u_pattern_footprint = -1;
+    GLint u_pattern_step_x = -1, u_pattern_step_y = -1;
     GLint u_sky_zenith = -1, u_sky_horizon = -1, u_horizon_strength = -1, u_horizon_onset = -1;
 
     struct BackgroundUniforms {
@@ -2635,7 +2647,7 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
          &impl->program},
         {"background",
          {kGlslVersion, kBackgroundVertexSrc},
-         {kGlslVersion, kCommonSrc, kFlowSampleSrc, kSensorSrc, kBackgroundFragmentSrc},
+         {kGlslVersion, kCommonSrc, kFlowSampleSrc, kSensorSrc, spade::render_gl::kPatternGlsl, kBackgroundFragmentSrc},
          &impl->background_program},
         {"field", {kGlslVersion, kFieldVertexSrc}, {kGlslVersion, kFieldFragmentSrc}, &impl->field_program},
         {"overlay", {kGlslVersion, kOverlayVertexSrc}, {kGlslVersion, kOverlayFragmentSrc}, &impl->overlay_program},
@@ -2687,7 +2699,8 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
     impl->u_sun_intensity = gl.GetUniformLocation(p, "uSunIntensity");
     impl->u_mode = gl.GetUniformLocation(p, "uMode");
     impl->u_planar_on = gl.GetUniformLocation(p, "uPlanarOn");
-    impl->u_pattern_footprint = gl.GetUniformLocation(p, "uPatternFootprint");
+    impl->u_pattern_step_x = gl.GetUniformLocation(p, "uPatternStepX");
+    impl->u_pattern_step_y = gl.GetUniformLocation(p, "uPatternStepY");
     impl->u_planar_extent = gl.GetUniformLocation(p, "uPlanarExtent");
     impl->u_velocity_scale = gl.GetUniformLocation(p, "uVelocityScale");
     impl->u_cam_pos = gl.GetUniformLocation(p, "uCamPos");
@@ -3533,7 +3546,14 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
             g.normal = gp.normal;
             g.offset = gp.offset;
             const uint32_t mi = gp.material < scene.materials.size() ? gp.material : 0u;
-            const render::ShadedColor shade = render::shade_vertex_color(scene.materials[mi], scene.lighting, gp.normal);
+            const render::Material& ground_material = scene.materials[mi];
+            const bool patterned_ground = shaded && ground_material.shading == 0u && ground_material.pattern.has_value() && ground_material.pattern->kind != render::PatternKind::none;
+            render::Material white_ground = ground_material;
+            if (patterned_ground) {
+                white_ground.base_color = glm::vec4(1.0f, 1.0f, 1.0f, ground_material.base_color.a);
+                g.pattern_slot = mi;
+            }
+            const render::ShadedColor shade = render::shade_vertex_color(patterned_ground ? white_ground : ground_material, scene.lighting, gp.normal);
             g.color = shade.combined;
             g.sun = shade.sun;
             const double n_dot_cam = static_cast<double>(gp.normal.x) * camera.position.x +
@@ -3836,7 +3856,13 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
         gl.Uniform1ui(s.u_mode, static_cast<GLuint>(options.mode));
         gl.Uniform1f(s.u_velocity_scale, options.velocity_scale_mps);
         gl.Uniform1ui(s.u_planar_on, s.planar_loaded && options.mode == render::DrawMode::shaded ? 1u : 0u);
-        gl.Uniform1f(s.u_pattern_footprint, static_cast<float>(2.0 * render::tan32(static_cast<double>(camera.fov_y_radians) * 0.5) / static_cast<double>(height)));  // raster_cpu's footprint_per_depth
+        {
+            // what a ray of planar depth 1 changes by one pixel right and down: the camera's right and up axes times 2 tan(fov / 2) / height (the CPU's 2 aspect / (f W) and -2 / (f H))
+            const glm::quat turn = glm::normalize(camera.orientation);
+            const float pixel = static_cast<float>(2.0 * render::tan32(static_cast<double>(camera.fov_y_radians) * 0.5) / static_cast<double>(height));
+            gl.Uniform3fv(s.u_pattern_step_x, 1, glm::value_ptr(turn * glm::vec3(1.0f, 0.0f, 0.0f) * pixel));
+            gl.Uniform3fv(s.u_pattern_step_y, 1, glm::value_ptr(turn * glm::vec3(0.0f, 1.0f, 0.0f) * -pixel));
+        }
         gl.Uniform4fv(s.u_planar_extent, 1, glm::value_ptr(s.planar_extent));
         gl.ActiveTexture(GL_TEXTURE9);
         gl.BindTexture(GL_TEXTURE_2D, s.planar_tex);
