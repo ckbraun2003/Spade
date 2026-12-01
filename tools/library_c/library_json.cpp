@@ -501,6 +501,10 @@ Json placed_row(const std::string& name, const char* kind, const spade::SdfPose&
 // The key a scene refusal names: the dotted path the message starts with ("assets[2].layer: ..." and "assets[2].layer must be ..." both give "assets[2].layer"), without
 // a leading "scene."; null when the message does not start with one (a path has a '.' or a '[', only name characters, and ends at a ':' or a space).
 std::string field_of_scene_message(const std::string& message) {
+    // a material's key is named whole, "materials[0] ('paint').pbr.metallic" (the name has spaces and quotes a name-character scan would stop at)
+    if (const std::string material = sc::material_key_path(message); !material.empty()) {
+        return material.rfind("scene.", 0) == 0 ? material.substr(6) : material;
+    }
     std::size_t end = 0;
     while (end < message.size()) {
         const char c = message[end];

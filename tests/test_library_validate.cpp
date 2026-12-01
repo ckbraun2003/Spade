@@ -254,7 +254,7 @@ TEST(LibraryValidate, OnlyAMaterialsKeyGetsAPath) {
         {"materials[1] ('p').pbr.metallic: -1 is outside 0..1 (line 48, column 102)", "materials[1] ('p').pbr.metallic"},
         {"missing required key 'metallic' in scene.materials[0] ('p').pbr (line 3, column 9)", "scene.materials[0] ('p').pbr.metallic"},
         {"unknown key 'shine' in materials[1] ('p').pbr -- object schema v2 does not define it (line 4, column 2)", "materials[1] ('p').pbr.shine"},
-        {"unknown key 'pbr' in world.materials[0] ('p') -- schema v5 does not define it", "world.materials[0] ('p')"},
+        {"unknown key 'pbr' in world.materials[0] ('p') -- schema v5 does not define it", "world.materials[0] ('p').pbr"},
         // not a material's key
         {"world.sdf.node_materials[1]: 'x' is not a non-negative decimal integer (line 9, column 3)", ""},
         {"scene.assets[0].collider.sdf.node_materials[2]: bad (line 1, column 1)", ""},

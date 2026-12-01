@@ -64,20 +64,35 @@ void read_position(LibraryIssue& issue) {
     issue.column = column;
 }
 
-bool is_path_char(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '[' || c == ']';
+// Where the list token starts when "materials[" at `at` is exactly "materials[", "world.materials[" or "scene.materials[" at the message's start or right after a space;
+// npos otherwise (so "world.sdf.node_materials[1]" is not one, nor "my_materials[").
+std::size_t material_list_start(std::string_view m, std::size_t at) {
+    const auto boundary = [&](std::size_t s) { return s == 0 || m[s - 1] == ' '; };
+    if (boundary(at)) {
+        return at;
+    }
+    for (const std::string_view prefix : {std::string_view("world."), std::string_view("scene.")}) {
+        if (at >= prefix.size() && m.compare(at - prefix.size(), prefix.size(), prefix) == 0 && boundary(at - prefix.size())) {
+            return at - prefix.size();
+        }
+    }
+    return std::string_view::npos;
 }
 
-// The field path of a material's key, when the loader's message names one (a world's or an object's material list): "world.materials[0] ('paint').pbr.metallic: ..." for a
-// value, "missing required key 'k' in P" or "unknown key 'k' in P -- ..." for a mapping (the path is P.k). Other messages keep an empty path, as they always did.
+// The field path of a material's key, when the loader's message names one (a world's, a scene's or an object's material list): "world.materials[0] ('paint').pbr.metallic: ..."
+// for a value, "missing required key 'k' in P" or "unknown key 'k' in P -- ..." for a mapping (the path is P.k). Any other message, a node's material index included, gives "".
 std::string material_key_path_of(std::string_view m) {
-    const std::size_t list = m.find("materials[");
-    if (list == std::string_view::npos) {
-        return {};
+    std::size_t list = m.find("materials[");
+    std::size_t begin = std::string_view::npos;
+    while (list != std::string_view::npos) {
+        begin = material_list_start(m, list);
+        if (begin != std::string_view::npos) {
+            break;
+        }
+        list = m.find("materials[", list + 1);
     }
-    std::size_t begin = list;
-    while (begin > 0 && is_path_char(m[begin - 1])) {
-        --begin;
+    if (begin == std::string_view::npos) {
+        return {};
     }
     std::size_t end = list + 10;
     while (end < m.size() && m[end] >= '0' && m[end] <= '9') {
