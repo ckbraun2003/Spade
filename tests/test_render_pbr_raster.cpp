@@ -248,3 +248,69 @@ TEST(RenderPbrRaster, MB9ACoarseSphereShowsOneSmoothHighlightWhereTheAnalyticSph
     EXPECT_NEAR(gx, rx, 1.5) << "the highlight's centroid, x";
     EXPECT_NEAR(gy, ry, 1.5) << "the highlight's centroid, y";
 }
+
+// MB10 (the analytic ground's half) -- the ground takes the same shade_pixel_pbr as a mesh pixel. A glossy dielectric ground (y = 0, facing up), the eye 3 m up looking 35 degrees down, a low sun behind the
+// view's centre so its mirror image sits in the frame: every pixel agrees with a reference that casts the pixel's own ray at the plane and shades the hit with the same function (mean absolute luma error under
+// 1.5 levels over the ground's pixels), and the highlight's centroid is within 1.5 px of the reference's.
+TEST(RenderPbrRaster, MB10TheAnalyticGroundShadesLikeAMeshPixelWithTheSameFunction) {
+    constexpr double kPi = 3.14159265358979323846;
+    const double tilt = 35.0 * kPi / 180.0;
+    Material m{glm::vec4(0.6f, 0.6f, 0.6f, 1.0f), 0u};
+    m.pbr = PbrParams{0.0f, 0.3f};
+    RenderScene scene = base_scene(m, glm::vec3(0.1f, static_cast<float>(std::sin(tilt)), static_cast<float>(-std::cos(tilt))));
+    spade::render::GroundPlane g;
+    g.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+    g.offset = 0.0f;
+    g.material = 0;
+    scene.ground_planes.push_back(g);
+    scene.has_ground = true;
+    Camera cam;
+    cam.position = glm::vec3(0.0f, 3.0f, 0.0f);
+    cam.orientation = glm::angleAxis(static_cast<float>(-tilt), glm::vec3(1.0f, 0.0f, 0.0f));
+    const auto frame = draw(scene, cam);
+
+    const glm::dquat q(static_cast<double>(cam.orientation.w), static_cast<double>(cam.orientation.x), static_cast<double>(cam.orientation.y), static_cast<double>(cam.orientation.z));
+    const double t = std::tan(static_cast<double>(cam.fov_y_radians) * 0.5);
+    std::vector<double> ref(static_cast<size_t>(kSide) * kSide, -1.0), got(ref.size(), -1.0);
+    double err = 0.0;
+    int count = 0;
+    for (uint32_t y = 0; y < kSide; ++y) {
+        for (uint32_t x = 0; x < kSide; ++x) {
+            const glm::dvec3 dir = glm::normalize(q * glm::dvec3((2.0 * (x + 0.5) / kSide - 1.0) * t, (1.0 - 2.0 * (y + 0.5) / kSide) * t, -1.0));
+            if (dir.y > -0.05) continue;  // the sky and the far horizon
+            const glm::dvec3 hit = glm::dvec3(cam.position) + dir * (3.0 / -dir.y);
+            const spade::render::PbrShaded px = spade::render::shade_pixel_pbr(glm::vec3(0.6f), PbrParams{0.0f, 0.3f}, scene.lighting, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(-dir));
+            const glm::vec3 col = glm::clamp(px.combined(), 0.0f, 1.0f) * 255.0f;
+            ref[y * kSide + x] = 0.2126 * col.x + 0.7152 * col.y + 0.0722 * col.z;
+            got[y * kSide + x] = luma_of(at(frame, static_cast<int>(x), static_cast<int>(y)));
+            err += std::abs(ref[y * kSide + x] - got[y * kSide + x]);
+            ++count;
+            (void)hit;
+        }
+    }
+    ASSERT_GT(count, 1000);
+    EXPECT_LT(err / count, 1.5) << "mean absolute luma error against the per-pixel reference";
+    const auto centroid = [&](const std::vector<double>& f, double& cx, double& cy) {
+        double peak = 0.0;
+        for (const double v : f) peak = std::max(peak, v);
+        double sw = 0.0;
+        cx = cy = 0.0;
+        for (uint32_t y = 0; y < kSide; ++y) {
+            for (uint32_t x = 0; x < kSide; ++x) {
+                const double v = f[y * kSide + x];
+                if (v < 0.9 * peak) continue;
+                const double w = v - 0.9 * peak + 1.0;
+                cx += w * (x + 0.5);
+                cy += w * (y + 0.5);
+                sw += w;
+            }
+        }
+        cx /= sw;
+        cy /= sw;
+    };
+    double rx, ry, gx, gy;
+    centroid(ref, rx, ry);
+    centroid(got, gx, gy);
+    EXPECT_NEAR(gx, rx, 1.5);
+    EXPECT_NEAR(gy, ry, 1.5);
+}

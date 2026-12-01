@@ -2264,7 +2264,20 @@ void draw_sky_and_ground_background(FrameBuffers& fb, const ViewContext& vc, con
                         const float lit = shadow->sample(vec3f(hit), gp.normal);
                         color = apply_shadow(sc, lit);
                     }
-                    if (patterned_ground) {
+                    if (ground_material.shading == 0u && ground_material.pbr.has_value()) {
+                        // Slice B on the ground: the same shade_pixel_pbr as a mesh pixel, at this pixel's own hit and eye ray. The albedo is the pattern's at the hit (same footprint) or the material's colour; a shadow
+                        // removes the sun's two terms only. This replaces the Lambert colour above, which was a white or the material's own; the grid and the haze below act on it as on any ground colour.
+                        glm::vec3 base = glm::vec3(ground_material.base_color);
+                        if (patterned_ground) {
+                            base = pattern_albedo(*ground_material.pattern, vec3f(hit),
+                                                  pattern_footprint(static_cast<float>(best_t), vec3f(dirWorld), vec3f(rays.step_x), vec3f(rays.step_y), gp.normal));
+                        }
+                        const glm::vec3 ray = vec3f(dirWorld);
+                        const glm::vec3 to_eye = -ray / std::sqrt(glm::dot(ray, ray));
+                        const PbrShaded shaded = shade_pixel_pbr(base, *ground_material.pbr, scene.lighting, gp.normal, to_eye);
+                        const float lit = shadow != nullptr ? shadow->sample(vec3f(hit), gp.normal) : 1.0f;
+                        color = shaded.combined() - shaded.sun() * (1.0f - lit);
+                    } else if (patterned_ground) {
                         // t is the planar depth: dirWorld's component along the view axis is exactly 1 (forward + col + row, with col and row perpendicular to forward)
                         color *= pattern_albedo(*ground_material.pattern, vec3f(hit),
                                                 pattern_footprint(static_cast<float>(best_t), vec3f(dirWorld), vec3f(rays.step_x), vec3f(rays.step_y), gp.normal));
