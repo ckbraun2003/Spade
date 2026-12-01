@@ -112,8 +112,8 @@ TEST(ProjectFile, OptionalKeysAreWrittenOnlyWhenSet) {
     p.default_scene.clear();
     const spade::Result<std::string> text = spade::scene::project_to_yaml(p);
     ASSERT_TRUE(text.has_value()) << text.error().context;
-    EXPECT_EQ(text->find("origin"), std::string::npos);
-    EXPECT_EQ(text->find("default_scene"), std::string::npos);
+    EXPECT_EQ(body_of(*text).find("origin"), std::string::npos) << "the header comments say what origin is; the body writes none";
+    EXPECT_EQ(body_of(*text).find("default_scene"), std::string::npos);
     const spade::Result<ProjectFile> back = spade::scene::project_from_yaml(*text);
     ASSERT_TRUE(back.has_value()) << back.error().context;
     EXPECT_FALSE(back->libraries[0].origin.has_value());
