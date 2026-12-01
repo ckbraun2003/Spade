@@ -455,8 +455,8 @@ TEST(GpuAirflowProjection, DivergenceAndGradientMatchTheCpuBitForBit) {
         ASSERT_TRUE(dev->read_rhs(gpu_rhs));
         EXPECT_EQ(differing(gpu_rhs, rhs), 0u) << "divergence";
         // project()'s velocity from its own final p
-        if (std::none_of(af::face_kinds(d.bc).begin(), af::face_kinds(d.bc).end(),
-                         [](af::FaceKind k) { return k == af::FaceKind::pressure_outlet; })) {
+        const std::array<af::FaceKind, 6> kinds = af::face_kinds(d.bc);  // one array: begin() and end() of two temporaries are not a range (an MSVC debug STL check)
+        if (std::none_of(kinds.begin(), kinds.end(), [](af::FaceKind k) { return k == af::FaceKind::pressure_outlet; })) {
             continue;  // a closed domain's project() removes means first; its gradient is the same code
         }
         af::MacGrid cpu = g;
