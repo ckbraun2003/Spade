@@ -5,7 +5,7 @@
 // Pure functions that make a render::Camera from a body's pose. They draw nothing and keep nothing: the host passes the body's state each frame and calls render() or the GL
 // draw() with the camera it gets back. + - * / and sqrt only (a small double atan2 / sin / cos is built from them below), so the same inputs give the same bits on every build (SR-14).
 //
-// FRAMES. World: y up. BODY: the DESIGN frame (+X forward, +Y up, +Z right; library_compile.cpp:47), NOT the engine's principal-inertia frame: BodyState::orientation is the design-frame
+// FRAMES. World: y up. BODY: the DESIGN frame (+X forward, +Y up, +Z right; library_compile.cpp:47), NOT the engine's principal-inertia frame: FollowBody::orientation is the design-frame
 // attitude, the offset is in design axes, and the chase's first-frame forward is design +X (a host gets it from Simulation::vehicle_state(ref): FrameState pos / orient / vel are the vehicle's DESIGN origin, design-to-world attitude and world velocity; call sync_resident() first on a device-resident world). CAMERA: the render::Camera's, looking along its local -z, +x right, +y
 // up, orientation local -> world. A velocity is the WORLD-frame velocity.
 //
@@ -39,7 +39,7 @@
 namespace spade::render {
 
 // A body at one instant. orientation: body -> world (any non-zero finite quaternion; normalised). velocity: world frame, m/s.
-struct BodyState {
+struct FollowBody {
     glm::dvec3 position{0.0};
     glm::dquat orientation{1.0, 0.0, 0.0, 0.0};
     glm::dvec3 velocity{0.0};
@@ -51,7 +51,7 @@ struct FollowOffset {
     glm::dquat orientation{1.0, 0.0, 0.0, 0.0};
 };
 
-[[nodiscard]] Result<Camera> bound_camera(const BodyState& body, const FollowOffset& offset, const Camera& lens);
+[[nodiscard]] Result<Camera> bound_camera(const FollowBody& body, const FollowOffset& offset, const Camera& lens);
 
 struct ChaseParams {
     double distance_m = 4.0;         // behind the body along the heading; above 0
@@ -69,7 +69,7 @@ struct ChaseState {
     glm::dvec3 focus{0.0};            // what it looks at: the body's position at the last step
 };
 
-[[nodiscard]] Result<ChaseState> chase_step(const ChaseState& prev, const BodyState& body, double dt, const ChaseParams& params);
+[[nodiscard]] Result<ChaseState> chase_step(const ChaseState& prev, const FollowBody& body, double dt, const ChaseParams& params);
 
 // The camera of a chase state: at state.position, looking at state.focus, roll-free; fov_y, near and far from `lens`. A state that is not valid, or whose position is state.focus, gives `lens` unchanged.
 [[nodiscard]] Camera chase_camera(const ChaseState& state, const Camera& lens);

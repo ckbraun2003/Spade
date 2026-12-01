@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <span>
@@ -25,6 +26,12 @@
 #include "render/raster_cpu.hpp"
 #include "render/scene.hpp"
 #include "render/target.hpp"
+#include "sim/design_frame.hpp"
+#include "sim/simulation.hpp"
+#include "sim/world_set.hpp"
+#include "vehicles/quadrotor.hpp"
+#include "world/builder.hpp"
+#include "world/medium.hpp"
 
 namespace rd = spade::render;
 
@@ -52,8 +59,8 @@ constexpr uint32_t kW = 64, kH = 48;
     return c;
 }
 
-[[nodiscard]] rd::BodyState body_at(const glm::dvec3& p, const glm::dvec3& v = glm::dvec3(0.0), const glm::dquat& q = glm::dquat(1.0, 0.0, 0.0, 0.0)) {
-    rd::BodyState b;
+[[nodiscard]] rd::FollowBody body_at(const glm::dvec3& p, const glm::dvec3& v = glm::dvec3(0.0), const glm::dquat& q = glm::dquat(1.0, 0.0, 0.0, 0.0)) {
+    rd::FollowBody b;
     b.position = p;
     b.orientation = q;
     b.velocity = v;
@@ -70,7 +77,7 @@ constexpr uint32_t kW = 64, kH = 48;
     return p;
 }
 
-[[nodiscard]] rd::ChaseState step_ok(const rd::ChaseState& prev, const rd::BodyState& b, double dt, const rd::ChaseParams& p) {
+[[nodiscard]] rd::ChaseState step_ok(const rd::ChaseState& prev, const rd::FollowBody& b, double dt, const rd::ChaseParams& p) {
     const spade::Result<rd::ChaseState> r = rd::chase_step(prev, b, dt, p);
     EXPECT_TRUE(r.has_value()) << (r ? "" : r.error().context);
     return r ? *r : rd::ChaseState{};
@@ -115,11 +122,11 @@ void add_plate(rd::RenderScene& scene, const glm::vec3& centre, float yaw_rad, f
 }
 
 // ---- BC1 / CH helpers: the 600-step trajectory of CH1 (a circle of 20 m with a speed change and a climb) ----
-[[nodiscard]] rd::BodyState trajectory(int k) {
+[[nodiscard]] rd::FollowBody trajectory(int k) {
     const double t = k * kDt, R = 20.0, v0 = 8.0, a = 0.4;
     const double theta = (v0 * t + 0.5 * a * t * t) / R;
     const double thetad = (v0 + a * t) / R;
-    rd::BodyState b;
+    rd::FollowBody b;
     b.position = glm::dvec3(R * std::cos(theta), 2.0 + 0.3 * t, R * std::sin(theta));
     b.velocity = glm::dvec3(-R * std::sin(theta) * thetad, 0.3, R * std::cos(theta) * thetad);
     b.orientation = about(glm::dvec3(0.0, 1.0, 0.0), -theta - kPi / 2.0);
@@ -182,7 +189,7 @@ TEST(RenderCameraFollow, BC1TheCameraIsTheOffsetInTheBodyFrameAndTheBoxAheadIsIn
     EXPECT_EQ(scene.labels[hit->label], "box");
 
     // identity offset: the camera is the body's pose
-    const rd::BodyState turned = body_at(glm::dvec3(3.0, -2.0, 7.0), glm::dvec3(0.0), about(glm::dvec3(0.3, 1.0, -0.2), 0.8));
+    const rd::FollowBody turned = body_at(glm::dvec3(3.0, -2.0, 7.0), glm::dvec3(0.0), about(glm::dvec3(0.3, 1.0, -0.2), 0.8));
     const spade::Result<rd::Camera> same = rd::bound_camera(turned, rd::FollowOffset{}, lens());
     ASSERT_TRUE(same.has_value());
     EXPECT_NEAR(same->position.x, 3.0f, 1e-6f);
@@ -193,7 +200,7 @@ TEST(RenderCameraFollow, BC1TheCameraIsTheOffsetInTheBodyFrameAndTheBoxAheadIsIn
                 1.0, 1e-6);
 
     // a body yawed 90 degrees about +y (its +x now points to world -z) carries the offset round: (-4, 1.5, 0) -> (0, 1.5, +4) from the body
-    const rd::BodyState yawed = body_at(glm::dvec3(1.0, 0.0, 0.0), glm::dvec3(0.0), about(glm::dvec3(0.0, 1.0, 0.0), kPi / 2.0));
+    const rd::FollowBody yawed = body_at(glm::dvec3(1.0, 0.0, 0.0), glm::dvec3(0.0), about(glm::dvec3(0.0, 1.0, 0.0), kPi / 2.0));
     const spade::Result<rd::Camera> c2 = rd::bound_camera(yawed, off, lens());
     ASSERT_TRUE(c2.has_value());
     EXPECT_NEAR(c2->position.x, 1.0f, 1e-6f);
@@ -211,7 +218,7 @@ TEST(RenderCameraFollow, BC2TheCameraStaysAtTheOffsetInTheBodyFrameForTenSeconds
     off.orientation = about(glm::dvec3(0.0, 1.0, 0.0), -kPi / 2.0) * about(glm::dvec3(1.0, 0.0, 0.0), 0.1);
     double worst_p = 0.0, worst_q = 0.0;
     for (int k = 0; k < 600; ++k) {
-        rd::BodyState b = trajectory(k);
+        rd::FollowBody b = trajectory(k);
         b.orientation = b.orientation * about(glm::dvec3(1.0, 0.0, 0.0), kPi * k / 599.0) * about(glm::dvec3(0.0, 0.0, 1.0), 0.2 * std::sin(k * 0.05));  // rolls through 180 degrees
         const spade::Result<rd::Camera> c = rd::bound_camera(b, off, lens());
         ASSERT_TRUE(c.has_value()) << k;
@@ -232,14 +239,14 @@ TEST(RenderCameraFollow, BC2TheCameraStaysAtTheOffsetInTheBodyFrameForTenSeconds
 TEST(RenderCameraFollow, BC3BadInputsAreRefusedByNameAndANearUnitQuaternionIsNormalised) {
     constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
     constexpr double kInf = std::numeric_limits<double>::infinity();
-    const auto refused = [](const rd::BodyState& b, const rd::FollowOffset& o, const rd::Camera& l, const std::string& field) {
+    const auto refused = [](const rd::FollowBody& b, const rd::FollowOffset& o, const rd::Camera& l, const std::string& field) {
         const spade::Result<rd::Camera> r = rd::bound_camera(b, o, l);
         ASSERT_FALSE(r.has_value()) << "accepted: " << field;
         EXPECT_EQ(r.error().code, spade::Code::invalid_argument) << field;
         EXPECT_NE(r.error().context.find("bound_camera " + field), std::string::npos) << field << ": " << r.error().context;
     };
-    const rd::BodyState ok = body_at(glm::dvec3(1.0, 2.0, 3.0));
-    rd::BodyState b = ok;
+    const rd::FollowBody ok = body_at(glm::dvec3(1.0, 2.0, 3.0));
+    rd::FollowBody b = ok;
     b.position.y = kNaN;
     refused(b, {}, lens(), "body.position");
     b = ok;
@@ -272,8 +279,8 @@ TEST(RenderCameraFollow, BC3BadInputsAreRefusedByNameAndANearUnitQuaternionIsNor
     l.far_plane = l.near_plane;
     refused(ok, {}, l, "lens");
 
-    rd::BodyState exact = body_at(glm::dvec3(1.0, 2.0, 3.0), glm::dvec3(0.0), about(glm::dvec3(0.2, 1.0, 0.1), 0.9));
-    rd::BodyState drift = exact;
+    rd::FollowBody exact = body_at(glm::dvec3(1.0, 2.0, 3.0), glm::dvec3(0.0), about(glm::dvec3(0.2, 1.0, 0.1), 0.9));
+    rd::FollowBody drift = exact;
     drift.orientation = exact.orientation * 1.00005;
     const spade::Result<rd::Camera> a = rd::bound_camera(exact, {}, lens());
     const spade::Result<rd::Camera> c = rd::bound_camera(drift, {}, lens());
@@ -290,7 +297,7 @@ TEST(RenderCameraFollow, BC4TheSameInputsGiveTheSameBits) {
     rd::FollowOffset off;
     off.position = glm::dvec3(-4.0, 1.5, 0.0);
     off.orientation = about(glm::dvec3(0.0, 1.0, 0.0), -kPi / 2.0);
-    const rd::BodyState b = trajectory(321);
+    const rd::FollowBody b = trajectory(321);
     const spade::Result<rd::Camera> one = rd::bound_camera(b, off, lens());
     const spade::Result<rd::Camera> two = rd::bound_camera(b, off, lens());
     ASSERT_TRUE(one.has_value() && two.has_value());
@@ -365,7 +372,7 @@ TEST(RenderCameraFollow, CH1TheChaseIsAPureFunctionOfItsState) {
 // (tau / (tau + dt))^n of the first gap (1e-9 relative), strictly decreasing, never changing sign; below 1e-6 of the first gap after 20 tau; tau 0 snaps; an invalid prev snaps whatever tau.
 TEST(RenderCameraFollow, CH2ThePositionEasesByExactlyAlphaWithoutOvershoot) {
     rd::ChaseParams p = params();
-    const rd::BodyState start = body_at(glm::dvec3(0.0, 0.0, 0.0), glm::dvec3(5.0, 0.0, 0.0));
+    const rd::FollowBody start = body_at(glm::dvec3(0.0, 0.0, 0.0), glm::dvec3(5.0, 0.0, 0.0));
     const rd::ChaseState s0 = step_ok(rd::ChaseState{}, start, kDt, p);
     const glm::dvec3 target0 = start.position - glm::dvec3(1.0, 0.0, 0.0) * p.distance_m + glm::dvec3(0.0, p.height_m, 0.0);
     EXPECT_NEAR(s0.position.x, target0.x, 1e-12) << "the first step snaps";
@@ -373,7 +380,7 @@ TEST(RenderCameraFollow, CH2ThePositionEasesByExactlyAlphaWithoutOvershoot) {
     EXPECT_NEAR(s0.heading.x, 1.0, 1e-12);
 
     // one step in double: the body jumps 1 m in z (velocity unchanged, heading holds)
-    rd::BodyState moved = start;
+    rd::FollowBody moved = start;
     moved.position.z = 1.0;
     const rd::ChaseState s1 = step_ok(s0, moved, kDt, p);
     const double alpha = kDt / (p.position_tau_s + kDt);
@@ -423,7 +430,7 @@ TEST(RenderCameraFollow, CH3TheCameraSitsBehindTheDirectionOfTravelAndLooksAtThe
     const glm::dvec3 body_pos(5.0, 3.0, -2.0);
     rd::ChaseState s;
     for (const glm::dvec3& dir : {glm::dvec3(1.0, 0.0, 0.0), glm::dvec3(0.0, 0.0, 1.0), glm::normalize(glm::dvec3(1.0, 0.0, 1.0))}) {
-        rd::BodyState b = body_at(body_pos, dir * 6.0, about(glm::dvec3(0.0, 1.0, 0.0), 2.0));  // the attitude points elsewhere: the velocity decides
+        rd::FollowBody b = body_at(body_pos, dir * 6.0, about(glm::dvec3(0.0, 1.0, 0.0), 2.0));  // the attitude points elsewhere: the velocity decides
         for (int k = 0; k < 900; ++k) s = step_ok(s, b, kDt, p);
         const rd::Camera cam = rd::chase_camera(s, lens());
         const glm::dvec3 rel = pos_of(cam) - body_pos;
@@ -443,7 +450,7 @@ TEST(RenderCameraFollow, CH4TheSteadyLagIsExactlySpeedTimesTau) {
     const rd::ChaseParams p = params();
     const double v = 10.0;
     rd::ChaseState s;
-    rd::BodyState b;
+    rd::FollowBody b;
     for (int k = 0; k < 900; ++k) {
         b = body_at(glm::dvec3(v * kDt * k, 2.0, 0.0), glm::dvec3(v, 0.0, 0.0));
         s = step_ok(s, b, kDt, p);
@@ -472,7 +479,7 @@ TEST(RenderCameraFollow, CH5BelowTheMinimumSpeedTheHeadingHoldsAndAtRestItIsTheB
     EXPECT_NEAR(rest.heading.z, -1.0, 1e-12);
     EXPECT_NEAR(rest.position.z, 0.0 + p.distance_m, 1e-12) << "the camera starts behind the body";
 
-    const rd::BodyState up = body_at(glm::dvec3(0.0), glm::dvec3(0.0), about(glm::dvec3(0.0, 0.0, 1.0), kPi / 2.0));  // the body's +x is now the world +y
+    const rd::FollowBody up = body_at(glm::dvec3(0.0), glm::dvec3(0.0), about(glm::dvec3(0.0, 0.0, 1.0), kPi / 2.0));  // the body's +x is now the world +y
     const rd::ChaseState a = step_ok(rd::ChaseState{}, up, kDt, p);
     const rd::ChaseState b = step_ok(rd::ChaseState{}, up, kDt, p);
     EXPECT_TRUE(std::isfinite(a.heading.x) && std::isfinite(a.heading.z) && std::isfinite(a.position.x));
@@ -530,7 +537,7 @@ TEST(RenderCameraFollow, CH7TheChaseCameraIsRollFreeAndFiniteDirectlyAboveTheBod
     const rd::ChaseParams p = params();
     rd::ChaseState s;
     for (int k = 0; k < 120; ++k) {
-        rd::BodyState b = trajectory(k);
+        rd::FollowBody b = trajectory(k);
         b.orientation = about(glm::dvec3(1.0, 0.3, -0.4), 0.05 * k);  // rolls and pitches wildly; the chase ignores the attitude after the first step
         s = step_ok(s, b, kDt, p);
         const rd::Camera cam = rd::chase_camera(s, lens());
@@ -556,18 +563,18 @@ TEST(RenderCameraFollow, CH8BadInputsAreRefusedByName) {
     constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
     const rd::ChaseState prev = step_ok(rd::ChaseState{}, body_at(glm::dvec3(0.0), glm::dvec3(5.0, 0.0, 0.0)), kDt, params());
     const rd::ChaseState copy = prev;
-    const auto refused = [&](const rd::BodyState& b, double dt, const rd::ChaseParams& p, const std::string& field) {
+    const auto refused = [&](const rd::FollowBody& b, double dt, const rd::ChaseParams& p, const std::string& field) {
         const spade::Result<rd::ChaseState> r = rd::chase_step(prev, b, dt, p);
         ASSERT_FALSE(r.has_value()) << "accepted: " << field;
         EXPECT_EQ(r.error().code, spade::Code::invalid_argument) << field;
         EXPECT_NE(r.error().context.find("chase_step " + field), std::string::npos) << field << ": " << r.error().context;
     };
-    const rd::BodyState ok = body_at(glm::dvec3(1.0, 1.0, 1.0), glm::dvec3(5.0, 0.0, 0.0));
+    const rd::FollowBody ok = body_at(glm::dvec3(1.0, 1.0, 1.0), glm::dvec3(5.0, 0.0, 0.0));
     refused(ok, 0.0, params(), "dt");
     refused(ok, -kDt, params(), "dt");
     refused(ok, kNaN, params(), "dt");
     refused(ok, std::numeric_limits<double>::infinity(), params(), "dt");
-    rd::BodyState b = ok;
+    rd::FollowBody b = ok;
     b.position.x = kNaN;
     refused(b, kDt, params(), "body.position");
     b = ok;
@@ -602,10 +609,9 @@ TEST(RenderCameraFollow, CH8BadInputsAreRefusedByName) {
 
 // CH9 (the same inputs give the same frames). The CPU render of one fixed scene from chase_camera at steps 100, 300 and 599 of the CH1 trajectory, twice in one process, is byte-equal; the 600
 // cameras are hashed (FNV-1a over their float bits) and the hash is a literal below, and three of the cameras are written out as plain numbers so the hash is not the only pin. THE LITERALS ARE
-// RECORDED WHEN THE GREEN LANDS (kRecorded false until then; Test/Docs reviews the values).
+// RECORDED AT THE GREEN (Test/Docs reviews the values).
 namespace {
-constexpr bool kRecorded = false;
-constexpr uint64_t kTrajectoryHash = 0u;
+constexpr uint64_t kTrajectoryHash = 9785215342297595860ull;  // recorded at the GREEN (2026-12-01, MSVC release); Test/Docs reviews it; a moved value needs the lead's word
 }  // namespace
 
 TEST(RenderCameraFollow, CH9TheSameInputsGiveTheSameFrames) {
@@ -634,8 +640,133 @@ TEST(RenderCameraFollow, CH9TheSameInputsGiveTheSameFrames) {
         EXPECT_TRUE(one == two) << "step " << step << ": byte-equal frames";
         EXPECT_TRUE(std::any_of(one.begin(), one.end(), [&](uint8_t b) { return b != one[0]; })) << "step " << step << ": the frame is not blank";
     }
-    EXPECT_TRUE(kRecorded) << "the hash and the three plain cameras are recorded at the GREEN";
-    if (kRecorded) {
-        EXPECT_EQ(fnv_cameras(cams), kTrajectoryHash);
+    // Three cameras as plain numbers (recorded at the GREEN, 12-01; float values, so 1e-5), so the hash is not the only pin.
+    const auto near_cam = [&](int step, float px, float py, float pz, float qw, float qx, float qy, float qz) {
+        const rd::Camera& c = cams[static_cast<size_t>(step)];
+        EXPECT_NEAR(c.position.x, px, 1e-5f) << "step " << step;
+        EXPECT_NEAR(c.position.y, py, 1e-5f) << "step " << step;
+        EXPECT_NEAR(c.position.z, pz, 1e-5f) << "step " << step;
+        EXPECT_NEAR(c.orientation.w, qw, 1e-6f) << "step " << step;
+        EXPECT_NEAR(c.orientation.x, qx, 1e-6f) << "step " << step;
+        EXPECT_NEAR(c.orientation.y, qy, 1e-6f) << "step " << step;
+        EXPECT_NEAR(c.orientation.z, qz, 1e-6f) << "step " << step;
+    };
+    near_cam(0, 20.0f, 3.5f, -4.0f, 0.0f, 0.0f, 0.983953536f, 0.178424805f);
+    near_cam(299, -6.54982948f, 4.92000008f, 18.1320534f, 0.827629507f, -0.091307357f, 0.550458312f, 0.0607287362f);
+    near_cam(599, -1.33851361f, 6.42000008f, -18.9661522f, 0.717046559f, -0.0740578622f, -0.689412594f, -0.0712037757f);
+    EXPECT_EQ(fnv_cameras(cams), kTrajectoryHash) << "FNV-1a over the 600 cameras' float bits";
+}
+
+// ---------------------------------------------------------------- the host feed, the defaults, the first step (Test/Docs' follow-up)
+
+namespace {
+
+[[nodiscard]] spade::vehicles::QuadrotorParams quad_params() {  // bench_sim.cpp's 1 kg airframe, as tests/test_design_frame.cpp builds it
+    spade::vehicles::QuadrotorParams p;
+    p.name = "camera_follow_quad";
+    p.mass = 1.0f;
+    p.inertia_diag = glm::vec3(0.018f, 0.032f, 0.024f);
+    p.arm_length = 0.19f;
+    p.rotor_height = 0.02f;
+    p.proxy_radius = 0.2f;
+    for (spade::vehicles::RotorParams& rotor : p.rotors) {
+        rotor.tau = 0.02f;
+        rotor.radius = 0.13f;
+        rotor.thrust_coeff = 1.2e-5f;
+        rotor.torque_coeff = 1.9e-7f;
     }
+    p.drag.mode = spade::physics::drag_mode::quadratic;
+    p.drag.area = 0.05f;
+    p.drag.coeffs = glm::vec3(1.6f, 0.0f, 0.0f);
+    p.imu.rate_divider = 1;
+    return p;
+}
+
+[[nodiscard]] spade::Simulation one_world() {
+    const spade::WorldDesc world = spade::WorldBuilder().name("follow").environment(spade::Environment{}).capacities(spade::Capacities{2, 16, 4, 1}).build().value();
+    spade::WorldInstanceDesc inst;
+    inst.world = world;
+    inst.turbulence = spade::dryden_params(spade::TurbulenceLevel::none);
+    return spade::Simulation::create(spade::WorldSetDesc{{inst}}, 2'000'000, 2).value();
+}
+
+}  // namespace
+
+// BC6 (the host feed: a real simulated vehicle, through Simulation::vehicle_state). The model's design frame is NOT its principal frame (design_to_principal tilted about 33 degrees,
+// the centre of mass 0.2 m off the design origin). The BodyState the host builds from vehicle_state(ref) gives a camera at the DESIGN origin + design attitude * offset; two negative
+// controls, a camera from the raw principal attitude and one from the centre of mass's position, each differ by far more than the float noise.
+TEST(RenderCameraFollow, BC6ARealVehicleIsFollowedByItsDesignOriginAndDesignAttitude) {
+    auto sim = one_world();
+    spade::vehicles::ModelType model = spade::vehicles::make_quadrotor(quad_params()).value();
+    model.design_to_principal = glm::normalize(glm::quat(0.96f, 0.10f, 0.20f, -0.15f));
+    model.com_offset = glm::vec3(0.2f, -0.1f, 0.05f);
+    const auto id = sim.register_model(model);
+    ASSERT_TRUE(id.has_value()) << id.error().context;
+    spade::VehicleSpawn start;
+    start.pos = glm::vec3(1.0f, 10.0f, -2.0f);
+    start.orient = glm::normalize(glm::quat(0.9f, 0.05f, -0.3f, 0.2f));
+    start.vel = glm::vec3(0.5f, -0.25f, 1.0f);
+    const auto vehicle = sim.spawn(0, *id, start);
+    ASSERT_TRUE(vehicle.has_value()) << vehicle.error().context;
+    ASSERT_TRUE(sim.flush_structural().has_value());
+    if (!sim.resident_current()) {
+        ASSERT_TRUE(sim.sync_resident().has_value());
+    }
+    const auto design = sim.vehicle_state(*vehicle);
+    ASSERT_TRUE(design.has_value()) << design.error().context;
+    const auto raw = sim.body(vehicle->body);
+    ASSERT_TRUE(raw.has_value());
+
+    const auto from_state = [](const glm::vec3& pos, const glm::quat& orient, const glm::vec3& vel) {
+        rd::FollowBody b;
+        b.position = glm::dvec3(pos);
+        b.orientation = glm::dquat(orient.w, orient.x, orient.y, orient.z);
+        b.velocity = glm::dvec3(vel);
+        return b;
+    };
+    rd::FollowOffset off;
+    off.position = glm::dvec3(-4.0, 1.5, 0.0);
+    off.orientation = about(glm::dvec3(0.0, 1.0, 0.0), -kPi / 2.0);
+
+    const spade::Result<rd::Camera> cam = rd::bound_camera(from_state(design->pos, design->orient, design->vel), off, lens());
+    ASSERT_TRUE(cam.has_value()) << (cam ? "" : cam.error().context);
+    const glm::dquat q_design = glm::normalize(glm::dquat(start.orient.w, start.orient.x, start.orient.y, start.orient.z));
+    const glm::dvec3 want = glm::dvec3(start.pos) + rot(q_design, off.position);
+    EXPECT_NEAR(cam->position.x, want.x, 2e-5);
+    EXPECT_NEAR(cam->position.y, want.y, 2e-5);
+    EXPECT_NEAR(cam->position.z, want.z, 2e-5);
+    const glm::dvec3 f = fwd(*cam);
+    const glm::dvec3 want_f = rot(q_design, glm::dvec3(1.0, 0.0, 0.0));  // the camera looks along the design +X
+    EXPECT_NEAR(glm::length(f - want_f), 0.0, 2e-5);
+
+    const spade::Result<rd::Camera> raw_attitude = rd::bound_camera(from_state(design->pos, (*raw)->orient, design->vel), off, lens());
+    ASSERT_TRUE(raw_attitude.has_value());
+    EXPECT_GT(glm::length(pos_of(*raw_attitude) - pos_of(*cam)), 0.5) << "the principal attitude is not the design attitude";
+    const spade::Result<rd::Camera> com_position = rd::bound_camera(from_state((*raw)->pos, design->orient, design->vel), off, lens());
+    ASSERT_TRUE(com_position.has_value());
+    EXPECT_GT(glm::length(pos_of(*com_position) - pos_of(*cam)), 0.1) << "the centre of mass is not the design origin";
+}
+
+// The defaults a host that takes them depends on (Test/Docs gap a). min_speed 0.5 is Rendering's proposal, pending the lead's word; a change is a bar change on purpose.
+TEST(RenderCameraFollow, TheShippedChaseDefaultsAreTheseNumbers) {
+    const rd::ChaseParams d;
+    EXPECT_EQ(d.distance_m, 4.0);
+    EXPECT_EQ(d.height_m, 1.5);
+    EXPECT_EQ(d.position_tau_s, 0.25);
+    EXPECT_EQ(d.heading_tau_s, 0.5);
+    EXPECT_EQ(d.min_speed_mps, 0.5);
+    EXPECT_EQ(d.body_forward, glm::dvec3(1.0, 0.0, 0.0));
+    const rd::ChaseState s;
+    EXPECT_FALSE(s.valid);
+}
+
+// CH5 (first step, Test/Docs gap b). The first step at a speed above the threshold uses the VELOCITY, not the nose: a body yawed to point at world -z (design +X) with a velocity along +z
+// starts with heading +z and the camera behind it, at -z of the body.
+TEST(RenderCameraFollow, CH5TheFirstStepAtSpeedFollowsTheVelocityNotTheNose) {
+    const rd::ChaseParams p = params();
+    const rd::FollowBody b = body_at(glm::dvec3(0.0, 1.0, 0.0), glm::dvec3(0.0, 0.0, 6.0), about(glm::dvec3(0.0, 1.0, 0.0), kPi / 2.0));  // the nose points at -z
+    const rd::ChaseState s = step_ok(rd::ChaseState{}, b, kDt, p);
+    EXPECT_NEAR(s.heading.x, 0.0, 1e-12);
+    EXPECT_NEAR(s.heading.z, 1.0, 1e-12);
+    EXPECT_NEAR(s.position.z, -p.distance_m, 1e-12) << "behind the direction of travel, not behind the nose";
 }
