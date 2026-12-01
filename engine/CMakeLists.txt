@@ -1160,6 +1160,26 @@ install(TARGETS spade_editing
 )
 install(DIRECTORY editing/ DESTINATION include/editing FILES_MATCHING PATTERN "*.hpp" PATTERN "*.json")
 
+# spade::editing_reader -- the one compiled piece of the editing module: editing/keymap_reader.cpp reads a keymap file (JSON, which is YAML 1.2, or a
+# hand-written YAML one) into the keymap's neutral tree through yaml-cpp, so an editor needs no parser of its own (builder spec 4a). Separate from
+# spade::editing so a host with its own reader (KAT's editor) links only the headers. yaml-cpp is PRIVATE and $<BUILD_INTERFACE:...> exactly as in
+# spade_world and spade_analysis (no yaml-cpp type crosses keymap_reader.hpp); an installed consumer gets it from cmake/spadeConfig.cmake.in.
+add_library(spade_editing_reader STATIC editing/keymap_reader.cpp)
+add_library(spade::editing_reader ALIAS spade_editing_reader)
+set_target_properties(spade_editing_reader PROPERTIES EXPORT_NAME editing_reader)
+target_link_libraries(spade_editing_reader
+    PUBLIC spade::editing
+    PRIVATE
+        $<BUILD_INTERFACE:yaml-cpp::yaml-cpp>
+        $<BUILD_LOCAL_INTERFACE:spade_warnings>
+        $<BUILD_LOCAL_INTERFACE:spade_fp_strict>
+)
+install(TARGETS spade_editing_reader
+    EXPORT spadeTargets
+    ARCHIVE DESTINATION lib
+    INCLUDES DESTINATION include
+)
+
 # spade::analysis -- the drone CFD analysis: its case (.case.yaml), resolving
 # a case against the model it pins, and later its runs and results (INT-5,
 # INT-6; docs/design/interface/plans/2026-10-12-drone-builder-cfd-design.md).

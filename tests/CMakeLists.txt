@@ -872,8 +872,9 @@ target_link_libraries(spade_tests PRIVATE
     spade::analysis
     # A model's parts drawn (RND-9): test_render_parts.cpp.
     spade::render_parts
-    # The editor's logic, header-only (test_editor_gizmo.cpp).
+    # The editor's logic, header-only (test_editor_gizmo.cpp), and the keymap's text reader (test_keymap_reader.cpp).
     spade::editing
+    spade::editing_reader
     # The CAD mesh readers (CORE-6, Task B6): test_mesh_import.cpp.
     spade::mesh_import
 )
