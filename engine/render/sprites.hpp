@@ -76,6 +76,11 @@ inline constexpr size_t kMaxSpritePolygonPoints = 64;  // per polygon
 [[nodiscard]] Result<void> validate_sprite(const WorldSprite& sprite);
 [[nodiscard]] Result<void> validate_sprite_budget(std::span<const WorldSprite> sprites);
 
+// A pixel rectangle [x0, x1) x [y0, y1) of the frame.
+struct SpriteRect {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
 // What draw_sprite_shapes writes to. frame_bgrx: B, G, R, X bytes of an opaque frame, blended onto what is there. overlay_rgba: R, G, B, A bytes of a
 // transparent overlay holding PREMULTIPLIED colour (source-over onto the overlay), which GL composites over its frame with (ONE, ONE_MINUS_SRC_ALPHA).
 enum class SpriteTarget : uint8_t { frame_bgrx, overlay_rgba };
@@ -85,21 +90,17 @@ enum class SpriteTarget : uint8_t { frame_bgrx, overlay_rgba };
 // were validated. aa = true is ANALYTIC: a pixel's coverage is clamp(0.5 - sd), sd the signed distance (negative inside) from its centre to the edge of the
 // fill or the stroke, one evaluation a pixel. aa = false takes the pixel centre (inside or not). Nothing allocates.
 void draw_sprite_shapes(std::span<uint8_t> pixels, uint32_t width, uint32_t height, double anchor_x, double anchor_y, float ui_scale,
-                        std::span<const SpriteShape> shapes, SpriteTarget target = SpriteTarget::frame_bgrx);
+                        std::span<const SpriteShape> shapes, SpriteTarget target = SpriteTarget::frame_bgrx, const SpriteRect* clip = nullptr);
+// `clip` (H3): when set, only pixels inside it ([x0, x1) x [y0, y1), the same px as `pixels`) are written; each of those is exactly what the unclipped draw writes there.
 
 // The rasteriser S3 shipped with before its cost was cut: aa = true samples 4 x 4 per pixel. Kept as the reference the analytic edge is held to (the tests);
 // nothing draws with it. A hard edge is identical in the two.
 void draw_sprite_shapes_sampled(std::span<uint8_t> pixels, uint32_t width, uint32_t height, double anchor_x, double anchor_y, float ui_scale,
                                 std::span<const SpriteShape> shapes, SpriteTarget target = SpriteTarget::frame_bgrx);
 
-// A pixel rectangle [x0, x1) x [y0, y1) of the frame.
-struct SpriteRect {
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-};
-
 // The rectangle (clipped to width x height) that holds every pixel draw_sprite_shapes can touch for `shapes` at this anchor; false when there is none.
 [[nodiscard]] bool sprite_pixel_box(std::span<const SpriteShape> shapes, double anchor_x, double anchor_y, float ui_scale, uint32_t width, uint32_t height,
-                                    SpriteRect& out);
+                                    SpriteRect& out, const SpriteRect* clip = nullptr);
 
 // One sprite's pixels, for the GL renderer: the tile's top-left corner in the frame (px, rows top first), its size, and where its width x height premultiplied
 // R, G, B, A pixels start in SpriteTiles::pixels (a PIXEL index, not a byte index).
