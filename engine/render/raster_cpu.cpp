@@ -22,6 +22,7 @@
 
 #include "core/fp32_math.hpp"
 #include "render/layer_gate.hpp"
+#include "render/pbr_lite.hpp"
 #include "render/raymarch.hpp"
 #include "render/shadow.hpp"
 
@@ -2526,6 +2527,11 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
         if (scene.materials[i].pattern) {
             if (Result<void> valid = validate_surface_pattern(*scene.materials[i].pattern); !valid) {
                 return std::unexpected(Error{valid.error().code, "render: materials[" + std::to_string(i) + "].pattern: " + valid.error().context});
+            }
+        }
+        if (scene.materials[i].pbr) {
+            if (Result<void> valid = validate_pbr(*scene.materials[i].pbr); !valid) {
+                return std::unexpected(Error{valid.error().code, "render: materials[" + std::to_string(i) + "]." + valid.error().context});
             }
         }
     }

@@ -124,11 +124,19 @@ namespace spade::render {
     return glm::normalize(cofactor * local_normal) * det_sign;
 }
 
+// PBR-lite (realistic-materials slice B, render/pbr_lite.hpp): a lambert material that carries one is shaded per pixel with a GGX lobe and a sky reflection instead of per vertex with Lambert alone; absent is
+// today's Lambert, byte for byte. metallic 0..1, roughness 0.04..1 (validate_pbr refuses outside it, by name, before any pixel).
+struct PbrParams {
+    float metallic = 0.0f;   // 0 dielectric .. 1 metal
+    float roughness = 1.0f;  // 0.04 .. 1
+};
+
 struct Material {
     glm::vec4 base_color{0.72f, 0.72f, 0.74f, 1.0f};
     uint32_t shading = 0;   // 0 = lambert, 1 = unlit, 2 = emissive
     // O168: a procedural pattern (render/surface_pattern.hpp). A LAMBERT material that carries one is lit as a white material and takes its albedo from the pattern at each pixel's world point;
     // unlit and emissive materials are left as they are. STUB until the rasters read it.
+    std::optional<PbrParams> pbr{};            // slice B: PBR-lite, lambert materials only (unlit and emissive ignore it)
     std::optional<SurfacePattern> pattern{};  // a default member initializer, so a designated Material{.base_color = ..., .shading = ...} is not a gcc missing-initializer error
 };
 

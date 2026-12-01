@@ -30,19 +30,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include <glm/glm.hpp>
 
+#include "core/error.hpp"
 #include "render/scene.hpp"
 
 namespace spade::render {
 
-struct PbrParams {
-    float metallic = 0.0f;   // 0 dielectric .. 1 metal
-    float roughness = 1.0f;  // 0.04 .. 1
-};
-
 inline constexpr float kPbrDielectricF0 = 0.04f;
+inline constexpr float kPbrRoughnessFloor = 0.04f;
+
+// Refused by name before anything is drawn: a metallic outside 0..1 or not finite, a roughness outside 0.04..1 or not finite. (Core's validator refuses the same in a world; a hand-built scene is held to it here.)
+[[nodiscard]] inline Result<void> validate_pbr(const PbrParams& p) {
+    const auto refuse = [](std::string why) { return Result<void>(std::unexpected(Error{Code::invalid_argument, "pbr: " + std::move(why)})); };
+    if (!(std::isfinite(p.metallic) && p.metallic >= 0.0f && p.metallic <= 1.0f)) return refuse("metallic must be finite, 0 to 1");
+    if (!(std::isfinite(p.roughness) && p.roughness >= kPbrRoughnessFloor && p.roughness <= 1.0f)) return refuse("roughness must be finite, 0.04 to 1");
+    return {};
+}
 inline constexpr float kPbrPi = 3.14159265f;
 
 // What one pixel's shading is made of; the parts a shadow touches are kept apart (a shadow removes diffuse_sun and specular_sun, never the rest).

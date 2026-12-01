@@ -16,6 +16,7 @@
 #include <glm/glm.hpp>
 
 #include "render/raster_cpu.hpp"
+#include "render/pbr_lite.hpp"
 #include "render/scene.hpp"
 #include "render/surface_pattern.hpp"
 #include "world/builder.hpp"
@@ -248,4 +249,88 @@ TEST(RenderWorldLayer, PL9APatternedWorldShowsItsCheckerOnTheCpuRasterAndIsDeter
     EXPECT_EQ(count(plain, true), 0u) << "the unpatterned frame shows neither";
     EXPECT_EQ(count(plain, false), 0u);
     EXPECT_NE(patterned, plain);
+}
+
+// ---- realistic-materials slice B: MK7 (the world material's pbr reaches the renderer) and the carbon pin ----
+
+namespace {
+
+[[nodiscard]] WorldDesc world_with_pbr(const std::optional<spade::PbrDesc>& pbr, const std::optional<SurfacePatternDesc>& pattern = std::nullopt) {
+    MaterialDesc m;
+    m.name = "metal";
+    m.base_color = glm::vec4(0.6f, 0.5f, 0.4f, 1.0f);
+    m.pbr = pbr;
+    m.pattern = pattern;
+    WorldBuilder b = base_builder();
+    b.material(m).box(glm::vec3(2.0f, 2.0f, 0.1f), SdfPose{});
+    return build_ok(b);
+}
+
+}  // namespace
+
+// MK7 -- scene_from_world copies a material's pbr {metallic, roughness} field for field, and absent stays absent (no default PBR: today's Lambert).
+TEST(RenderWorldLayer, MK7AMaterialsPbrArrivesFieldForFieldAndAbsentStaysAbsent) {
+    for (const spade::PbrDesc want : {spade::PbrDesc{0.0f, 1.0f}, spade::PbrDesc{1.0f, 0.04f}, spade::PbrDesc{0.3f, 0.5f}}) {
+        const rd::RenderScene scene = scene_ok(world_with_pbr(want));
+        ASSERT_FALSE(scene.materials.empty());
+        ASSERT_TRUE(scene.materials[0].pbr.has_value()) << want.metallic << " " << want.roughness;
+        EXPECT_EQ(scene.materials[0].pbr->metallic, want.metallic);
+        EXPECT_EQ(scene.materials[0].pbr->roughness, want.roughness);
+    }
+    const rd::RenderScene plain = scene_ok(world_with_pbr(std::nullopt));
+    ASSERT_FALSE(plain.materials.empty());
+    EXPECT_FALSE(plain.materials[0].pbr.has_value()) << "no pbr is none, not a default one";
+    // a material may carry a pattern and a pbr together: both arrive
+    const rd::RenderScene both = scene_ok(world_with_pbr(spade::PbrDesc{0.2f, 0.6f}, pattern_of(SurfacePatternKind::checker)));
+    ASSERT_FALSE(both.materials.empty());
+    EXPECT_TRUE(both.materials[0].pbr.has_value());
+    EXPECT_TRUE(both.materials[0].pattern.has_value());
+}
+
+// The renderer refuses a hand-built scene's bad pbr by name before any pixel (a metallic outside 0..1, a roughness outside 0.04..1, a NaN), as it does a bad pattern; a good one draws.
+TEST(RenderWorldLayer, APbrTheRendererCannotUseIsRefusedByNameBeforeAnyPixel) {
+    const auto render_with = [&](const rd::PbrParams& pbr) {
+        rd::RenderScene scene = scene_ok(world_with_pbr(std::nullopt));
+        scene.materials[0].pbr = pbr;
+        std::vector<uint8_t> px(32u * 32u * 4u, 0xABu);
+        rd::Camera cam;
+        cam.position = glm::vec3(0.0f, 0.0f, 5.0f);
+        rd::RenderOptions o;
+        o.overlays = false;
+        rd::RenderTarget target{.pixels = std::span<uint8_t>(px), .width = 32, .height = 32, .stride = 32u * 4u};
+        auto r = rd::render(scene, cam, o, target);
+        if (!r) {
+            for (const uint8_t b : px) EXPECT_EQ(b, 0xABu) << "refused before any pixel is written";
+        }
+        return r;
+    };
+    EXPECT_TRUE(render_with(rd::PbrParams{0.5f, 0.5f}).has_value());
+    for (const rd::PbrParams bad : {rd::PbrParams{-0.1f, 0.5f}, rd::PbrParams{1.1f, 0.5f}, rd::PbrParams{0.5f, 0.039f}, rd::PbrParams{0.5f, 1.001f}, rd::PbrParams{std::nanf(""), 0.5f}, rd::PbrParams{0.5f, std::nanf("")}}) {
+        const auto r = render_with(bad);
+        ASSERT_FALSE(r.has_value()) << bad.metallic << " " << bad.roughness;
+        EXPECT_NE(r.error().context.find("materials[0].pbr"), std::string::npos) << r.error().context;
+    }
+}
+
+// CARBON, until slice D: the world can author SurfacePatternKind::carbon (Core's format) but the render's PatternKind stops at grass, so scene_from_world's kind + 1 lands on 5, which is no kind. What the
+// renderer does with it is pinned here: no crash, no silent drawing of a wrong thing, a refusal that names the material and the kind, before any pixel. Slice D replaces this test with the weave.
+TEST(RenderWorldLayer, ACarbonMaterialIsRefusedByNameUntilTheWeaveExists) {
+    SurfacePatternDesc carbon;
+    carbon.kind = SurfacePatternKind::carbon;
+    carbon.colour_a = glm::vec3(0.05f);
+    carbon.colour_b = glm::vec3(0.12f);
+    carbon.scale_m = 0.005f;
+    rd::RenderScene scene = scene_ok(world_with_pbr(std::nullopt, carbon));
+    ASSERT_TRUE(scene.materials[0].pattern.has_value());
+    std::vector<uint8_t> px(32u * 32u * 4u, 0xABu);
+    rd::Camera cam;
+    cam.position = glm::vec3(0.0f, 0.0f, 5.0f);
+    rd::RenderOptions o;
+    o.overlays = false;
+    rd::RenderTarget target{.pixels = std::span<uint8_t>(px), .width = 32, .height = 32, .stride = 32u * 4u};
+    const auto r = rd::render(scene, cam, o, target);
+    ASSERT_FALSE(r.has_value()) << "a carbon material is refused, not drawn";
+    EXPECT_NE(r.error().context.find("materials[0].pattern"), std::string::npos) << r.error().context;
+    EXPECT_NE(r.error().context.find("kind 5"), std::string::npos) << r.error().context;
+    for (const uint8_t b : px) EXPECT_EQ(b, 0xABu) << "refused before any pixel is written";
 }
