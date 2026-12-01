@@ -1,0 +1,6 @@
+index_version: 1
+entries:
+  - id: object.box
+    name: "Box"
+    category: "primitives"
+    file: "box.object.yaml"

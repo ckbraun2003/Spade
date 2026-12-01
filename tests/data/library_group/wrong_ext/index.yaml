@@ -1,0 +1,6 @@
+index_version: 1
+entries:
+  - id: group.pair
+    name: "Pair"
+    category: "Tracks"
+    file: "pair.object.yaml"
