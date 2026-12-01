@@ -136,6 +136,56 @@ struct Diff {
     return d;
 }
 
+// The existing CPU/GL band, as GpuGlRenderer's shadow and CSG cases state it (no looser band is added): a pixel is a MISS when no pixel of the other frame within one pixel (3 x 3) is within 2 levels of it, and the
+// INTERIOR (every pixel whose 3 x 3 neighbourhood is flat, within 2 levels, in both frames) differs by at most `interior` levels. Shadows: 0 misses, interior 0; CSG: 0 misses, interior 1.
+struct Band {
+    size_t cpu_misses = 0, gl_misses = 0, interior_pixels = 0;
+    int max_interior = 0;
+};
+[[nodiscard]] Band band_of(const std::vector<uint8_t>& gl, const std::vector<uint8_t>& cpu) {
+    Band b;
+    if (gl.size() != cpu.size() || gl.empty()) {
+        b.cpu_misses = b.gl_misses = kPixels;
+        b.max_interior = 255;
+        return b;
+    }
+    const auto level = [&](const std::vector<uint8_t>& f, int x, int y, size_t c) { return static_cast<int>(f[(static_cast<size_t>(y) * kWidth + static_cast<size_t>(x)) * 4u + c]); };
+    const auto worst = [&](const std::vector<uint8_t>& a, int ax, int ay, const std::vector<uint8_t>& o, int ox, int oy) {
+        int w = 0;
+        for (size_t c = 0; c < 3u; ++c) w = std::max(w, std::abs(level(a, ax, ay, c) - level(o, ox, oy, c)));
+        return w;
+    };
+    const auto matched = [&](const std::vector<uint8_t>& a, const std::vector<uint8_t>& o, int x, int y) {
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int nx = x + dx, ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= kWidth || ny >= kHeight) continue;
+                if (worst(a, x, y, o, nx, ny) <= 2) return true;
+            }
+        return false;
+    };
+    const auto flat = [&](const std::vector<uint8_t>& f, int x, int y) {
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int nx = x + dx, ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= kWidth || ny >= kHeight) return false;
+                if (worst(f, x, y, f, nx, ny) > 2) return false;
+            }
+        return true;
+    };
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            if (!matched(cpu, gl, x, y)) ++b.cpu_misses;
+            if (!matched(gl, cpu, x, y)) ++b.gl_misses;
+            if (flat(gl, x, y) && flat(cpu, x, y)) {
+                ++b.interior_pixels;
+                b.max_interior = std::max(b.max_interior, worst(gl, x, y, cpu, x, y));
+            }
+        }
+    }
+    return b;
+}
+
 // The CPU's frame in the GL read-back layout (RGBA8, bottom row first).
 [[nodiscard]] std::vector<uint8_t> cpu_rgba(const RenderScene& scene, const Camera& camera, const RenderOptions& options) {
     std::vector<uint8_t> bgrx(kPixels * 4u, 0u);
@@ -321,7 +371,17 @@ TEST_F(GpuItemLayer, PL4AMaskedCsgSubtreeIsAbsentFromTheGlFrame) {
     const std::vector<uint8_t> hidden = draw_and_read(make(true, 3), options_of(~kBit3), cam);
     const std::vector<uint8_t> none = draw_and_read(make(false, std::nullopt), options_of(~kBit3), cam);
     EXPECT_EQ(diff_of(hidden, none).differing, 0u) << "the masked march is absent";
-    EXPECT_GT(diff_of(draw_and_read(make(true, 3), options_of(kBit3), cam), none).differing, 0u) << "with the bit the box is marched";
+    const std::vector<uint8_t> shown = draw_and_read(make(true, 3), options_of(kBit3), cam);
+    EXPECT_GT(diff_of(shown, none).differing, 0u) << "with the bit the box is marched";
+    // the CPU/GL band, as the CSG case of GpuGlRenderer states it: 0 misses either way, the interior within 1 level; on the marched frame and on the masked one
+    const RenderScene with = make(true, 3);
+    const Band marched = band_of(shown, cpu_rgba(with, cam, options_of(kBit3)));
+    EXPECT_EQ(marched.cpu_misses, 0u) << renderer_->renderer_name();
+    EXPECT_EQ(marched.gl_misses, 0u);
+    EXPECT_LE(marched.max_interior, 1) << "of " << marched.interior_pixels << " interior pixels";
+    const Band absent = band_of(hidden, cpu_rgba(with, cam, options_of(~kBit3)));
+    EXPECT_EQ(absent.cpu_misses + absent.gl_misses, 0u);
+    EXPECT_LE(absent.max_interior, 1);
 }
 
 namespace {
@@ -365,6 +425,15 @@ TEST_F(GpuItemLayer, PL4AHiddenCasterLeavesNoShadowOnGl) {
         const RenderScene with = shadow_scene(true, dynamic, 3);
         const std::vector<uint8_t> hidden = draw_and_read(with, options_of(~kBit3, DrawMode::shaded, true), cam);
         EXPECT_EQ(diff_of(hidden, reference).differing, 0u) << (dynamic ? "dynamic" : "static") << ": no shadow, no body";
+        // the CPU/GL band, as the shadow cases of GpuGlRenderer state it: 0 misses either way and the interior within 0 levels; on the shadowed frame (the bit set) and on the masked one (no shadow)
+        const Band shadowed = band_of(draw_and_read(with, options_of(kAll, DrawMode::shaded, true), cam), cpu_rgba(with, cam, options_of(kAll, DrawMode::shaded, true)));
+        EXPECT_EQ(shadowed.cpu_misses, 0u) << (dynamic ? "dynamic" : "static") << " shadowed, on " << renderer_->renderer_name();
+        EXPECT_EQ(shadowed.gl_misses, 0u) << (dynamic ? "dynamic" : "static") << " shadowed";
+        EXPECT_EQ(shadowed.max_interior, 0) << (dynamic ? "dynamic" : "static") << " shadowed: " << shadowed.interior_pixels << " interior pixels";
+        const Band masked = band_of(hidden, cpu_rgba(with, cam, options_of(~kBit3, DrawMode::shaded, true)));
+        EXPECT_EQ(masked.cpu_misses + masked.gl_misses, 0u) << (dynamic ? "dynamic" : "static") << " masked";
+        EXPECT_EQ(masked.max_interior, 0) << (dynamic ? "dynamic" : "static") << " masked";
+        (void)draw_and_read(with, options_of(~kBit3, DrawMode::shaded, true), cam);  // the upload the next lines expect: this scene, masked
         // the next frame that hides nothing, on the SAME upload, is the full frame again (the uploaded map was not replaced)
         const std::vector<uint8_t> full_a = draw_uploaded(with, options_of(kAll, DrawMode::shaded, true), cam);
         const std::vector<uint8_t> full_b = draw_and_read(with, options_of(kAll, DrawMode::shaded, true), cam);

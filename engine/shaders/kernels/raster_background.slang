@@ -205,15 +205,49 @@ float distance_to_nearest_line(float c, float spacing) {
 // reaches exactly zero, which is why `d >= hw` returns an EXACT zero first:
 // the common case (a pixel not on a line) must be bit-identical ground colour.
 // ---------------------------------------------------------------------------
-float grid_coverage(float3 hit_world, float3 u, float3 v, float view_distance) {
-    const float cu = dot(hit_world, u);
-    const float cv = dot(hit_world, v);
+// FOOTPRINT-AWARE, as render/scene.hpp's ground_grid_tent_area() / ground_grid_axis_coverage() / ground_grid_coverage()
+// (BLD-403): one family of lines is a tent of half-width hw, box-filtered over the pixel's footprint fw (the tent's
+// exact area function) and faded into the mean once the lines are denser than a pixel; the pixel's footprint is the
+// differential of the ray-plane hit.
+// NOT YET BUILT (the kernel is in no build graph, 07-status), so the CPU/Vulkan agreement is untested.
+float grid_tent_area(float x, float hw) {
+    if (x <= -hw) return 0.0f;
+    if (x >= hw) return hw;
+    if (x <= 0.0f) return (x + hw) * (x + hw) / (2.0f * hw);
+    return hw - (hw - x) * (hw - x) / (2.0f * hw);
+}
+
+float grid_axis_coverage(float c, float spacing, float hw, float fw) {
+    if (!(fw < 1.0e9f)) fw = 1.0e9f;
+    const float k_line = floor(c / spacing + 0.5f);
+    const float s = c - k_line * spacing;
+    float line;
+    if (fw < 1.0e-5f) {
+        const float d = abs(s);
+        line = d < hw ? 1.0f - d / hw : 0.0f;
+    } else {
+        line = (grid_tent_area(s + 0.5f * fw, hw) - grid_tent_area(s - 0.5f * fw, hw)) / fw;
+    }
+    const float half_spacing = 0.5f * spacing;
+    float k = (fw - half_spacing) / half_spacing;
+    k = k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
+    const float mean = hw / spacing < 1.0f ? hw / spacing : 1.0f;
+    return line + (mean - line) * k;
+}
+
+float grid_coverage(float3 hit_world, float3 n, float3 u, float3 v, float3 ray, float3 step_x, float3 step_y, float t, float view_distance) {
     const float hw = bg.grid_line_half_width * (1.0f + view_distance * bg.grid_width_growth);
-    const float du = distance_to_nearest_line(cu, bg.grid_spacing);
-    const float dv = distance_to_nearest_line(cv, bg.grid_spacing);
-    const float d = du < dv ? du : dv;
-    if (d >= hw) return 0.0f;   // EXACT zero -- see above
-    const float edge = 1.0f - d / hw;
+    const float denom = dot(n, ray);
+    const float kx = dot(n, step_x) / denom;
+    const float ky = dot(n, step_y) / denom;
+    const float3 dx = (step_x - ray * kx) * t;
+    const float3 dy = (step_y - ray * ky) * t;
+    const float fu = abs(dot(u, dx)) + abs(dot(u, dy));
+    const float fv = abs(dot(v, dx)) + abs(dot(v, dy));
+    const float cov_u = grid_axis_coverage(dot(hit_world, u), bg.grid_spacing, hw, fu);
+    const float cov_v = grid_axis_coverage(dot(hit_world, v), bg.grid_spacing, hw, fv);
+    const float edge = cov_u + cov_v - cov_u * cov_v;
+    if (edge == 0.0f) return 0.0f;   // EXACT zero -- see above
     const float r = view_distance / bg.grid_fade_distance;
     const float fade = 1.0f / (1.0f + r * r);
     return edge * fade;
@@ -392,7 +426,10 @@ void raster_background(uint3 tid : SV_DispatchThreadID) {
                             ? gp.base_color
                             : shade_lambert(gp.base_color, gp.normal);
         if (bg.grid_enabled != 0u) {
-            const float coverage = grid_coverage(hit, gp.grid_u, gp.grid_v, view_distance);
+            // What the ray changes by one pixel (right, down): the same terms the ray itself is built from.
+            const float3 step_x = bg.right_world * (2.0f * bg.aspect / (bg.inv_tan_half_fov * (float)bg.width));
+            const float3 step_y = bg.up_world * (-2.0f / (bg.inv_tan_half_fov * (float)bg.height));
+            const float coverage = grid_coverage(hit, gp.normal, gp.grid_u, gp.grid_v, ray, step_x, step_y, best_t, view_distance);
             if (coverage > 0.0f) {
                 // ⛔ THE RAW grid_color, NEVER A SHADED ONE. raster_cpu.cpp blends
                 // `grid->color` itself into the already-shaded ground

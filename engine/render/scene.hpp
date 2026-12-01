@@ -341,9 +341,47 @@ inline void ground_plane_basis(const glm::vec3& n, glm::vec3& u, glm::vec3& v) {
     return std::abs(c - k * spacing);
 }
 
+// The area of a line's tent profile (height 1 on the line, 0 at hw either side, total area hw) from -infinity to x.
+[[nodiscard]] inline float ground_grid_tent_area(float x, float hw) {
+    if (x <= -hw) return 0.0f;
+    if (x >= hw) return hw;
+    if (x <= 0.0f) return (x + hw) * (x + hw) / (2.0f * hw);
+    return hw - (hw - x) * (hw - x) / (2.0f * hw);
+}
+
+// One family of grid lines, BOX-FILTERED over the pixel. `c` is the hit's coordinate across the lines, `hw` the line's half-width there, `fw` the pixel's footprint across them (all in metres). A line is a tent of half-width `hw`
+// (area `hw`); the pixel is the average of that tent over the `fw` it spans, which is exact here (the tent's area function, below), so a line thinner than a pixel is a faint band the pixel's width that moves smoothly with the
+// camera instead of a dotted line that flickers. When the lines are closer than the pixel resolves (the footprint reaches the spacing) the pixel sees their MEAN, hw / spacing: the filtered line fades into it between a half
+// spacing and a whole one. With `fw` = 0 this is the plain tent, and a pixel that no line reaches stays an EXACT 0.
+[[nodiscard]] inline float ground_grid_axis_coverage(float c, float spacing, float hw, float fw) {
+    if (!(fw < 1.0e9f)) fw = 1.0e9f;  // a NaN or an infinite footprint (a ray along the plane) is "far wider than the spacing"
+    const float k_line = std::floor(c / spacing + 0.5f);
+    const float s = c - k_line * spacing;  // the signed offset from the nearest line
+    float line;
+    if (fw < 1.0e-5f) {
+        const float d = std::abs(s);
+        line = d < hw ? 1.0f - d / hw : 0.0f;
+    } else {
+        line = (ground_grid_tent_area(s + 0.5f * fw, hw) - ground_grid_tent_area(s - 0.5f * fw, hw)) / fw;
+    }
+    const float half_spacing = 0.5f * spacing;
+    float k = (fw - half_spacing) / half_spacing;
+    k = k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
+    const float mean = hw / spacing < 1.0f ? hw / spacing : 1.0f;
+    return line + (mean - line) * k;
+}
+
 // Returns the grid's coverage at a ground hit, in [0,1]. 0 means "no line
 // here", and a 0 must produce a bit-identical pixel to the ungridded ground.
-[[nodiscard]] inline float ground_grid_coverage(const glm::vec3& hit_world, const glm::vec3& plane_normal,
+//
+// FOOTPRINT-AWARE (BLD-403): `ray` is the pixel's own ray (the hit is camera + ray * t), `ray_step_x` and
+// `ray_step_y` what the ray changes by one pixel right and one pixel down, so the pixel's footprint on the
+// plane follows from the differential of the ray-plane hit: d hit = t (d ray - ray (n . d ray) / (n . ray)).
+// Its extent along each line family is |d hit_x . u| + |d hit_y . u| (and v): a box that holds the pixel's
+// diamond. Every path that draws the analytic grid (this one, the GL fragment shader, the Vulkan background
+// kernel) forms the same ray, steps and expression, so they agree to the last float operations.
+[[nodiscard]] inline float ground_grid_coverage(const glm::vec3& hit_world, const glm::vec3& plane_normal, const glm::vec3& ray,
+                                                 const glm::vec3& ray_step_x, const glm::vec3& ray_step_y, float t,
                                                  float view_distance, const GroundGridParams& p) {
     glm::vec3 u, v;
     ground_plane_basis(plane_normal, u, v);
@@ -353,14 +391,20 @@ inline void ground_plane_basis(const glm::vec3& n, glm::vec3& u, glm::vec3& v) {
     // Half-width grows linearly with distance so a line stays roughly one
     // pixel wide instead of collapsing into aliasing noise at range.
     const float hw = p.line_half_width * (1.0f + view_distance * p.width_growth);
-    const float du = distance_to_nearest_line(cu, p.spacing);
-    const float dv = distance_to_nearest_line(cv, p.spacing);
-    const float d = du < dv ? du : dv;
-    if (d >= hw) return 0.0f;  // EXACT zero: the common case is bit-identical ground
 
-    // Linear ramp across the line's own half-width. No smoothstep: a cubic
-    // buys nothing a manifest can see and costs two more roundings.
-    const float edge = 1.0f - d / hw;
+    const float denom = glm::dot(plane_normal, ray);
+    const float kx = glm::dot(plane_normal, ray_step_x) / denom;
+    const float ky = glm::dot(plane_normal, ray_step_y) / denom;
+    const glm::vec3 dx = (ray_step_x - ray * kx) * t;
+    const glm::vec3 dy = (ray_step_y - ray * ky) * t;
+    const float fu = std::abs(glm::dot(u, dx)) + std::abs(glm::dot(u, dy));
+    const float fv = std::abs(glm::dot(v, dx)) + std::abs(glm::dot(v, dy));
+
+    const float cov_u = ground_grid_axis_coverage(cu, p.spacing, hw, fu);
+    const float cov_v = ground_grid_axis_coverage(cv, p.spacing, hw, fv);
+    // The two families as independent coverage: a + b - a b is the plain max where one is 0, and 0 only when both are.
+    const float edge = cov_u + cov_v - cov_u * cov_v;
+    if (edge == 0.0f) return 0.0f;  // EXACT zero: the common case is bit-identical ground
 
     // RATIONAL fade, never exponential. 1/(1+r^2) is 1 at the camera and
     // falls off smoothly; at view_distance == fade_distance it is exactly 1/2.

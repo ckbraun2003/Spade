@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -222,6 +223,26 @@ TEST(RenderWorldLayer, PL9APatternedWorldShowsItsCheckerOnTheCpuRasterAndIsDeter
         }
         return n;
     };
+    // WHICH cells carry which colour: the face is at z = +0.1 (cell 0 in z), so a cell's parity is (floor(x) + floor(y)) & 1 over the 1 m lattice, 0 = colour_a (red) and 1 = colour_b (blue). The camera is 5 m up the
+    // z axis at the default lens, the square-on face 4.9 m away: the centre of each of the 16 visible 1 m cells maps to a pixel, which must carry that cell's colour.
+    const float tan_half = std::tan(rd::Camera{}.fov_y_radians * 0.5f);
+    const auto pixel_of = [&](float wx, float wy) {  // the square 64 x 64 view, the face at depth 4.9
+        const float ndc_x = wx / (4.9f * tan_half), ndc_y = wy / (4.9f * tan_half);
+        return glm::ivec2(static_cast<int>(std::floor((ndc_x + 1.0f) * 0.5f * kSide)), static_cast<int>(std::floor((1.0f - ndc_y) * 0.5f * kSide)));
+    };
+    for (const float cx : {-1.5f, -0.5f, 0.5f, 1.5f}) {
+        for (const float cy : {-1.5f, -0.5f, 0.5f, 1.5f}) {
+            const bool blue = ((static_cast<int>(std::floor(cx)) + static_cast<int>(std::floor(cy))) & 1) != 0;
+            const glm::ivec2 px = pixel_of(cx, cy);
+            const size_t i = (static_cast<size_t>(px.y) * kSide + static_cast<size_t>(px.x)) * 4u;
+            const int b = patterned[i], r = patterned[i + 2u];  // BGRX
+            if (blue) {
+                EXPECT_GT(b, r + 60) << "the cell centred (" << cx << ", " << cy << ") is colour_b (blue)";
+            } else {
+                EXPECT_GT(r, b + 60) << "the cell centred (" << cx << ", " << cy << ") is colour_a (red)";
+            }
+        }
+    }
     EXPECT_GT(count(patterned, true), 100u) << "the checker's red cells show";
     EXPECT_GT(count(patterned, false), 100u) << "and its blue cells";
     EXPECT_EQ(count(plain, true), 0u) << "the unpatterned frame shows neither";

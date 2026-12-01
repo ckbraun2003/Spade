@@ -612,6 +612,7 @@ add_library(spade_render STATIC
     render/ray_scene.cpp
     render/pick.cpp
     render/camera_follow.cpp
+    render/view_decor.cpp
     render/camera_shade.cpp
     render/camera_frame.cpp
     render/camera_mount.cpp
