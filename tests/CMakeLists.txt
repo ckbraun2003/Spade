@@ -189,6 +189,7 @@ add_executable(spade_tests
     test_world_file_v4.cpp
     test_world_file_v5.cpp
     test_world_file_v6.cpp
+    test_material_keys_v8.cpp
     test_gnss.cpp
     test_baro.cpp
     test_mag.cpp
