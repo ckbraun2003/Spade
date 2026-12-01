@@ -75,6 +75,53 @@ struct DocRay {
 
 [[nodiscard]] std::string refusal_of(const spade::Error& e) { return e.context; }
 
+// The camera again, in the test's own double maths with libm's tan (the code under test uses tan32): world to the camera frame (+x right, +y up, -z forward) and the pinhole to a continuous pixel.
+struct Cam64 {
+    glm::dquat to_camera;
+    glm::dvec3 position;
+    double f = 1.0, w = 1.0, h = 1.0, near_m = 0.1;
+};
+[[nodiscard]] Cam64 cam64(const rd::Camera& c, uint32_t w, uint32_t h) {
+    Cam64 k;
+    k.to_camera = glm::conjugate(glm::normalize(glm::dquat(c.orientation.w, c.orientation.x, c.orientation.y, c.orientation.z)));
+    k.position = glm::dvec3(c.position);
+    k.f = 1.0 / std::tan(static_cast<double>(c.fov_y_radians) * 0.5);
+    k.w = w;
+    k.h = h;
+    k.near_m = c.near_plane;
+    return k;
+}
+[[nodiscard]] glm::dvec3 to_camera_frame(const Cam64& k, const glm::dvec3& world) { return k.to_camera * (world - k.position); }
+[[nodiscard]] std::optional<glm::dvec2> pixel64(const Cam64& k, const glm::dvec3& c) {
+    const double depth = -c.z;
+    if (!(depth > 0.0)) return std::nullopt;
+    return glm::dvec2((c.x / depth * k.f / (k.w / k.h) + 1.0) * 0.5 * k.w, (1.0 - c.y / depth * k.f) * 0.5 * k.h);
+}
+// How far (in pixels) the pixel `p` lies from the screen line of the 3D segment a to b (camera frame): the plane through the camera and the segment has normal n = a x b, a pixel's ray d lies in it when n . d = 0, and a pixel
+// step perpendicular to the line changes n^ . d by 2 |n^_xy| / (f h). Infinite for a segment that projects to a point (n^_xy ~ 0).
+[[nodiscard]] double pixel_distance_to_line(const Cam64& k, const glm::dvec3& a, const glm::dvec3& b, const glm::dvec2& p) {
+    const glm::dvec3 n = glm::cross(a, b);
+    const double len = glm::length(n);
+    if (!(len > 0.0)) return std::numeric_limits<double>::infinity();
+    const glm::dvec3 nh = n / len;
+    const double nxy = std::sqrt(nh.x * nh.x + nh.y * nh.y);
+    if (nxy < 1e-9) return std::numeric_limits<double>::infinity();
+    const double aspect = k.w / k.h;
+    const glm::dvec3 d((2.0 * p.x / k.w - 1.0) * aspect / k.f, (1.0 - 2.0 * p.y / k.h) / k.f, -1.0);
+    return std::abs(glm::dot(nh, d)) * k.f * k.h / (2.0 * nxy);
+}
+// The box's 8 corners as the code under test forms them (double maths, rounded once to float: corner i has bit 0 = x sign, 1 = y, 2 = z), then in the camera frame in double.
+[[nodiscard]] std::array<glm::dvec3, 8> box_corners_in_camera(const Cam64& k, const rd::ViewBox& b) {
+    std::array<glm::dvec3, 8> out{};
+    const glm::dquat q = glm::normalize(glm::dquat(b.orientation.w, b.orientation.x, b.orientation.y, b.orientation.z));
+    for (int i = 0; i < 8; ++i) {
+        const glm::dvec3 local(((i & 1) != 0 ? 1.0 : -1.0) * b.half.x, ((i & 2) != 0 ? 1.0 : -1.0) * b.half.y, ((i & 4) != 0 ? 1.0 : -1.0) * b.half.z);
+        const glm::dvec3 w = glm::dvec3(b.centre) + q * local;
+        out[static_cast<size_t>(i)] = to_camera_frame(k, glm::dvec3(glm::vec3(w)));
+    }
+    return out;
+}
+
 }  // namespace
 
 // WP1 (the same pixel as pick_at, to 1e-3 px). Twenty seeded pixels, three view sizes, fov 35 to 100 degrees, turned cameras: the points at 2 x near, 10 and 100 m along the documented ray project back to the pixel; five
@@ -95,6 +142,12 @@ TEST(ViewDecor, WP1ProjectToViewIsTheExactInverseOfPickAtsRay) {
             const glm::dvec3 p = ray.origin + ray.dir * t;
             const auto got = project(cam, glm::vec3(p), w, h);
             ASSERT_TRUE(got.has_value()) << "pixel " << i << " t " << t;
+            // the widened band is a measured INPUT error: the SAME float point, projected in the test's own double maths, agrees with project_to_view to 1e-3 px at every t
+            const Cam64 k = cam64(cam, w, h);
+            const auto same_point = pixel64(k, to_camera_frame(k, glm::dvec3(glm::vec3(p))));
+            ASSERT_TRUE(same_point.has_value());
+            EXPECT_LE(std::abs(static_cast<double>(got->x) - same_point->x), 1e-3) << "pixel " << i << " t " << t;
+            EXPECT_LE(std::abs(static_cast<double>(got->y) - same_point->y), 1e-3) << "pixel " << i << " t " << t;
             EXPECT_TRUE(near_px(*got, glm::vec2(static_cast<float>(x), static_cast<float>(y)), tol_at(t))) << "pixel (" << x << ", " << y << ") t " << t << " came back (" << got->x << ", " << got->y << ")";
         }
     }
@@ -520,13 +573,76 @@ TEST(ViewDecor, WB3bTheGuardBandCutsDropsAndLeavesInsideLinesBitForBit) {
         }
     }
     EXPECT_EQ(matched, 12u) << "every in-band line is bit for bit the projection of its corners (a to b in the corner order)";
+
+    // SLANTED: the same long box rolled 0.35 rad about the line of sight, so its long edges run at about 20 degrees to the view's x axis and cross the band on its sides AND its top or bottom. Each returned line has both ends ON
+    // the band's boundary, runs across it (a.y != b.y by tens of pixels), and is collinear with the uncut line (through the edge's corners, in the test's own double maths) to 1e-3 px.
+    const rd::ViewBox rolled{.centre = glm::vec3(0.0f, 0.0f, -2.0f), .half = glm::vec3(1000.0f, 1.0f, 1.0f), .orientation = glm::angleAxis(0.35f, glm::vec3(0.0f, 0.0f, 1.0f))};
+    const auto slanted = box_ok(cam, 100, 100, rolled);
+    ASSERT_FALSE(slanted.empty()) << "a rolled long box still crosses the band";
+    const Cam64 k = cam64(cam, 100, 100);
+    const auto cc = box_corners_in_camera(k, rolled);
+    const auto on_boundary = [&](const glm::vec2& p) {
+        const bool in = p.x >= kBandLo - 1e-3f && p.x <= kBandHi + 1e-3f && p.y >= kBandLo - 1e-3f && p.y <= kBandHi + 1e-3f;
+        const bool edge = std::abs(p.x - kBandLo) < 1e-3f || std::abs(p.x - kBandHi) < 1e-3f || std::abs(p.y - kBandLo) < 1e-3f || std::abs(p.y - kBandHi) < 1e-3f;
+        return in && edge;
+    };
+    for (const rd::DecorLine& l : slanted) {
+        EXPECT_TRUE(on_boundary(l.a)) << "a (" << l.a.x << ", " << l.a.y << ")";
+        EXPECT_TRUE(on_boundary(l.b)) << "b (" << l.b.x << ", " << l.b.y << ")";
+        EXPECT_GT(std::abs(l.a.y - l.b.y), 50.0f) << "a slanted line, not a horizontal one";
+        bool collinear = false;
+        for (const auto& [i, j] : edge_pairs()) {
+            const glm::dvec3 a = cc[static_cast<size_t>(i)], b = cc[static_cast<size_t>(j)];
+            if (pixel_distance_to_line(k, a, b, glm::dvec2(l.a)) <= 1e-3 && pixel_distance_to_line(k, a, b, glm::dvec2(l.b)) <= 1e-3) collinear = true;
+        }
+        EXPECT_TRUE(collinear) << "collinear with an uncut edge to 1e-3 px: (" << l.a.x << ", " << l.a.y << ") to (" << l.b.x << ", " << l.b.y << ")";
+    }
 }
 
 // WB4 (same inputs, same bytes). Fifty seeded (camera, box) cases: FNV-1a over the float bits of every line (a, b, axis) is the literal below, recorded when the GREEN landed (reviewed by Test/Docs), the same twice in
 // one process; the three hand cases of WB1 to WB3 are also plain numbers, so this hash is not the only pin.
 TEST(ViewDecor, WB4FiftySeededCasesHashToThePinnedLiteral) {
     constexpr uint64_t kExpected = 3805686394145166984ull;  // recorded at GREEN, for the Test/Docs review
-    const auto run = []() {
+    // The independent half of every case (the property, not the hash): the lines the test expects, counted and checked with its own double maths, a different clip (the segment against the rectangle by a separating line) from the code's.
+    const auto check_case = [](const rd::Camera& cam, const rd::ViewBox& box, const std::vector<rd::DecorLine>& lines, int index) {
+        const Cam64 k = cam64(cam, 640, 360);
+        const auto cc = box_corners_in_camera(k, box);
+        const double lo_x = -8.0 * 640.0, hi_x = 9.0 * 640.0, lo_y = -8.0 * 360.0, hi_y = 9.0 * 360.0;
+        size_t expected = 0;
+        for (const auto& [i, j] : edge_pairs()) {
+            glm::dvec3 a = cc[static_cast<size_t>(i)], b = cc[static_cast<size_t>(j)];
+            const double da = -a.z, db = -b.z;
+            if (da < k.near_m && db < k.near_m) continue;  // wholly behind the near plane
+            if (da < k.near_m) a = a + (b - a) * ((k.near_m - da) / (db - da));
+            if (db < k.near_m) b = b + (a - b) * ((k.near_m - db) / (da - db));
+            const auto pa = pixel64(k, a), pb = pixel64(k, b);
+            if (!pa || !pb) continue;
+            const double min_x = std::min(pa->x, pb->x), max_x = std::max(pa->x, pb->x), min_y = std::min(pa->y, pb->y), max_y = std::max(pa->y, pb->y);
+            if (max_x < lo_x || min_x > hi_x || max_y < lo_y || min_y > hi_y) continue;  // wholly outside on one side
+            // the rectangle's four corners are all on one side of the segment's line: no crossing
+            const glm::dvec2 d = *pb - *pa;
+            int above = 0, below = 0;
+            for (const glm::dvec2 c : {glm::dvec2(lo_x, lo_y), glm::dvec2(hi_x, lo_y), glm::dvec2(hi_x, hi_y), glm::dvec2(lo_x, hi_y)}) {
+                const double side = d.x * (c.y - pa->y) - d.y * (c.x - pa->x);
+                if (side > 0.0) ++above;
+                else ++below;
+            }
+            if (above == 4 || below == 4) continue;
+            ++expected;
+        }
+        EXPECT_EQ(lines.size(), expected) << "case " << index << ": the line count is the number of edges not wholly clipped";
+        const auto in_band = [](const glm::vec2& p) { return p.x >= -8.0f * 640.0f - 1e-3f && p.x <= 9.0f * 640.0f + 1e-3f && p.y >= -8.0f * 360.0f - 1e-3f && p.y <= 9.0f * 360.0f + 1e-3f; };
+        for (const rd::DecorLine& l : lines) {
+            EXPECT_TRUE(in_band(l.a) && in_band(l.b)) << "case " << index << " both ends inside the band";
+            bool collinear = false;
+            for (const auto& [i, j] : edge_pairs()) {
+                const glm::dvec3 a = cc[static_cast<size_t>(i)], b = cc[static_cast<size_t>(j)];
+                if (pixel_distance_to_line(k, a, b, glm::dvec2(l.a)) <= 1e-3 && pixel_distance_to_line(k, a, b, glm::dvec2(l.b)) <= 1e-3) collinear = true;
+            }
+            EXPECT_TRUE(collinear) << "case " << index << ": (" << l.a.x << ", " << l.a.y << ") to (" << l.b.x << ", " << l.b.y << ") lies on a projected corner-pair edge to 1e-3 px";
+        }
+    };
+    const auto run = [&check_case](bool check) {
         Lcg rng{20261201u};
         uint64_t h = 1469598103934665603ull;
         const auto mix = [&](uint32_t v) {
@@ -545,6 +661,7 @@ TEST(ViewDecor, WB4FiftySeededCasesHashToThePinnedLiteral) {
                 mix(0xFFFFFFFFu);
                 continue;
             }
+            if (check) check_case(cam, box, *lines, i);
             mix(static_cast<uint32_t>(lines->size()));
             for (const rd::DecorLine& l : *lines) {
                 mix(std::bit_cast<uint32_t>(l.a.x));
@@ -556,7 +673,7 @@ TEST(ViewDecor, WB4FiftySeededCasesHashToThePinnedLiteral) {
         }
         return h;
     };
-    const uint64_t first = run(), second = run();
+    const uint64_t first = run(true), second = run(false);
     EXPECT_EQ(first, second) << "twice in one process";
     EXPECT_EQ(first, kExpected) << "the recorded hash";
 }
