@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 #include <glm/glm.hpp>
 
@@ -49,6 +50,25 @@ inline constexpr float kPbrRoughnessFloor = 0.04f;
     if (!(std::isfinite(p.roughness) && p.roughness >= kPbrRoughnessFloor && p.roughness <= 1.0f)) return refuse("roughness must be finite, 0.04 to 1");
     return {};
 }
+
+// Every material of a scene held to what the renderers can draw: a pattern kind out of range (carbon, until slice D), a pattern field outside its range, a pbr outside its range. Refused by name
+// ("materials[i].pattern: ..." / "materials[i].pbr: ..."), before any pixel, by EVERY path that shades a material: render() and render_camera_frame() both call this one function.
+[[nodiscard]] inline Result<void> validate_material_surfaces(const std::vector<Material>& materials) {
+    for (size_t i = 0; i < materials.size(); ++i) {
+        if (materials[i].pattern) {
+            if (Result<void> valid = validate_surface_pattern(*materials[i].pattern); !valid) {
+                return std::unexpected(Error{valid.error().code, "materials[" + std::to_string(i) + "].pattern: " + valid.error().context});
+            }
+        }
+        if (materials[i].pbr) {
+            if (Result<void> valid = validate_pbr(*materials[i].pbr); !valid) {
+                return std::unexpected(Error{valid.error().code, "materials[" + std::to_string(i) + "]." + valid.error().context});
+            }
+        }
+    }
+    return {};
+}
+
 inline constexpr float kPbrPi = 3.14159265f;
 
 // What one pixel's shading is made of; the parts a shadow touches are kept apart (a shadow removes diffuse_sun and specular_sun, never the rest).

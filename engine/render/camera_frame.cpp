@@ -3,6 +3,8 @@
 #include <cmath>
 #include <string>
 
+#include "render/pbr_lite.hpp"
+
 namespace spade::render {
 
 namespace {
@@ -38,6 +40,8 @@ Result<CameraFrame> render_camera_frame(const RenderScene& scene, const RayScene
     if ((desc.channels & ~kChannelKnown) != 0u) return refuse("channels has a bit outside the known mask 0x7 (depth and above are reserved in v1)");
     if (desc.channels == 0u) return refuse("channels is 0: an active camera would write nothing");
     if (const std::string why = lens_issue(desc.lens); !why.empty()) return refuse("lens: " + why);
+    // The same material check render() makes (a pattern kind the renderers cannot draw, a pbr out of range): refused by name before any ray is shaded, so a sensor never draws what the raster refuses.
+    if (Result<void> valid = validate_material_surfaces(scene.materials); !valid) return refuse(valid.error().context);
     if ((desc.channels & kChannelInstanceId) != 0u && desc.label_ids.size() < scene.labels.size()) {
         return refuse("label_ids has " + std::to_string(desc.label_ids.size()) + " entries and the scene has " + std::to_string(scene.labels.size()) + " labels");
     }

@@ -2588,17 +2588,8 @@ Result<void> render(const RenderScene& scene, const Camera& camera, const Render
             return std::unexpected(Error{valid.error().code, "render: " + valid.error().context});
         }
     }
-    for (size_t i = 0; i < scene.materials.size(); ++i) {
-        if (scene.materials[i].pattern) {
-            if (Result<void> valid = validate_surface_pattern(*scene.materials[i].pattern); !valid) {
-                return std::unexpected(Error{valid.error().code, "render: materials[" + std::to_string(i) + "].pattern: " + valid.error().context});
-            }
-        }
-        if (scene.materials[i].pbr) {
-            if (Result<void> valid = validate_pbr(*scene.materials[i].pbr); !valid) {
-                return std::unexpected(Error{valid.error().code, "render: materials[" + std::to_string(i) + "]." + valid.error().context});
-            }
-        }
+    if (Result<void> valid = validate_material_surfaces(scene.materials); !valid) {
+        return std::unexpected(Error{valid.error().code, "render: " + valid.error().context});
     }
     // The prop layer: a bad layer is refused by name before any pixel, whatever the mask (a hidden item with layer 0 is refused too).
     for (const std::vector<DrawItem>* items : {&scene.statics, &scene.dynamics}) {
