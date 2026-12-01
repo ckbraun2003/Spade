@@ -34,11 +34,11 @@ void spade_lib_free (char* response_json);   // frees any response_json, from op
 The response envelope:
 
 ```json
-{ "format": "spade.library/1", "minor": 1, "op": "find", "ok": true,
+{ "format": "spade.library/1", "minor": 2, "op": "find", "ok": true,
   "result": { },
   "warnings": [ <refusal-shaped objects, severity "warning"> ] }
 ```
-and on refusal `{ "format": ..., "minor": 1, "op": "find", "ok": false, "refusal": <refusal object> }`.
+and on refusal `{ "format": ..., "minor": 2, "op": "find", "ok": false, "refusal": <refusal object> }`.
 
 ## 2. The refusal object (and warnings)
 
@@ -218,6 +218,16 @@ A `scene_invalid` refusal's `field` is the dotted path its message starts with (
 
 Refusals: `scene_invalid` (the scene does not read or validate; the message carries the path, line and column), `world_hash_mismatch` (`world.hash`: the world file is not the one the scene names, SCN-001), `world_invalid`, `compose_refused` (an unknown material, a reused name, a composed world that does not validate), `capacity_exceeded`, plus the path refusals above. Golden exchanges: `compose_01..08`.
 
+### bounds [slice, minor 2]
+
+`{ "entry": "<id>" }` OR `{ "generator": { "name": "gate_ring", "params": { "count": 8, "radius": 10.0 } } }`: exactly one of the two, one entry per call (a list in `entry` is refused); any other key is `invalid_request` naming it, both keys or neither is `invalid_request` (field `generator` or `entry`). The box of an entry before anything is placed (KAT's selection box and placing ghost). `generator` asks for a generated group that is not in the library yet: it goes through the generator (`make_generated`, the four of the group record's `generator`), so a ring's radius has its box with no compose round trip. `params` is an object, so it is unordered; the library reads it in key order, which is every generator's own (`count` before `radius` and `spacing`, `segments` before `width`).
+
+`result`: `{ "min": [x, y, z], "max": [x, y, z] }`, an axis-aligned box in the ENTRY'S OWN frame, metres, from the entry origin, the floats exactly as the C++ call (`entry_bounds`, `scene/bounds.hpp`) returns them; `min <= max` on every axis, and a flat box (`min == max` on an axis, but for sdf_bounds' own padding) is valid. For an object it is its collider's box where the object file writes it (the file's own `pose` is NOT applied: placing an object puts it at the pose it is given), sdf_bounds' padding included; for a group it is the union of its members' boxes, each taken through the member's pose RELATIVE to the group (a member that only translates is exact; a turned or scaled one holds the 8 corners of its box, moved in double and rounded outward, so it can be looser than the solid and never tighter). It is a pure function of the entry's files.
+
+The table, one row per kind: **object** with a collider: its box; with none (visual only): `min` and `max` null plus one `no_bounds` warning (today an object with BOTH a collider and a visual answers the collider's box; the mesh box joins the union when Rendering's mesh box lands, and that is a deliberate bar change); an unbounded collider (a plane) is refused `unbounded`. **group**: the union; some members with no box: the known members' box plus one `bounds_partial` warning naming the skipped members; every member with none: null plus `no_bounds`; a member refused refuses the call, naming the member. **mesh** and **opaque**: null plus `no_bounds`. **world**: refused `invalid_entry` (a world is not placed). **model**, **drone**, **part**: answered in the next slice; until it lands each is refused `invalid_entry` saying so.
+
+No box is an answer, not a refusal: `ok: true`, `result {"min": null, "max": null}`, and one warning (`severity: "warning"`, `code`, `message`, `id`: the entry). Refusals: `entry_not_found`, `bare_id`, `root_not_loaded` (as `find`), `invalid_entry` (a kind the table refuses, an unreadable file), `unbounded` (a plane, the member named for a group), `invalid_generator` (an unknown generator name, parameters out of order, a bad parameter: the generator's own words, `ring radius: ...`, with `field` `generator.name`, `generator.params` or `generator.params.<parameter>`), `invalid_request` (the request shape). Golden exchanges: `bounds_01..17`.
+
 ### compose_placement [shape]
 ```json
 { "items": [ { "key": "motor_fl",
@@ -290,7 +300,7 @@ A drone entry's `parts_map` is a list, in slot order, in the index (`library_ver
 
 ## 6. What the slice builds, and examples
 
-[slice]: `compose` (minor 1); v3 index and entry layout (S1); N roots, `open`, the refusals, aliases at open (S2); `list` and `find` with the peek fields, the hash and a drone's parts map (S3); `validate` text for model, object, world, the four part kinds and `index` (S3); the C ABI over those (S4). [slice if cheap]: `reload`, `resolve`, `mesh_file_info`. [shape]: `add_entry`, `update_entry`, `remove_entry`, `compose_placement`, `compile` (the drone-id form is built; the `spec` form is not), `evaluate`, `validate as drone`. In the slice an op that is [shape] answers `not_implemented`.
+[slice]: `compose` and `bounds` (minor 2: 1.1 shipped compose, 1.2 adds `bounds`, and every response says 2); v3 index and entry layout (S1); N roots, `open`, the refusals, aliases at open (S2); `list` and `find` with the peek fields, the hash and a drone's parts map (S3); `validate` text for model, object, world, the four part kinds and `index` (S3); the C ABI over those (S4). [slice if cheap]: `reload`, `resolve`, `mesh_file_info`. [shape]: `add_entry`, `update_entry`, `remove_entry`, `compose_placement`, `compile` (the drone-id form is built; the `spec` form is not), `evaluate`, `validate as drone`. In the slice an op that is [shape] answers `not_implemented`.
 
 Golden exchanges: S4 commits `tests/data/library_contract/*.json`, a request and its exact response per call (every refusal code the slice can raise), as data. Spade's tests replay them against the real library, and KAT's test-double replays the same files, so the two cannot drift.
 
