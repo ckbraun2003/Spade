@@ -473,17 +473,46 @@ Answer op_compose_placement(const Json& req) {
 // compose: a scene's TEXT and the base directory its world file is found in, answered as the world's canonical text and a manifest of what the scene placed
 // (one row per asset, then per vehicle, in scene order). Pure: it reads the world file under `base_dir` and nothing else (a mesh part's sidecar, by the
 // scene's own path). All or nothing: a refusal carries nothing of the scene.
-Json placed_row(const std::string& name, const char* kind, const spade::SdfPose& pose) {
+Json pose_with_scale(const spade::SdfPose& pose) {
     glm::quat q = pose.rotation;
     if (q.w < 0.0f) q = -q;
+    return Json{{"pos", Json::array({pose.position.x, pose.position.y, pose.position.z})}, {"quat", Json::array({q.w, q.x, q.y, q.z})}, {"scale", pose.scale}};
+}
+
+Json text_or_null(const std::string& s) { return s.empty() ? Json(nullptr) : Json(s); }
+
+// A row of the manifest: a placed asset (a group's member is "<group>/<member>", its `group` the group's name) or a vehicle. `id` is the library entry the thing was placed
+// from (its `source`), null for a thing that was not; `edited` is a member whose pose differs from the one it was placed with.
+Json placed_row(const std::string& name, const char* kind, const spade::SdfPose& pose, const std::string& group = {}, const std::string& source = {},
+                const std::string& source_hash = {}, std::optional<uint32_t> layer = std::nullopt, bool edited = false) {
     return Json{{"name", name},
                 {"kind", kind},
-                {"id", nullptr},
-                {"pose", Json{{"pos", Json::array({pose.position.x, pose.position.y, pose.position.z})},
-                              {"quat", Json::array({q.w, q.x, q.y, q.z})},
-                              {"scale", pose.scale}}},
+                {"id", text_or_null(source)},
+                {"group", text_or_null(group)},
+                {"source", text_or_null(source)},
+                {"source_hash", text_or_null(source_hash)},
+                {"pose", pose_with_scale(pose)},
                 {"label", name},
-                {"layer", nullptr}};
+                {"layer", layer ? Json(*layer) : Json(nullptr)},
+                {"edited", edited}};
+}
+
+// The key a scene refusal names: the dotted path the message starts with ("assets[2].layer: ..." and "assets[2].layer must be ..." both give "assets[2].layer"), without
+// a leading "scene."; null when the message does not start with one (a path has a '.' or a '[', only name characters, and ends at a ':' or a space).
+std::string field_of_scene_message(const std::string& message) {
+    std::size_t end = 0;
+    while (end < message.size()) {
+        const char c = message[end];
+        const bool name_char = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '[' || c == ']';
+        if (!name_char) break;
+        ++end;
+    }
+    if (end == 0 || (end < message.size() && message[end] != ':' && message[end] != ' ')) return {};
+    std::string path = message.substr(0, end);
+    while (!path.empty() && path.back() == '.') path.pop_back();
+    if (path.rfind("scene.", 0) == 0) path.erase(0, 6);
+    if (path.find_first_of(".[") == std::string::npos) return {};
+    return path;
 }
 
 Answer op_compose(const Json& req) {
@@ -505,7 +534,7 @@ Answer op_compose(const Json& req) {
     }
 
     const auto scene = sc::scene_from_yaml(text, base);
-    if (!scene) return refused_answer("compose", refusal("scene_invalid", scene.error().context));
+    if (!scene) return refused_answer("compose", refusal("scene_invalid", scene.error().context, field_of_scene_message(scene.error().context)));
 
     // The world is found under `root` and nowhere else: a path that climbs out of it is refused by name (the scene reader already refuses an absolute one).
     const fs::path world_rel = path_of(scene->world.file);
@@ -535,9 +564,26 @@ Answer op_compose(const Json& req) {
     if (!world_yaml) return refused_answer("compose", refusal("compose_refused", world_yaml.error().context));
 
     Json placed = Json::array();
-    for (const sc::SceneAsset& a : scene->assets) placed.push_back(placed_row(a.name, "asset", a.pose));
+    for (const sc::PlacedAsset& a : composed->placed) placed.push_back(placed_row(a.name, "asset", a.pose, a.group, a.source, a.source_hash, a.layer, a.edited));
     for (const sc::VehiclePlacement& v : composed->vehicles) placed.push_back(placed_row(v.name, "vehicle", spade::SdfPose{v.start.pos, v.start.orient, 1.0f}));
-    return ok_answer("compose", Json{{"world_yaml", *world_yaml}, {"manifest", Json{{"placed", std::move(placed)}}}});
+    Json manifest{{"placed", std::move(placed)}};
+    if (!composed->groups.empty()) {
+        Json groups = Json::array();
+        for (const sc::PlacedGroup& g : composed->groups) groups.push_back(Json{{"name", g.name}, {"source", text_or_null(g.source)}, {"pose", pose_with_scale(g.pose)}});
+        manifest["groups"] = std::move(groups);
+    }
+    Json result{{"world_yaml", *world_yaml}, {"manifest", std::move(manifest)}};
+    if (!scene->views.empty()) {
+        // The saved cameras, as the scene holds them (compose reads no view): the pose a camera is put at, its field of view, and the vehicle it follows with the offset.
+        Json views = Json::array();
+        for (const sc::SceneView& v : scene->views) {
+            Json follow = nullptr;
+            if (v.follow) follow = Json{{"vehicle", v.follow->vehicle}, {"offset", pose_with_scale(v.follow->offset)}};
+            views.push_back(Json{{"name", v.name}, {"pose", pose_with_scale(v.pose)}, {"fov_y", v.fov_y}, {"follow", std::move(follow)}});
+        }
+        result["views"] = std::move(views);
+    }
+    return ok_answer("compose", std::move(result));
 }
 
 // mesh_file_info: a file by absolute `path`, or by the `id` of an entry that has one; `unit` names the unit of an STL or OBJ file, which declares none.
