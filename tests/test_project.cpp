@@ -15,6 +15,7 @@
 //   Project.OneTextFileRuleServesTheLibraryAndTheProject         (c): is_text_file is case-folded and holds .gltf and .csv, shared with the entry hash; a folder with a .CSV and a .gltf hashes the same with CRLF
 //   Project.ARenamedLibraryThatNamesItsOwnRootIsRefused          (d): a group file naming <root>:... cannot be renamed: refused naming the entry and the reference; without a rename it adds
 //   Project.AFailedCopyRemovesTheParentsItMade                   (e): copy_library_folder into a missing parent chain removes the chain on failure, a listing check
+//   Project.ACopyUnderADriveThatIsNotThereIsRefusedAndMakesNothing (e): a destination under a drive letter that does not exist is refused as io_error, promptly, nothing created (Windows; skipped when every letter is taken)
 //   Project.NoLibraryIsNamedAfterADevice                         (a): add_library under the name nul/con/com1 is refused and the tree is as it was
 //   Project.EveryRefusalNamesTheOperation                        PO10: each message starts with the operation and names the file or folder; none is schema_mismatch
 #include <gtest/gtest.h>
@@ -693,6 +694,30 @@ TEST(Project, AFailedCopyRemovesTheParentsItMade) {
     // and the call that succeeds keeps what it made
     EXPECT_TRUE(sc::copy_library_folder(fixture_root("default"), temp.path() / "a" / "b" / "dest").has_value());
     EXPECT_TRUE(fs::exists(temp.path() / "a" / "b" / "dest" / "library.yaml"));
+}
+
+TEST(Project, ACopyUnderADriveThatIsNotThereIsRefusedAndMakesNothing) {
+    // (e) the climb to the first folder that exists must end at a root that does not: a missing drive is refused, not looped on forever
+#ifdef _WIN32
+    char missing = 0;
+    for (char letter = 'Z'; letter >= 'D'; --letter) {
+        std::error_code ec;
+        if (!fs::exists(fs::path(std::string(1, letter) + ":\\"), ec) && !ec) {
+            missing = letter;
+            break;
+        }
+    }
+    if (missing == 0) GTEST_SKIP() << "every drive letter from D to Z is in use on this box";
+    const fs::path dest = fs::path(std::string(1, missing) + ":\\spade_project_test\\lib\\dest");
+    const auto refused = sc::copy_library_folder(fixture_root("default"), dest);
+    ASSERT_FALSE(refused.has_value()) << "a destination on the missing drive " << missing << ": was accepted";
+    EXPECT_EQ(refused.error().code, spade::Code::io_error) << refused.error().context;
+    EXPECT_TRUE(contains(refused.error().context, std::string(1, missing) + ":")) << "the drive is named: " << refused.error().context;
+    std::error_code ec;
+    EXPECT_FALSE(fs::exists(fs::path(std::string(1, missing) + ":\\spade_project_test"), ec)) << "nothing was created";
+#else
+    GTEST_SKIP() << "drive letters are Windows'";
+#endif
 }
 
 TEST(Project, NoLibraryIsNamedAfterADevice) {
