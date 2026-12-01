@@ -13,6 +13,9 @@
 
 #include "scene/library_set.hpp"
 #include "scene/library_validate.hpp"
+#include "scene/object_file.hpp"
+#include "world/builder.hpp"
+#include "world/world_file.hpp"
 
 namespace {
 
@@ -152,6 +155,118 @@ TEST(LibraryValidate, MalformedRequestsAreRefusedByName) {
     const auto drone = validate("drone", "x");
     ASSERT_FALSE(drone.has_value());
     EXPECT_EQ(drone.error().code, "not_implemented");
+}
+
+// MK4 (a): a world or an object whose material has a bad pbr is an ANSWER (valid false), one issue, whose `path` is the material and the key and whose line and column are set.
+std::string world_text_with_pbr(const std::string& pbr_flow) {
+    spade::Capacities caps;
+    caps.bodies = 2;
+    caps.force_elements = 4;
+    caps.sensors = 2;
+    caps.contacts = 1;
+    spade::MaterialDesc paint;
+    paint.name = "paint";
+    paint.pbr = spade::PbrDesc{0.5f, 0.25f};
+    spade::WorldBuilder b;
+    b.name("w").capacities(caps).plane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f).material(paint);
+    const std::string text = spade::world_to_yaml(b.build().value()).value();
+    const std::string good = "pbr: {metallic: 0.5, roughness: 0.25}";
+    const std::size_t at = text.find(good);
+    EXPECT_NE(at, std::string::npos) << text;
+    return text.substr(0, at) + "pbr: " + pbr_flow + text.substr(at + good.size());
+}
+
+std::string object_text_with_pbr(const std::string& pbr_flow) {
+    sc::ObjectFile file;
+    file.object.name = "ball";
+    spade::SdfNode n{};
+    n.kind = static_cast<uint32_t>(spade::SdfPrim::sphere);
+    n.params = glm::vec4(0.5f, 0.0f, 0.0f, 0.0f);
+    file.object.collider.transforms.push_back(spade::SdfTransform{});
+    file.object.collider.nodes.push_back(n);
+    file.object.collider_materials = {"paint"};
+    file.object.visual = {"props/ball", "paint"};
+    spade::MaterialDesc paint;
+    paint.name = "paint";
+    paint.pbr = spade::PbrDesc{0.5f, 0.25f};
+    file.materials = {paint};
+    const std::string text = sc::object_to_yaml(file).value();
+    const std::string good = "pbr: {metallic: 0.5, roughness: 0.25}";
+    const std::size_t at = text.find(good);
+    EXPECT_NE(at, std::string::npos) << text;
+    return text.substr(0, at) + "pbr: " + pbr_flow + text.substr(at + good.size());
+}
+
+TEST(LibraryValidate, ABadPbrNamesTheMaterialAndTheKeyWithItsPosition) {
+    struct Case {
+        const char* as;
+        std::string text;
+        std::string path;
+    };
+    const std::string w = "world.materials[0] ('paint').pbr.";
+    const std::string o = "materials[0] ('paint').pbr.";
+    const Case cases[] = {
+        {"world", world_text_with_pbr("{metallic: 1.5, roughness: 0.25}"), w + "metallic"},
+        {"world", world_text_with_pbr("{metallic: 0.5, roughness: 0.01}"), w + "roughness"},
+        {"world", world_text_with_pbr("{metallic: 0.5}"), w + "roughness"},
+        {"world", world_text_with_pbr("{metallic: 0.5, roughness: 0.25, shine: 1}"), w + "shine"},
+        {"object", object_text_with_pbr("{metallic: -1, roughness: 0.25}"), o + "metallic"},
+        {"object", object_text_with_pbr("{roughness: 0.25}"), o + "metallic"},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.path);
+        const auto r = validate(c.as, c.text);
+        ASSERT_TRUE(r.has_value()) << r.error().message;
+        EXPECT_FALSE(r->valid) << "a bad pbr is not valid";
+        ASSERT_EQ(r->issues.size(), 1u);
+        EXPECT_EQ(r->issues[0].path, c.path) << r->issues[0].message;
+        EXPECT_TRUE(r->issues[0].line.has_value()) << r->issues[0].message;
+        EXPECT_TRUE(r->issues[0].column.has_value()) << r->issues[0].message;
+    }
+    // and a good pbr is valid, with no issue
+    EXPECT_TRUE(validate("world", world_text_with_pbr("{metallic: 0, roughness: 0.04}"))->valid);
+    EXPECT_TRUE(validate("object", object_text_with_pbr("{metallic: 1, roughness: 1}"))->valid);
+}
+
+// A path is a MATERIAL'S key only: the list token is exactly world.materials[, scene.materials[ or materials[ (the object form), at the message's start or right after a space.
+// A node's material index (world.sdf.node_materials[1]) is not one and keeps path "" (the contract: every other issue keeps path null).
+TEST(LibraryValidate, OnlyAMaterialsKeyGetsAPath) {
+    // through validate: a world whose sdf names a material with a word
+    std::string text = world_text_with_pbr("{metallic: 0.5, roughness: 0.25}");
+    const std::size_t at = text.find("node_materials: [");
+    ASSERT_NE(at, std::string::npos) << text;
+    text.replace(at, std::string("node_materials: [").size(), "node_materials: [x, ");
+    const auto bad_node = validate("world", text);
+    ASSERT_TRUE(bad_node.has_value()) << bad_node.error().message;
+    ASSERT_FALSE(bad_node->valid);
+    ASSERT_EQ(bad_node->issues.size(), 1u);
+    EXPECT_NE(bad_node->issues[0].message.find("node_materials"), std::string::npos) << bad_node->issues[0].message;
+    EXPECT_EQ(bad_node->issues[0].path, "") << "a node's material index is not a material's key: " << bad_node->issues[0].message;
+
+    // the function itself, every form of the rule
+    struct Case {
+        std::string message;
+        std::string path;
+    };
+    const Case cases[] = {
+        {"world.materials[0] ('paint').pbr.metallic: 1.5 is outside 0..1 (line 5, column 3)", "world.materials[0] ('paint').pbr.metallic"},
+        {"scene.materials[2] ('a b').pbr.roughness: 2 is outside 0.04..1 (line 5, column 3)", "scene.materials[2] ('a b').pbr.roughness"},
+        {"materials[1] ('p').pbr.metallic: -1 is outside 0..1 (line 48, column 102)", "materials[1] ('p').pbr.metallic"},
+        {"missing required key 'metallic' in scene.materials[0] ('p').pbr (line 3, column 9)", "scene.materials[0] ('p').pbr.metallic"},
+        {"unknown key 'shine' in materials[1] ('p').pbr -- object schema v2 does not define it (line 4, column 2)", "materials[1] ('p').pbr.shine"},
+        {"unknown key 'pbr' in world.materials[0] ('p') -- schema v5 does not define it", "world.materials[0] ('p').pbr"},
+        // not a material's key
+        {"world.sdf.node_materials[1]: 'x' is not a non-negative decimal integer (line 9, column 3)", ""},
+        {"scene.assets[0].collider.sdf.node_materials[2]: bad (line 1, column 1)", ""},
+        {"scene.models[0].visual_materials[1]: bad", ""},
+        {"xworld.materials[0] ('p').pbr.metallic: bad", ""},
+        {"my_materials[0] ('p').pbr.metallic: bad", ""},
+        {"missing required key 'metallic' in motor (line 3, column 3)", ""},
+        {"", ""},
+    };
+    for (const Case& c : cases) {
+        EXPECT_EQ(sc::material_key_path(c.message), c.path) << c.message;
+    }
 }
 
 }  // namespace
