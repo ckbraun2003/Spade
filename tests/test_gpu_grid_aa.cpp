@@ -1,4 +1,4 @@
-// test_gpu_grid_aa.cpp -- the GL path's measurement of the ground grid's aliasing (BLD-403; the world-mode decor plan, section 3), the twin of test_render_grid_aa.cpp. Set SPADE_GRID_AA=1 to run it; it asserts nothing, it prints
+// test_gpu_grid_aa.cpp -- the GL path of the ground grid's anti-aliasing: WG5, the CPU and the GL frame agree within the existing band on the three worst views, and the measurement of the ground grid's aliasing (BLD-403; the world-mode decor plan, section 3), the twin of test_render_grid_aa.cpp. Set SPADE_GRID_AA=1 to run it; it asserts nothing, it prints
 // numbers and, with SPADE_GRID_STILLS=<an existing folder>, writes the GL frames as PPM. Per camera: the pixels the grid touches, the MEAN ABSOLUTE ERROR of the GL 1x frame against the CPU raster's 4 x 4 supersampled reference
 // (the ideal of the same function), the share of pixels off by 16 levels or more, and the SHIMMER under a quarter-pixel yaw. Suite GpuGridAa (the `gpu` label); skips by name without the gate or a GL 4.3 context.
 
@@ -12,6 +12,7 @@
 #include <fstream>
 #include <memory>
 #include <span>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -106,7 +107,6 @@ void record_grid_glfw_error(int code, const char* description) { g_grid_glfw_err
 class GpuGridAa : public ::testing::Test {
   protected:
     void SetUp() override {
-        if (env_text("SPADE_GRID_AA").empty()) GTEST_SKIP() << "a measurement: set SPADE_GRID_AA=1 to run it (SPADE_GRID_STILLS=<folder> also writes the frames)";
         glfwSetErrorCallback(record_grid_glfw_error);
         g_grid_glfw_error.clear();
         if (glfwInit() != GLFW_TRUE) GTEST_SKIP() << "GLFW could not initialise; no display is available to this process. " << g_grid_glfw_error;
@@ -173,6 +173,7 @@ class GpuGridAa : public ::testing::Test {
 }  // namespace
 
 TEST_F(GpuGridAa, MeasureTheGlGroundGridsAliasingAtStills) {
+    if (env_text("SPADE_GRID_AA").empty()) GTEST_SKIP() << "a measurement: set SPADE_GRID_AA=1 to run it (SPADE_GRID_STILLS=<folder> also writes the frames)";
     const RenderScene scene = ground_scene();
     const float pixel_deg = glm::degrees(Camera{}.fov_y_radians) / static_cast<float>(kHeight);
     const std::string stills = env_text("SPADE_GRID_STILLS");
@@ -217,4 +218,30 @@ TEST_F(GpuGridAa, MeasureTheGlGroundGridsAliasingAtStills) {
         }
     }
     SUCCEED();
+}
+
+// WG5 -- the CPU and the GL frame agree. On the three worst views of the CPU measurement (10 m at 35 degrees, 30 m at 35 and at 70) the whole frame, grid on, is within the existing band of
+// GpuGlRenderer.BackgroundMatchesTheCpuWithinItsMeasuredBand: no pixel differs by more than 1 level in any channel, and none by more than 2 (over_two 0). The Slang kernel is in no build graph, so the CPU/Vulkan
+// agreement waits for it to be built (docs/design/rendering/07-status.md).
+TEST_F(GpuGridAa, WG5TheGlFrameAgreesWithTheCpuOnTheThreeWorstViews) {
+    const RenderScene scene = ground_scene();
+    for (const auto& [height, pitch] : {std::pair{10.0f, 35.0f}, std::pair{30.0f, 35.0f}, std::pair{30.0f, 70.0f}}) {
+        const Camera cam = camera_of(height, pitch, 0.0f);
+        const std::vector<uint8_t> gl = gl_frame(scene, cam, true);
+        const std::vector<uint8_t> cpu = cpu_bgrx(scene, cam, kWidth, kHeight, true);
+        int worst = 0;
+        size_t over_two = 0;
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < kWidth; ++x) {
+                const size_t g = (static_cast<size_t>(kHeight - 1 - y) * kWidth + static_cast<size_t>(x)) * 4u;
+                const size_t c = (static_cast<size_t>(y) * kWidth + static_cast<size_t>(x)) * 4u;
+                int d = 0;
+                for (size_t k = 0; k < 3u; ++k) d = std::max(d, std::abs(static_cast<int>(gl[g + k]) - static_cast<int>(cpu[c + 2u - k])));
+                worst = std::max(worst, d);
+                if (d > 2) ++over_two;
+            }
+        }
+        EXPECT_LE(worst, 1) << height << " m, " << pitch << " deg: the worst channel difference";
+        EXPECT_EQ(over_two, 0u) << height << " m, " << pitch << " deg: pixels differing by more than 2 levels";
+    }
 }

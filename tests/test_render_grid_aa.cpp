@@ -1,16 +1,18 @@
-// test_render_grid_aa.cpp -- a MEASUREMENT of the infinite analytic ground grid's aliasing (BLD-403 "weirdly pixelated"; the world-mode decor plan, section 3). Set SPADE_GRID_AA=1 to run it; it asserts nothing, it prints
-// numbers and, with SPADE_GRID_STILLS=<an existing folder>, writes the frames as PPM. Per camera (height over the ground, pitch below the horizon): the pixels the grid touches, the MEAN ABSOLUTE ERROR of the 1x frame
-// against a 4 x 4 supersampled reference of the same function (the aliasing, in bytes), the share of pixels off by 16 bytes or more, and the SHIMMER: the mean absolute change when the camera yaws by a quarter of a pixel.
-// Without the gate it skips by name, like the other measurements. The bars come from these numbers, not before.
+// test_render_grid_aa.cpp -- the infinite analytic ground grid's anti-aliasing (BLD-403 "weirdly pixelated"; the world-mode decor plan, section 3; Test/Docs' bars WG0-WG3 in kat-bars/bars-1-3-draft.md section 3c).
+// Per camera (height over the ground x pitch below the horizon, the 15 views below): the pixels the grid touches, the MEAN ABSOLUTE ERROR of the 1x frame against a supersampled reference of the same function (the aliasing, in
+// levels of luma), the share of pixels off by 16 levels or more, and the SHIMMER: the mean absolute change when the camera yaws by a quarter of a pixel. The gating tests use a 4 x 4 reference; the measurement (SPADE_GRID_AA=1)
+// takes SPADE_GRID_SS (default 4) and, with SPADE_GRID_STILLS=<an existing folder>, writes the frames as PPM.
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,8 @@ namespace {
 using spade::render::Camera;
 using spade::render::RenderOptions;
 using spade::render::RenderScene;
+
+constexpr uint32_t kW = 320, kH = 180;
 
 [[nodiscard]] std::string env_text(const char* name) {
 #if defined(_MSC_VER)
@@ -96,55 +100,127 @@ void write_ppm(const std::string& path, const Frame& f) {
     }
 }
 
+struct View {
+    float height_m, pitch_deg;
+};
+// The 15 views of the bars (WG0): five heights over the ground (a person, a drone near the ground, a low flight, a high one, a very high one) at three pitches below the horizon.
+constexpr std::array<View, 15> kViews = {{{1.7f, 10.0f},  {1.7f, 35.0f},  {1.7f, 70.0f},  {10.0f, 10.0f}, {10.0f, 35.0f}, {10.0f, 70.0f}, {30.0f, 10.0f}, {30.0f, 35.0f},
+                                          {30.0f, 70.0f}, {100.0f, 10.0f}, {100.0f, 35.0f}, {100.0f, 70.0f}, {300.0f, 10.0f}, {300.0f, 35.0f}, {300.0f, 70.0f}}};
+
+struct Metrics {
+    size_t grid_px = 0;
+    double mae = 0.0;        // mean absolute error in levels of luma against the supersampled reference
+    double off16_pct = 0.0;  // the share of pixels off by 16 levels or more, in percent
+    double shimmer = 0.0;    // the mean absolute change under a quarter-pixel yaw
+    Frame gridded, reference;
+};
+
+[[nodiscard]] Metrics measure_view(const RenderScene& scene, const View& v, uint32_t ss) {
+    const float pixel_deg = glm::degrees(Camera{}.fov_y_radians) / static_cast<float>(kH);
+    const Camera cam = camera_of(v.height_m, v.pitch_deg, 0.0f);
+    Metrics m;
+    const Frame plain = render(scene, cam, kW, kH, false);
+    m.gridded = render(scene, cam, kW, kH, true);
+    const Frame big = render(scene, cam, kW * ss, kH * ss, true);
+    const Frame shifted = render(scene, camera_of(v.height_m, v.pitch_deg, 0.25f * pixel_deg), kW, kH, true);
+    m.reference = m.gridded;  // the box-filtered reference, in the 1x layout
+    double err = 0.0, shimmer = 0.0;
+    size_t off16 = 0;
+    for (uint32_t y = 0; y < kH; ++y) {
+        for (uint32_t x = 0; x < kW; ++x) {
+            float ref = 0.0f;
+            float acc[3] = {0.0f, 0.0f, 0.0f};
+            for (uint32_t sy = 0; sy < ss; ++sy)
+                for (uint32_t sx = 0; sx < ss; ++sx) {
+                    ref += big.luma(x * ss + sx, y * ss + sy);
+                    for (size_t c = 0; c < 3u; ++c) acc[c] += big.bgrx[(static_cast<size_t>(y * ss + sy) * big.w + x * ss + sx) * 4u + c];
+                }
+            ref /= static_cast<float>(ss * ss);
+            for (size_t c = 0; c < 3u; ++c) m.reference.bgrx[(static_cast<size_t>(y) * kW + x) * 4u + c] = static_cast<uint8_t>(acc[c] / static_cast<float>(ss * ss) + 0.5f);
+            const float d = std::abs(m.gridded.luma(x, y) - ref);
+            err += d;
+            if (d >= 16.0f) ++off16;
+            shimmer += std::abs(m.gridded.luma(x, y) - shifted.luma(x, y));
+            if (std::abs(m.gridded.luma(x, y) - plain.luma(x, y)) > 0.5f) ++m.grid_px;
+        }
+    }
+    const double n = static_cast<double>(kW) * kH;
+    m.mae = err / n;
+    m.off16_pct = 100.0 * static_cast<double>(off16) / n;
+    m.shimmer = shimmer / n;
+    return m;
+}
+
+// The 15 views' numbers once for the gating tests (the 4 x 4 reference), shared so a debug run pays for them once.
+[[nodiscard]] const std::vector<Metrics>& gated_metrics() {
+    static const std::vector<Metrics> all = [] {
+        const RenderScene scene = ground_scene();
+        std::vector<Metrics> out;
+        for (const View& v : kViews) out.push_back(measure_view(scene, v, 4u));
+        return out;
+    }();
+    return all;
+}
+
 }  // namespace
 
-TEST(RenderGridAa, MeasureTheGroundGridsAliasingAtStills) {
-    if (env_text("SPADE_GRID_AA").empty()) GTEST_SKIP() << "a measurement: set SPADE_GRID_AA=1 to run it (SPADE_GRID_STILLS=<folder> also writes the frames)";
-    constexpr uint32_t kW = 320, kH = 180, kS = 4;
+// WG0 -- the ratchet. The numbers the renderer had before the fix (measured 2026-12-01 at 4d18c0cd's measurement, the 4 x 4 reference, 320 x 180, the default lens; the GL path measured the same to 0.1 level): no view may be
+// WORSE than its row in any of the three numbers, whatever else changes. The rows are literals; a tolerance of one last printed digit absorbs the printing.
+TEST(RenderGridAa, WG0NoViewIsWorseThanTheMeasuredBaseline) {
+    struct Row {
+        double mae, off16_pct, shimmer;
+    };
+    constexpr std::array<Row, 15> baseline = {{{1.957, 4.54, 1.176}, {1.763, 4.83, 1.230}, {0.373, 0.15, 0.554}, {3.848, 6.06, 3.410}, {5.914, 12.69, 4.470}, {3.072, 8.52, 1.861}, {3.333, 4.98, 2.758}, {4.935, 6.78, 4.362},
+                                               {5.617, 8.27, 3.545}, {1.002, 0.56, 0.834}, {2.046, 0.33, 2.037}, {3.648, 2.43, 2.674}, {0.258, 0.56, 0.075}, {0.326, 0.00, 0.365}, {0.818, 0.00, 0.723}}};
+    const std::vector<Metrics>& got = gated_metrics();
+    ASSERT_EQ(got.size(), kViews.size());
+    for (size_t i = 0; i < kViews.size(); ++i) {
+        const std::string name = "height " + std::to_string(kViews[i].height_m) + " m, pitch " + std::to_string(kViews[i].pitch_deg) + " deg";
+        EXPECT_LE(got[i].mae, baseline[i].mae + 0.0015) << name;
+        EXPECT_LE(got[i].off16_pct, baseline[i].off16_pct + 0.005) << name;
+        EXPECT_LE(got[i].shimmer, baseline[i].shimmer + 0.0015) << name;
+    }
+}
+
+// WG1-WG3 -- the fixed renderer, at EVERY one of the 15 views. PROPOSED thresholds (Test/Docs sets them from the after-numbers, with a stated margin, as literals): the mean error against the 4 x 4 reference at most 1.5 levels,
+// at most 0.5% of the pixels off by 16 levels or more, the shimmer under a quarter-pixel yaw at most 1.5 levels.
+TEST(RenderGridAa, WG1ToWG3EveryViewIsCloseToTheSupersampledReferenceAndSteadyUnderASubpixelYaw) {
+    const std::vector<Metrics>& got = gated_metrics();
+    ASSERT_EQ(got.size(), kViews.size());
+    for (size_t i = 0; i < kViews.size(); ++i) {
+        const std::string name = "height " + std::to_string(kViews[i].height_m) + " m, pitch " + std::to_string(kViews[i].pitch_deg) + " deg";
+        EXPECT_GT(got[i].grid_px, 0u) << name << ": the grid is in the frame";
+        EXPECT_LE(got[i].mae, 1.5) << name << ": WG1 mean error in levels";
+        EXPECT_LE(got[i].off16_pct, 0.5) << name << ": WG2 share of pixels off by 16 or more, in percent";
+        EXPECT_LE(got[i].shimmer, 1.5) << name << ": WG3 shimmer in levels at 0.25 px";
+    }
+}
+
+// Determinism: two renders of the same scene and camera are byte-equal, grid on, at every one of the 15 views.
+TEST(RenderGridAa, TwoRendersOfTheSameViewAreByteEqual) {
     const RenderScene scene = ground_scene();
-    const float pixel_deg = glm::degrees(Camera{}.fov_y_radians) / static_cast<float>(kH);
+    for (const View& v : kViews) {
+        const Camera cam = camera_of(v.height_m, v.pitch_deg, 0.0f);
+        EXPECT_EQ(render(scene, cam, kW, kH, true).bgrx, render(scene, cam, kW, kH, true).bgrx) << v.height_m << " m, " << v.pitch_deg << " deg";
+    }
+}
+
+// A MEASUREMENT: set SPADE_GRID_AA=1 to print every view's numbers (SPADE_GRID_SS the reference's factor, default 4; SPADE_GRID_STILLS=<folder> also writes the frames). It asserts nothing.
+TEST(RenderGridAa, MeasureTheGroundGridsAliasingAtStills) {
+    if (env_text("SPADE_GRID_AA").empty()) GTEST_SKIP() << "a measurement: set SPADE_GRID_AA=1 to run it (SPADE_GRID_SS and SPADE_GRID_STILLS=<folder> are optional)";
+    const std::string ss_text = env_text("SPADE_GRID_SS");
+    const uint32_t ss = ss_text.empty() ? 4u : static_cast<uint32_t>(std::max(1, std::atoi(ss_text.c_str())));
+    const RenderScene scene = ground_scene();
     const std::string stills = env_text("SPADE_GRID_STILLS");
-    std::printf("[ grid aa ] frame %ux%u, supersample %ux%u, fov_y %.1f deg, one pixel %.4f deg\n", kW, kH, kS, kS, glm::degrees(Camera{}.fov_y_radians), pixel_deg);
+    std::printf("[ grid aa ] frame %ux%u, supersample %ux%u, fov_y %.1f deg\n", kW, kH, ss, ss, glm::degrees(Camera{}.fov_y_radians));
     std::printf("[ grid aa ] %8s %6s | %9s %9s %9s %9s\n", "height_m", "pitch", "grid_px", "mae_vs_ss", "off>=16", "shimmer");
-    for (const float height : {1.7f, 10.0f, 30.0f, 100.0f, 300.0f}) {
-        for (const float pitch : {10.0f, 35.0f, 70.0f}) {
-            const Camera cam = camera_of(height, pitch, 0.0f);
-            const Frame plain = render(scene, cam, kW, kH, false);
-            const Frame gridded = render(scene, cam, kW, kH, true);
-            const Frame big = render(scene, cam, kW * kS, kH * kS, true);
-            const Frame shifted = render(scene, camera_of(height, pitch, 0.25f * pixel_deg), kW, kH, true);
-            double err = 0.0, shimmer = 0.0;
-            size_t grid_px = 0, off16 = 0;
-            for (uint32_t y = 0; y < kH; ++y) {
-                for (uint32_t x = 0; x < kW; ++x) {
-                    float ref = 0.0f;
-                    for (uint32_t sy = 0; sy < kS; ++sy)
-                        for (uint32_t sx = 0; sx < kS; ++sx) ref += big.luma(x * kS + sx, y * kS + sy);
-                    ref /= static_cast<float>(kS * kS);
-                    const float d = std::abs(gridded.luma(x, y) - ref);
-                    err += d;
-                    if (d >= 16.0f) ++off16;
-                    shimmer += std::abs(gridded.luma(x, y) - shifted.luma(x, y));
-                    if (std::abs(gridded.luma(x, y) - plain.luma(x, y)) > 0.5f) ++grid_px;
-                }
-            }
-            const double n = static_cast<double>(kW) * kH;
-            std::printf("[ grid aa ] %8.1f %5.0f* | %9zu %9.3f %8.2f%% %9.3f\n", height, pitch, grid_px, err / n, 100.0 * static_cast<double>(off16) / n, shimmer / n);
-            if (!stills.empty()) {
-                const std::string tag = stills + "/grid_h" + std::to_string(static_cast<int>(height)) + "_p" + std::to_string(static_cast<int>(pitch));
-                write_ppm(tag + ".ppm", gridded);
-                Frame ss = gridded;  // the supersampled reference, box-filtered to the 1x size
-                for (uint32_t y = 0; y < kH; ++y) {
-                    for (uint32_t x = 0; x < kW; ++x) {
-                        float acc[3] = {0.0f, 0.0f, 0.0f};
-                        for (uint32_t sy = 0; sy < kS; ++sy)
-                            for (uint32_t sx = 0; sx < kS; ++sx)
-                                for (size_t c = 0; c < 3u; ++c) acc[c] += big.bgrx[((static_cast<size_t>(y * kS + sy)) * big.w + x * kS + sx) * 4u + c];
-                        for (size_t c = 0; c < 3u; ++c) ss.bgrx[(static_cast<size_t>(y) * kW + x) * 4u + c] = static_cast<uint8_t>(acc[c] / static_cast<float>(kS * kS) + 0.5f);
-                    }
-                }
-                write_ppm(tag + "_ss.ppm", ss);
-            }
+    for (const View& v : kViews) {
+        const Metrics m = measure_view(scene, v, ss);
+        std::printf("[ grid aa ] %8.1f %5.0f* | %9zu %9.3f %8.2f%% %9.3f\n", v.height_m, v.pitch_deg, m.grid_px, m.mae, m.off16_pct, m.shimmer);
+        if (!stills.empty()) {
+            const std::string tag = stills + "/grid_h" + std::to_string(static_cast<int>(v.height_m)) + "_p" + std::to_string(static_cast<int>(v.pitch_deg));
+            write_ppm(tag + ".ppm", m.gridded);
+            write_ppm(tag + "_ss.ppm", m.reference);
         }
     }
     SUCCEED();
