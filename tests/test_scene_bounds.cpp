@@ -15,6 +15,7 @@
 //   SceneBounds.AGeneratedGroupHasItsBoxWithoutACompose               E13: the ring's radius sets its box by exactly 2 dr on x and z; bad parameters and an unknown generator are refused by name
 //   SceneBounds.AModelAndADroneAreTheirPartsThroughTheirMounts        E5: the union of part_bounds through the mounts, worked by hand for an axis-aligned and a turned mount; a drone entry with a file is its model
 //   SceneBounds.APartOrAMapOnlyDroneHasNoBoxYet                       E1: a part entry and a parts_map-only drone answer none + no_bounds (their shapes are not read yet)
+//   SceneBounds.TwoRootsHoldingEqualCopiesGiveTheSameAnswerBytes      E10: the fixture root and a copy of it in a per-test temp folder answer every entry with the same bits and warnings
 //   SceneBounds.OnlyEntriesThatExistAreAnswered                       E9: an unknown id, a bare id, a root not loaded
 #include <gtest/gtest.h>
 
@@ -38,6 +39,7 @@
 #include "scene/model_file.hpp"
 #include "scene/object_file.hpp"
 #include "world/sdf.hpp"
+#include "unique_temp.hpp"
 
 namespace {
 
@@ -524,4 +526,51 @@ TEST(SceneBounds, APartOrAMapOnlyDroneHasNoBoxYet) {
     EXPECT_FALSE(drone->box.has_value());
     ASSERT_EQ(drone->warnings.size(), 1u);
     EXPECT_EQ(drone->warnings[0].code, "no_bounds");
+}
+
+TEST(SceneBounds, TwoRootsHoldingEqualCopiesGiveTheSameAnswerBytes) {
+    // a copy of the fixture root in a folder of its own: the same entries at the same hashes, a different place
+    const spade::test::TempDir copy("bounds_root");
+    const fs::path original = fs::path(SPADE_REPO_DIR) / "tests" / "data" / "library_contract" / "roots" / "bounds";
+    fs::copy(original, copy.path() / "bounds", fs::copy_options::recursive);
+    sc::LibraryRootSpec def, fixture, duplicate;
+    def.name = "default";
+    def.path = fs::path(SPADE_REPO_DIR) / "assets" / "library";
+    fixture.name = "bounds";
+    fixture.path = original;
+    duplicate.name = "bounds";
+    duplicate.path = copy.path() / "bounds";
+    const auto a = sc::open_libraries(std::vector<sc::LibraryRootSpec>{def, fixture});
+    const auto b = sc::open_libraries(std::vector<sc::LibraryRootSpec>{def, duplicate});
+    ASSERT_TRUE(a.has_value() && b.has_value());
+
+    for (const char* id : {"bounds:object.slab", "bounds:object.ghost", "bounds:group.stack", "bounds:group.turned", "bounds:group.mixed", "bounds:group.hollow", "bounds:model.duo",
+                           "bounds:drone.duo", "bounds:mesh.body", "bounds:gateset.gates", "default:group.gate_ring", "default:object.gate"}) {
+        const auto ha = sc::find_entry(*a, id, {});
+        const auto hb = sc::find_entry(*b, id, {});
+        ASSERT_TRUE(ha.has_value() && hb.has_value()) << id;
+        EXPECT_EQ(ha->hash, hb->hash) << id << ": equal copies hash equally";
+        const auto x = sc::entry_bounds(*a, id);
+        const auto y = sc::entry_bounds(*b, id);
+        ASSERT_TRUE(x.has_value() && y.has_value()) << id;
+        ASSERT_EQ(x->box.has_value(), y->box.has_value()) << id;
+        if (x->box) {
+            EXPECT_EQ(x->box->min, y->box->min) << id;
+            EXPECT_EQ(x->box->max, y->box->max) << id;
+        }
+        ASSERT_EQ(x->warnings.size(), y->warnings.size()) << id;
+        for (std::size_t i = 0; i < x->warnings.size(); ++i) {
+            EXPECT_EQ(x->warnings[i].code, y->warnings[i].code) << id;
+            EXPECT_EQ(x->warnings[i].message, y->warnings[i].message) << id;
+            EXPECT_EQ(x->warnings[i].id, y->warnings[i].id) << id;
+        }
+    }
+    // a refusal is the same too
+    for (const char* id : {"bounds:object.plane", "bounds:group.planar"}) {
+        const auto x = sc::entry_bounds(*a, id);
+        const auto y = sc::entry_bounds(*b, id);
+        ASSERT_FALSE(x.has_value() || y.has_value()) << id;
+        EXPECT_EQ(x.error().code, y.error().code) << id;
+        EXPECT_EQ(x.error().message, y.error().message) << id;
+    }
 }
