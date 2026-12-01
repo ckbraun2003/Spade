@@ -17,6 +17,9 @@
 # compares each against a fresh emission, byte for byte. The library's index,
 # library.yaml, is hand-written; LF keeps it the same bytes on every checkout.
 *.object.yaml text eol=lf
+# Group files (library/groups/) are written by spade::scene::group_to_yaml(), which writes LF; tests/test_library_starters.cpp compares each against a fresh
+# emission, byte for byte.
+*.group.yaml text eol=lf
 library.yaml text eol=lf
 sources.yaml text eol=lf
 
