@@ -5,7 +5,7 @@
 //                                             real library. KAT's test double replays the same files. `message` is ignored (it is for people
 //                                             and may change); `$FIXTURES` is this folder, so the files carry no machine's path
 //   LibraryC.TheGoldenFilesCoverTheSlice      every op the slice answers has a golden, and so does each refusal code it can raise
-//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.1"
+//   LibraryC.TheVersionStringIsTheFormat      spade_lib_version() is "spade.library/1.2", the format and the minor every response carries
 //   LibraryC.MisuseAnswersTwo                 a null handle, op or request answers 2, with the refusal when there is somewhere to put it
 //   LibraryC.AResponseIsFreedWithTheLibrarysFree   free(nullptr) and close(nullptr) are fine
 //   LibraryC.ReadsRunConcurrentlyOnOneHandle  four threads find the same entry and get the same answer
@@ -173,18 +173,25 @@ TEST(LibraryC, TheGoldenFilesCoverTheSlice) {
             }
         }
     }
-    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile", "compose"}) {
+    for (const char* op : {"open", "list", "find", "resolve", "hash_text", "validate", "compose_placement", "compile", "compose", "bounds"}) {
         EXPECT_TRUE(ops.count(op) != 0) << "no golden exchange for op " << op;
     }
     for (const char* code :
          {"invalid_request", "unknown_op", "unsupported_format", "not_implemented", "relative_path", "duplicate_root", "open_failed", "root_unavailable",
           "root_not_loaded", "bare_id", "entry_not_found", "store_file_missing", "hash_mismatch", "adjust_out_of_range", "scene_invalid", "world_hash_mismatch",
-          "compose_refused", "world_file_missing", "world_path_escapes", "capacity_exceeded"}) {
+          "compose_refused", "world_file_missing", "world_path_escapes", "capacity_exceeded", "invalid_entry", "invalid_generator", "unbounded", "no_bounds",
+          "bounds_partial"}) {
         EXPECT_TRUE(codes.count(code) != 0) << "no golden exchange raises " << code;
     }
 }
 
-TEST(LibraryC, TheVersionStringIsTheFormat) { EXPECT_STREQ(spade_lib_version(), "spade.library/1.1"); }
+TEST(LibraryC, TheVersionStringIsTheFormat) {
+    EXPECT_STREQ(spade_lib_version(), "spade.library/1.2");
+    // the string and the response say the same pair: format "spade.library/1", minor 2
+    const Exchange ex = run(Json{{"roots", Json::array({Json{{"name", "default"}, {"path", generic(fixtures() / "roots" / "default")}}})}}, "hash_text", Json{{"text", "abc"}});
+    ASSERT_EQ(ex.rc, 0) << ex.response.dump(2);
+    EXPECT_EQ(std::string(spade_lib_version()), ex.response.at("format").get<std::string>() + "." + std::to_string(ex.response.at("minor").get<int>()));
+}
 
 TEST(LibraryC, MisuseAnswersTwo) {
     char* response = nullptr;

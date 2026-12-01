@@ -11,6 +11,7 @@
 //   SceneBounds.AGroupIsTheUnionOfItsMembersThroughTheirPoses         E6, E7: a translation-only group exactly; a turned and scaled one holds every posed corner; the shipped ring holds each member's solid
 //   SceneBounds.AMemberWithNoBoxIsSkippedAndSaid                      E3, E6: partial -> the known members' box + `bounds_partial` naming the member; all unknown -> none + `no_bounds`
 //   SceneBounds.NoColliderIsNoBoxAndAnUnboundedOneIsRefused           E3, E9: visual only is none, a plane is `unbounded` (a member of a group, named)
+//   SceneBounds.ASingularTransformIsRefusedByName                     E9: a primitive whose transform has no inverse has no finite box: refused, not a zero box
 //   SceneBounds.MeshAndOpaqueEntriesHaveNoBoxAndAWorldIsRefused       E1: the table's rows for mesh, opaque and world
 //   SceneBounds.AGeneratedGroupHasItsBoxWithoutACompose               E13: the ring's radius sets its box by exactly 2 dr on x and z; bad parameters and an unknown generator are refused by name
 //   SceneBounds.AModelAndADroneAreTheirPartsThroughTheirMounts        E5: the union of part_bounds through the mounts, worked by hand for an axis-aligned and a turned mount; a drone entry with a file is its model
@@ -126,6 +127,15 @@ float outward_up(double v) {
 }
 
 constexpr int kCells = 44;
+
+sc::ModelFile load_model_file_of_duo() {
+    const sc::LibrarySet set = open_roots();
+    const auto found = sc::find_entry(set, "bounds:model.duo", {});
+    EXPECT_TRUE(found.has_value());
+    const auto file = sc::load_model_file(found->entry->file);
+    EXPECT_TRUE(file.has_value());
+    return *file;
+}
 
 }  // namespace
 
@@ -310,8 +320,17 @@ TEST(SceneBounds, AGroupIsTheUnionOfItsMembersThroughTheirPoses) {
     // E7: placed at a group pose, every member's composed world position lies inside the group's box taken through that pose
     const spade::SdfPose at = pose({3.0f, 0.0f, -2.0f}, glm::quat(0.70710678f, 0.0f, 0.70710678f, 0.0f), 2.0f);
     const spade::Aabb posed = sc::transformed_box(b, at);
-    for (const sc::GroupMember& m : resolved->group.members) {
+    for (std::size_t i = 0; i < resolved->group.members.size(); ++i) {
+        const sc::GroupMember& m = resolved->group.members[i];
         EXPECT_TRUE(inside(posed, sc::compose_group_pose(at, m.pose).position)) << m.name;
+        // and every CORNER of the member's own box, carried through its composed world pose, lies inside (1e-5, the float error of two moves)
+        const spade::Aabb own = **sc::object_bounds(resolved->objects[i]);
+        const spade::SdfPose world = sc::compose_group_pose(at, m.pose);
+        const spade::Aabb slack{posed.min - glm::vec3(1e-5f), posed.max + glm::vec3(1e-5f)};
+        for (int c = 0; c < 8; ++c) {
+            const glm::vec3 corner((c & 1) ? own.max.x : own.min.x, (c & 2) ? own.max.y : own.min.y, (c & 4) ? own.max.z : own.min.z);
+            EXPECT_TRUE(inside(slack, carry(world, corner))) << m.name << " corner " << c;
+        }
     }
 }
 
@@ -573,4 +592,28 @@ TEST(SceneBounds, TwoRootsHoldingEqualCopiesGiveTheSameAnswerBytes) {
         EXPECT_EQ(x.error().code, y.error().code) << id;
         EXPECT_EQ(x.error().message, y.error().message) << id;
     }
+}
+
+TEST(SceneBounds, ASingularTransformIsRefusedByName) {
+    // a box whose world_to_local is the zero matrix: no inverse, so the solid has no finite bounds (sdf_bounds' words)
+    spade::SdfProgram program;
+    spade::SdfTransform singular;
+    singular.world_to_local = glm::mat4(0.0f);
+    program.transforms.push_back(singular);
+    spade::SdfNode box{};
+    box.kind = static_cast<uint32_t>(spade::SdfPrim::box);
+    box.op = static_cast<uint32_t>(spade::SdfOp::none);
+    box.transform = 0;
+    box.params = glm::vec4(0.5f, 0.5f, 0.5f, 0.0f);
+    program.nodes.push_back(box);
+    const auto refused = sc::collider_bounds(program);
+    ASSERT_FALSE(refused.has_value()) << "a singular transform has no box, and is not a zero box";
+    EXPECT_NE(refused.error().context.find("singular"), std::string::npos) << refused.error().context;
+    // as a model's part it is refused naming the part
+    sc::ModelFile model = load_model_file_of_duo();
+    model.model.parts[0].shape = program;
+    const auto named = sc::model_bounds(model.model);
+    ASSERT_FALSE(named.has_value());
+    EXPECT_NE(named.error().context.find("part 'left'"), std::string::npos) << named.error().context;
+    EXPECT_NE(named.error().context.find("singular"), std::string::npos) << named.error().context;
 }
