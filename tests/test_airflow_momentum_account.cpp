@@ -412,10 +412,23 @@ TEST(AirflowMomentumAccount, TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH) {
 }
 
 // The open faces take inflow (L90), so a backflow instability is the risk, and two cases that could grow one stay bounded at h 0.2 ms, the largest
-// step the solver is run at: a jet that leaves through a face at an angle, and a disc close to a side face that draws its air in through it. 450
-// steps (0.09 s; 600 took 36 s in debug under ctest, over the 30 s kept), the largest face speed sampled every 75: under 40 m/s (the forcing disc's own faces carry about 34, a 14 N disc on a coarse grid),
-// and the last half no higher than 1.1 times the first. The same jet run to 3000 steps under each outlet rule is the opt-in test below; copying the
-// neighbour's face instead of leaving it, or no ambient ghost in the advection, gives 42 to 59 m/s there, noisy and not bounded.
+// step the solver is run at: a jet that leaves through a face at an angle, and a disc close to a side face that draws its air in through it. The largest
+// face speed is sampled every 25 steps and every sample stays under 40 m/s (the forcing disc's own faces carry about 34, a 14 N disc on a coarse grid; the
+// angled jet's transient peaks at 38 m/s near step 150 and then settles to about 32). The run is the shortest that still separates the engine from the
+// rule this test exists to catch: copying the neighbour's face and taking the inflow (Outlets::copy_only) gives 55 m/s at step 150 and 65 at step 175 for
+// the angled jet, and 44 m/s at step 75 and 57 at step 100 for the side disc (release, measured at this size). So the angled jet runs 175 steps (0.035 s)
+// and the side disc 100 (0.02 s), against the 450 steps the two tests ran before (over the debug 60 s limit once the box was loaded; the debug times are in the commit).
+// The long form (450 steps, and its "last half no higher than 1.1 times the first" bar, which needs the transient inside the first half) and the same jet
+// to 3000 steps under each outlet rule are the opt-in tests below.
+void expect_under_the_bound(const Engine& e, std::size_t samples) {
+    EXPECT_TRUE(e.healthy);
+    ASSERT_EQ(e.peaks.size(), samples);
+    for (std::size_t i = 0; i < e.peaks.size(); ++i) {
+        EXPECT_LT(e.peaks[i], 40.0f) << "sample " << i << " (step " << 25 * (i + 1) << ")";
+    }
+}
+
+// The long form: 450 steps, samples every 75, every one under 40 m/s, and the last half no higher than 1.1 times the first.
 void expect_bounded(const Engine& e) {
     EXPECT_TRUE(e.healthy);
     ASSERT_EQ(e.peaks.size(), 6u);
@@ -428,16 +441,46 @@ void expect_bounded(const Engine& e) {
     EXPECT_LE(last, 1.1f * first) << "the face speed grows";
 }
 
+// A disc 4 cells from the x+ face pushing +x, and a downward disc at the face: the jet leaves through x+ at an angle.
+std::vector<Jet> angled_jet_24() {
+    return {Jet{.axis = 0, .layer = 20, .ca = 12.0f, .cb = 12.0f, .radius = 0.127f, .thrust = 14.0f},
+            Jet{.axis = 1, .layer = 12, .ca = 20.0f, .cb = 12.0f, .radius = 0.127f, .thrust = -8.0f}};
+}
+
+// A downward disc whose edge is under a cell from the x- face: the side face is the nearest source of the air it entrains.
+std::vector<Jet> side_disc_24() { return {Jet{.axis = 1, .layer = 17, .ca = 7.0f, .cb = 12.0f, .radius = 0.127f, .thrust = -16.073f}}; }
+
 TEST(AirflowMomentumAccount, AJetLeavingThroughAFaceAtAnAngleStaysBounded) {
-    // A disc 4 cells from the x+ face pushing +x, and a downward disc at the face: the jet leaves through x+ at an angle.
-    const std::vector<Jet> jets = {Jet{.axis = 0, .layer = 20, .ca = 12.0f, .cb = 12.0f, .radius = 0.127f, .thrust = 14.0f},
-                                   Jet{.axis = 1, .layer = 12, .ca = 20.0f, .cb = 12.0f, .radius = 0.127f, .thrust = -8.0f}};
-    expect_bounded(run_engine(jets, 0.0002f, 0.09, 24, 0.02f, 75u));
+    expect_under_the_bound(run_engine(angled_jet_24(), 0.0002f, 0.035, 24, 0.02f, 25u), 7u);
 }
 
 TEST(AirflowMomentumAccount, ADiscDrawingItsAirInThroughASideFaceStaysBounded) {
-    // A downward disc whose edge is under a cell from the x- face: the side face is the nearest source of the air it entrains.
-    expect_bounded(run_engine({Jet{.axis = 1, .layer = 17, .ca = 7.0f, .cb = 12.0f, .radius = 0.127f, .thrust = -16.073f}}, 0.0002f, 0.09, 24, 0.02f, 75u));
+    expect_under_the_bound(run_engine(side_disc_24(), 0.0002f, 0.02, 24, 0.02f, 25u), 4u);
+}
+
+// Opt-in (SPADE_MOMENTUM_ACCOUNT=1): the same two cases to 450 steps (0.09 s), the suite's tests before they were shortened: the long run's bar.
+TEST(AirflowMomentumAccount, TheTwoBackflowCasesStayBoundedOverFourHundredFiftySteps) {
+    if (std::getenv("SPADE_MOMENTUM_ACCOUNT") == nullptr) GTEST_SKIP() << "opt-in: SPADE_MOMENTUM_ACCOUNT=1 (CPU, about 30 s each in debug)";
+    expect_bounded(run_engine(angled_jet_24(), 0.0002f, 0.09, 24, 0.02f, 75u));
+    expect_bounded(run_engine(side_disc_24(), 0.0002f, 0.09, 24, 0.02f, 75u));
+}
+
+// Opt-in (SPADE_MOMENTUM_ACCOUNT=1): the light form's bar can fail. The rule the two tests above exist to catch, copying the neighbour's face and taking the
+// inflow (Outlets::copy_only), goes over 40 m/s inside the light form's own run lengths (angled jet 175 steps, side disc 100), while the engine's rule, outlet
+// faces untouched, stays under it in the same stages code: the shortened run still tells the two apart.
+TEST(AirflowMomentumAccount, TheLightFormCatchesTheNeighbourCopyRule) {
+    if (std::getenv("SPADE_MOMENTUM_ACCOUNT") == nullptr) GTEST_SKIP() << "opt-in: SPADE_MOMENTUM_ACCOUNT=1 (CPU, minutes)";
+    const Stages copy{Outlets::copy_only, true, 0.17f, 1.5e-5f};
+    const Stages engine{Outlets::untouched, true, 0.17f, 1.5e-5f};
+    const auto highest = [](const Engine& e) { return e.peaks.empty() ? 0.0f : *std::max_element(e.peaks.begin(), e.peaks.end()); };
+    const Engine copy_angled = run_engine(angled_jet_24(), 0.0002f, 0.035, 24, 0.02f, 25u, &copy);
+    const Engine copy_side = run_engine(side_disc_24(), 0.0002f, 0.02, 24, 0.02f, 25u, &copy);
+    const Engine engine_angled = run_engine(angled_jet_24(), 0.0002f, 0.035, 24, 0.02f, 25u, &engine);
+    const Engine engine_side = run_engine(side_disc_24(), 0.0002f, 0.02, 24, 0.02f, 25u, &engine);
+    EXPECT_GT(highest(copy_angled), 40.0f) << "angled jet, the neighbour-copy rule";
+    EXPECT_GT(highest(copy_side), 40.0f) << "side disc, the neighbour-copy rule";
+    EXPECT_LT(highest(engine_angled), 40.0f) << "angled jet, the engine's rule";
+    EXPECT_LT(highest(engine_side), 40.0f) << "side disc, the engine's rule";
 }
 
 // Opt-in (SPADE_MOMENTUM_ACCOUNT=1): the two backflow cases and the 32^3 momentum account under each outlet rule, to choose the fix's rule.
