@@ -15,11 +15,12 @@
 //   damped      Fr(c) = max(1 - r, F0) * x5 + F0 * (1 - x5)                       (the sky reflection's: a rough surface has no rim; per channel)
 //   D (GGX)     D(N.H) = alpha^2 / (pi * ((1 - (N.H)^2) + (N.H)^2 alpha^2)^2)     (= alpha^2 / (pi ((N.H)^2 (alpha^2 - 1) + 1)^2) without the cancellation at the peak; normalised: the
 //                                                                                   integral of D (N.H) over the hemisphere is 1)
-//   V (visib.)  V(L.H) = 1 / (4 * max((L.H)^2, 0.8))                              (Kelemen's 1 / (4 (L.H)^2), floored so it never exceeds 0.3125; see kPbrVisibilityFloorLh2 for why)
+//   V (visib.)  V = 0.5 / (N.L sqrt((N.V)^2 (1 - alpha^2) + alpha^2) + N.V sqrt((N.L)^2 (1 - alpha^2) + alpha^2))
+//                                                                                 (height-correlated Smith GGX, Heitz 2014, the form Filament ships; no tuned constant; 1/4 at N.L = N.V = 1)
 //
 //   diffuse        = base * (1 - m) * (sun_color * sun_intensity * N.L + ambient_color)          (exactly shade_vertex_color's for m = 0)
 //   diffuse_sun    = base * (1 - m) *  sun_color * sun_intensity * N.L
-//   specular_sun   = sun_color * sun_intensity * pi * D(N.H) * V(L.H) * F(L.H) * N.L             when N.L > 0 and N.V > 0, else 0
+//   specular_sun   = sun_color * sun_intensity * pi * D(N.H) * V(N.L, N.V) * F(L.H) * N.L        when N.L > 0 and N.V > 0, else 0
 //                    (pi because this engine's Lambert has no 1 / pi: radiance = albedo * sun * N.L, so a lobe whose BRDF integrates to F must carry the pi to sit on the same scale)
 //   reflection     = ( sky(R) * (1 - r^2) + ambient_color * r^2 ) * Fr(N.V),     R = 2 (N.V) N - V,  sky() = sky_gradient_color(lighting, R)
 //   combined       = diffuse + specular_sun + reflection;     sun = diffuse_sun + specular_sun       (a shadow removes `sun` and nothing else: the ambient diffuse and the reflection stay)
@@ -42,9 +43,6 @@ struct PbrParams {
 };
 
 inline constexpr float kPbrDielectricF0 = 0.04f;
-// Kelemen's visibility 1 / (4 L.H^2) has L.H^2 floored here, so the visibility never exceeds 1 / (4 x 0.8) = 0.3125: with 1/2 (a right angle between the sun and the eye) a white metal seen at a grazing
-// angle reflected 1.35 of the light it receives at roughness 1 (a numeric sum, in the test); with 0.8 it never reflects more than 0.969, at any eye angle.
-inline constexpr float kPbrVisibilityFloorLh2 = 0.8f;
 inline constexpr float kPbrPi = 3.14159265f;
 
 // What one pixel's shading is made of; the parts a shadow touches are kept apart (a shadow removes diffuse_sun and specular_sun, never the rest).
@@ -59,14 +57,23 @@ struct PbrShaded {
 
 [[nodiscard]] inline float pbr_alpha(float roughness) { return roughness * roughness; }
 
-[[nodiscard]] inline float pbr_ggx_d(float n_dot_h, float alpha) {
+// D from the half-vector's two parts: sin2_h = 1 - (N.H)^2 (the squared length of H's part along the surface) and cos2_h = (N.H)^2. Taking sin2_h from the tangential part of H, not from 1 - nh * nh, keeps the
+// peak accurate at the roughness floor: there the lobe is 0.0016 rad wide, and a float N.H near 1 carries about 5% error in 1 - nh * nh.
+[[nodiscard]] inline float pbr_ggx_d_parts(float sin2_h, float cos2_h, float alpha) {
     const float alpha2 = alpha * alpha;
-    const float nh2 = n_dot_h * n_dot_h;
-    const float d = (1.0f - nh2) + nh2 * alpha2;  // (N.H)^2 (alpha^2 - 1) + 1 without the cancellation at the peak
+    const float d = sin2_h + cos2_h * alpha2;  // (N.H)^2 (alpha^2 - 1) + 1 without the cancellation at the peak
     return alpha2 / (kPbrPi * d * d);
 }
 
-[[nodiscard]] inline float pbr_visibility(float l_dot_h) { return 1.0f / (4.0f * std::max(l_dot_h * l_dot_h, kPbrVisibilityFloorLh2)); }
+[[nodiscard]] inline float pbr_ggx_d(float n_dot_h, float alpha) { return pbr_ggx_d_parts(1.0f - n_dot_h * n_dot_h, n_dot_h * n_dot_h, alpha); }
+
+// Height-correlated Smith GGX visibility (Heitz 2014): needs N.L > 0 and N.V > 0 (alpha >= 0.0016, so the denominator is never 0).
+[[nodiscard]] inline float pbr_visibility(float n_dot_l, float n_dot_v, float alpha) {
+    const float alpha2 = alpha * alpha;
+    const float ggx_v = n_dot_l * std::sqrt(n_dot_v * n_dot_v * (1.0f - alpha2) + alpha2);
+    const float ggx_l = n_dot_v * std::sqrt(n_dot_l * n_dot_l * (1.0f - alpha2) + alpha2);
+    return 0.5f / (ggx_v + ggx_l);
+}
 
 [[nodiscard]] inline glm::vec3 pbr_f0(const glm::vec3& base, float metallic) { return base * metallic + glm::vec3(kPbrDielectricF0) * (1.0f - metallic); }
 
@@ -107,8 +114,10 @@ namespace pbr_detail {
         if (length2 > 0.0f) {
             const glm::vec3 h = sum * (1.0f / std::sqrt(length2));
             const float n_dot_h = std::max(glm::dot(normal, h), 0.0f);
+            const glm::vec3 h_along = h - normal * glm::dot(normal, h);  // H's part along the surface: |h_along|^2 = 1 - (N.H)^2 without the cancellation
             const float l_dot_h = std::max(glm::dot(l, h), 0.0f);
-            const float lobe = kPbrPi * pbr_ggx_d(n_dot_h, pbr_alpha(params.roughness)) * pbr_visibility(l_dot_h) * n_dot_l;
+            const float alpha = pbr_alpha(params.roughness);
+            const float lobe = kPbrPi * pbr_ggx_d_parts(glm::dot(h_along, h_along), n_dot_h * n_dot_h, alpha) * pbr_visibility(n_dot_l, n_dot_v, alpha) * n_dot_l;
             out.specular_sun = lighting.sun_color * (lighting.sun_intensity * lobe) * pbr_fresnel_schlick(f0, l_dot_h);
         }
     }
