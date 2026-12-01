@@ -1,16 +1,20 @@
-// camera_follow.cpp -- the bound camera and the smoothed chase (see camera_follow.hpp). + - * / and sqrt only (SR-14): the heading's turn needs an angle, so a small double atan2 and
-// sin / cos are built here from sqrt, a half-angle reduction and a short series (they are accurate to about 1e-16, which the per-step "at most alpha x the angle" bar needs).
+// camera_follow.cpp -- the bound camera and the smoothed chase (see camera_follow.hpp). + - * / and sqrt only (SR-14): the heading's turn needs an angle, so it uses Core's own
+// arithmetic-only kernels, spade::math::atan2_arith and sincos_deg_arith (core/detail/math_ops_f64.hpp). sincos_deg_arith takes DEGREES: the radian step angle is turned by one multiply
+// (180 / pi), a relative error of 1e-16, far inside the bar's "at most alpha x the angle + 1e-9".
 
 #include "render/camera_follow.hpp"
 
 #include <cmath>
 #include <string>
 
+#include "core/detail/math_ops_f64.hpp"
+
 namespace spade::render {
 
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegPerRad = 180.0 / kPi;
 
 [[nodiscard]] Error refusal(const std::string& what) { return Error{Code::invalid_argument, what}; }
 
@@ -24,53 +28,6 @@ constexpr double kPi = 3.14159265358979323846;
     const double n2 = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
     if (!finite(n2) || !(n2 > 0.0)) return "must not be the zero quaternion";
     return {};
-}
-
-// atan(x) for any finite x: |x| above 1 turns to pi/2 - atan(1/|x|); then two half-angle steps x / (1 + sqrt(1 + x^2)) leave |x| <= 0.2 for a series.
-[[nodiscard]] double atan_d(double x) {
-    const double ax = x < 0.0 ? -x : x;
-    const bool inv = ax > 1.0;
-    double t = inv ? 1.0 / ax : ax;
-    t = t / (1.0 + std::sqrt(1.0 + t * t));
-    t = t / (1.0 + std::sqrt(1.0 + t * t));
-    const double t2 = t * t;
-    double term = t, sum = t;
-    for (int n = 1; n <= 14; ++n) {
-        term *= -t2;
-        sum += term / static_cast<double>(2 * n + 1);
-    }
-    double r = 4.0 * sum;
-    if (inv) r = 0.5 * kPi - r;
-    return x < 0.0 ? -r : r;
-}
-
-// atan2(y, x), in (-pi, pi].
-[[nodiscard]] double atan2_d(double y, double x) {
-    if (x > 0.0) return atan_d(y / x);
-    if (x < 0.0) return y >= 0.0 ? atan_d(y / x) + kPi : atan_d(y / x) - kPi;
-    if (y > 0.0) return 0.5 * kPi;
-    if (y < 0.0) return -0.5 * kPi;
-    return 0.0;
-}
-
-// sin and cos of a in [-pi, pi]: the series for a / 4 (|a / 4| < 0.8), then the double-angle formulas twice.
-void sincos_d(double a, double& s_out, double& c_out) {
-    const double q = a * 0.25;
-    const double q2 = q * q;
-    double s = q, c = 1.0, ts = q, tc = 1.0;
-    for (int n = 1; n <= 12; ++n) {
-        tc *= -q2 / static_cast<double>((2 * n - 1) * (2 * n));
-        ts *= -q2 / static_cast<double>((2 * n) * (2 * n + 1));
-        c += tc;
-        s += ts;
-    }
-    for (int i = 0; i < 2; ++i) {  // sin 2a = 2 s c, cos 2a = c^2 - s^2
-        const double s2 = 2.0 * s * c, c2 = c * c - s * s;
-        s = s2;
-        c = c2;
-    }
-    s_out = s;
-    c_out = c;
 }
 
 // The horizontal part of v, normalised; false when it is (all but) zero.
@@ -166,11 +123,11 @@ Result<ChaseState> chase_step(const ChaseState& prev, const FollowBody& body, do
             if (dot < 0.0 && std::abs(cross_y) <= 1e-12) {
                 angle = -kPi;  // an exact reversal: through the right-hand side of the old heading
             } else {
-                angle = atan2_d(-cross_y, dot);
+                angle = spade::math::atan2_arith(-cross_y, dot);
             }
             const double phi = alpha_h * angle;
             double s, c;
-            sincos_d(phi, s, c);
+            spade::math::sincos_deg_arith(phi * kDegPerRad, s, c);
             const double x = from.x * c + from.z * s, z = -from.x * s + from.z * c;  // Ry(phi): +x -> (cos, -sin)
             const double len = std::sqrt(x * x + z * z);
             next.heading = glm::dvec3(x / len, 0.0, z / len);

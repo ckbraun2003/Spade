@@ -3,7 +3,7 @@
 // camera_follow.hpp -- the bound camera and the smoothed chase (BLD-405, the scene builder's Follow camera; docs/design/rendering/plans/2026-12-01-bound-camera-chase.md).
 //
 // Pure functions that make a render::Camera from a body's pose. They draw nothing and keep nothing: the host passes the body's state each frame and calls render() or the GL
-// draw() with the camera it gets back. + - * / and sqrt only (a small double atan2 / sin / cos is built from them below), so the same inputs give the same bits on every build (SR-14).
+// draw() with the camera it gets back. + - * / and sqrt only (the heading's angle maths is Core's atan2_arith and sincos_deg_arith), so the same inputs give the same bits on every build (SR-14).
 //
 // FRAMES. World: y up. BODY: the DESIGN frame (+X forward, +Y up, +Z right; library_compile.cpp:47), NOT the engine's principal-inertia frame: FollowBody::orientation is the design-frame
 // attitude, the offset is in design axes, and the chase's first-frame forward is design +X (a host gets it from Simulation::vehicle_state(ref): FrameState pos / orient / vel are the vehicle's DESIGN origin, design-to-world attitude and world velocity; call sync_resident() first on a device-resident world). CAMERA: the render::Camera's, looking along its local -z, +x right, +y
