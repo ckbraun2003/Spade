@@ -366,7 +366,7 @@ TEST(ProjectFile, WindowsNamesAndCharactersAreRefusedPerSegment) {
         p.libraries[1].path = bad;
         EXPECT_TRUE(refused(p, "project.libraries[1].path")) << "'" << bad << "'";
     }
-    for (const char* bad : {"scenes/con.scene.yaml", "scenes/NUL.scene.yaml", "scenes/nul/lap.scene.yaml", "scenes/lap .scene.yaml", "scenes/a*b.scene.yaml", "scenes/a?b.scene.yaml",
+    for (const char* bad : {"scenes/con.scene.yaml", "scenes/NUL.scene.yaml", "scenes/nul/lap.scene.yaml", "scenes/ lap.scene.yaml", "scenes/a*b.scene.yaml", "scenes/a?b.scene.yaml",
                             "scenes/a\"b.scene.yaml", "scenes/a<b.scene.yaml", "scenes/a>b.scene.yaml", "scenes/a|b.scene.yaml", "scenes/a\tb.scene.yaml", "scenes/x./lap.scene.yaml"}) {
         ProjectFile p = race_day();
         p.scenes[1] = bad;

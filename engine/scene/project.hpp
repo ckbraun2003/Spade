@@ -18,7 +18,9 @@
 //   add_library           another library copied to library/<its name>/ (or <rename_to>: the COPY's library.yaml `name:` is rewritten, never the
 //                         source's) and appended to the file with its origin (the source's own name and version; the hash of the copy right after the
 //                         copy and the rename). Refused, with the project file and folders exactly as they were, when the name is taken (the message
-//                         names both folders) or when the project's libraries no longer open together with it.
+//                         names both folders) or when the project's libraries no longer open together with it. A library whose group files name its own root
+//                         (a group member "<root>:object.x") is not renamed: the reference would no longer resolve, so the rename is refused, naming the
+//                         entry and the reference (added under its own name it is fine). Rewriting those references can come if a user needs it.
 //
 // `after_write` is the fault seam: called with each file the operation writes, after it is written and before it is verified (index 0..count-1 for a
 // library's files, index == count for the project file), it may damage the file (corrupt, truncate) or return an error (a failed write). Empty in normal

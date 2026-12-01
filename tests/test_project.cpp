@@ -702,7 +702,7 @@ TEST(Project, NoLibraryIsNamedAfterADevice) {
     ASSERT_TRUE(sc::create_project(project, "race_day", fixture_root("default")).has_value());
     const std::map<std::string, std::string> before = listing(temp.path());
     for (const char* bad : {"nul", "con", "com1", "lpt1", "aux", "prn"}) {
-        const auto added = sc::add_library(project / "race_day.spade-project.yaml", fixture_root("groups"), bad);
+        const auto added = sc::add_library(project / "race_day.spade-project.yaml", fixture_root("quad"), bad);
         ASSERT_FALSE(added.has_value()) << bad;
         EXPECT_TRUE(contains(added.error().context, bad)) << added.error().context;
         EXPECT_EQ(listing(temp.path()), before) << bad;

@@ -38,22 +38,29 @@ constexpr std::string_view kSceneSuffix = ".scene.yaml";
     return text;
 }
 
+// CON, PRN, AUX, NUL, COM1-9 and LPT1-9, in any case, with or without an extension after a dot: a Windows device, not a file.
+[[nodiscard]] bool is_device_name(const std::string& name) {
+    std::string stem = name.substr(0, name.find('.'));
+    std::transform(stem.begin(), stem.end(), stem.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    const bool numbered = stem.size() == 4 && (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0) && stem[3] >= '1' && stem[3] <= '9';
+    return stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || numbered;
+}
+
+[[nodiscard]] bool has_control(const std::string& text) {
+    return std::any_of(text.begin(), text.end(), [](unsigned char c) { return c < 0x20 || c == 0x7f; });
+}
+
 // The name is the file's stem (<name>.spade-project.yaml): nothing a file name cannot hold, no edge space, no trailing dot.
 [[nodiscard]] Result<void> check_project_name(const std::string& name, const std::string& path) {
     if (name.empty()) return std::unexpected(invalid(path + " must not be empty"));
+    if (has_control(name)) return std::unexpected(invalid(path + " must not hold a control character"));
     if (name.find_first_of("/\\:*?\"<>|") != std::string::npos) {
         return std::unexpected(invalid(path + " '" + name + "' is the file's stem and must not contain any of  / \\ : * ? \" < > |"));
     }
     if (name.front() == ' ' || name.back() == ' ' || name.back() == '.') {
         return std::unexpected(invalid(path + " '" + name + "' must not start or end with a space or end with a dot"));
     }
-    // A Windows device name is reserved with or without an extension: CON, PRN, AUX, NUL, COM1-9, LPT1-9.
-    std::string stem = name.substr(0, name.find('.'));
-    std::transform(stem.begin(), stem.end(), stem.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    const bool numbered = stem.size() == 4 && (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0) && stem[3] >= '1' && stem[3] <= '9';
-    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || numbered) {
-        return std::unexpected(invalid(path + " '" + name + "' is a Windows device name, which cannot be a file's name"));
-    }
+    if (is_device_name(name)) return std::unexpected(invalid(path + " '" + name + "' is a Windows device name, which cannot be a file's name"));
     return {};
 }
 
@@ -75,6 +82,7 @@ constexpr std::string_view kSceneSuffix = ".scene.yaml";
     const bool ok = !name.empty() && name.front() >= 'a' && name.front() <= 'z' &&
                     std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
     if (!ok) return std::unexpected(invalid(path + " '" + name + "' must be a library root's name: [a-z][a-z0-9_]*"));
+    if (is_device_name(name)) return std::unexpected(invalid(path + " '" + name + "' is a Windows device name (the library's folder would be a device, not a folder)"));
     return {};
 }
 
@@ -92,6 +100,12 @@ constexpr std::string_view kSceneSuffix = ".scene.yaml";
         const std::string segment = value.substr(begin, end - begin);
         if (segment.empty()) return std::unexpected(invalid(shown + " must not hold an empty segment or end with '/'"));
         if (segment == "." || segment == "..") return std::unexpected(invalid(shown + " must not hold a '.' or '..' segment"));
+        if (has_control(segment)) return std::unexpected(invalid(shown + " must not hold a control character"));
+        if (segment.find_first_of("*?\"<>|") != std::string::npos) return std::unexpected(invalid(shown + " must not hold any of  * ? \" < > |  (not a file name on every system)"));
+        if (segment.front() == ' ' || segment.back() == ' ' || segment.back() == '.') {
+            return std::unexpected(invalid(shown + " must not hold a segment that starts or ends with a space or ends with a dot"));
+        }
+        if (is_device_name(segment)) return std::unexpected(invalid(shown + " holds the segment '" + segment + "', a Windows device name"));
         begin = end + 1;
     }
     return {};

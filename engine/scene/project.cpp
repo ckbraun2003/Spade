@@ -1,17 +1,21 @@
 #include "scene/project.hpp"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <regex>
+#include <span>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 #include <yaml-cpp/yaml.h>
 
+#include "scene/group_file.hpp"
+#include "scene/library_query.hpp"
 #include "world/sha256.hpp"
 
 namespace spade::scene {
@@ -40,21 +44,6 @@ namespace fs = std::filesystem;
     out.flush();
     if (!out) return std::unexpected(refuse(op, Code::io_error, "failed writing " + shown(path)));
     return {};
-}
-
-[[nodiscard]] bool is_text_file(const fs::path& path) {
-    const std::string ext = path.extension().string();
-    return ext == ".yaml" || ext == ".yml" || ext == ".json" || ext == ".md" || ext == ".txt";
-}
-
-[[nodiscard]] std::string fold_crlf(const std::string& bytes) {
-    std::string out;
-    out.reserve(bytes.size());
-    for (std::size_t i = 0; i < bytes.size(); ++i) {
-        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
-        out.push_back(bytes[i]);
-    }
-    return out;
 }
 
 // The regular files under `folder`: path relative to it (forward slashes) in ascending byte order.
@@ -138,9 +127,16 @@ void clear_folder(const fs::path& folder, bool remove_folder) {
     const bool dest_existed = fs::exists(dest, ec);
     Result<std::vector<std::string>> files = file_list(op, source);
     if (!files) return std::unexpected(files.error());
+    // The highest folder this call will have to make (the destination's missing parents too): what a failure removes.
+    fs::path made_top = dest;
+    for (fs::path p = dest; !p.empty() && !fs::exists(p, ec); p = p.parent_path()) made_top = p;
 
     const auto fail = [&](Code code, const std::string& message) -> Result<LibraryCopy> {
-        clear_folder(dest, !dest_existed);
+        if (dest_existed) {
+            clear_folder(dest, false);
+        } else {
+            clear_folder(made_top, true);
+        }
         return std::unexpected(refuse(op, code, message));
     };
     fs::create_directories(dest, ec);
@@ -207,7 +203,7 @@ Result<std::string> library_folder_hash(const fs::path& folder) {
     for (const std::string& rel : *files) {
         Result<std::string> bytes = read_file(op, folder / rel);
         if (!bytes) return std::unexpected(bytes.error());
-        const std::string content = is_text_file(fs::path(rel)) ? fold_crlf(*bytes) : *bytes;
+        const std::string content = is_text_file(rel) ? fold_crlf(*bytes) : *bytes;
         manifest += rel + "\t" + sha256_hex(content) + "\n";
     }
     return "sha256:" + sha256_hex(manifest);
@@ -322,6 +318,28 @@ Result<ProjectFile> add_library(const fs::path& project_file, const fs::path& so
     Result<LibraryCopy> copy = copy_impl(op, source_library, dest, after_write, false);
     if (!copy) return fail(copy.error().code, copy.error().context);
     if (target != header->name) {
+        // A group file that names its own root (<root>:object.x) would no longer resolve under another name (spec 2.4: the libraries must open together).
+        // Rewriting those references can come later if a user needs it; for now the rename is refused, naming the entry and the reference.
+        const LibraryResult<LibrarySet> alone = open_libraries(std::span<const LibraryRootSpec>(std::array<LibraryRootSpec, 1>{LibraryRootSpec{header->name, fs::absolute(source_library), false}}));
+        Result<std::vector<std::string>> copied_files = file_list(op, dest);
+        if (!copied_files) return fail(copied_files.error().code, copied_files.error().context);
+        for (const std::string& rel : *copied_files) {
+            if (rel.size() < 11 || rel.compare(rel.size() - 11, 11, ".group.yaml") != 0) continue;
+            const Result<GroupFile> group = load_group_file(dest / rel);
+            if (!group) continue;
+            for (const GroupMember& member : group->members) {
+                if (member.object.rfind(header->name + ":", 0) != 0) continue;
+                std::string entry = "(" + rel + ")";
+                if (alone) {
+                    for (const SetEntry& e : alone->entries) {
+                        if (e.rel_file == rel) entry = "'" + e.id + "' (" + rel + ")";
+                    }
+                }
+                return fail(Code::invalid_argument, std::string(op) + ": the library '" + header->name + "' names its own root: the entry " + entry + " holds the reference '" +
+                                                       member.object + "' (member '" + member.name + "'), which would not resolve under the name '" + target +
+                                                       "'; a library that names its own root is added under its own name");
+            }
+        }
         const fs::path index = dest / "library.yaml";
         Result<std::string> text = read_file(op, index);
         if (!text) return fail(text.error().code, text.error().context);
@@ -332,7 +350,9 @@ Result<ProjectFile> add_library(const fs::path& project_file, const fs::path& so
         if (Result<void> w = write_file(op, index, replaced); !w) return fail(w.error().code, w.error().context);
     }
     // the libraries must open together
-    next.libraries.back().origin->hash = *library_folder_hash(dest);
+    Result<std::string> copy_hash = library_folder_hash(dest);
+    if (!copy_hash) return fail(copy_hash.error().code, copy_hash.error().context);
+    next.libraries.back().origin->hash = *copy_hash;
     Result<std::vector<LibraryRootSpec>> roots = project_library_roots(file_path, next);
     if (!roots) return fail(roots.error().code, std::string(op) + ": " + roots.error().context);
     const LibraryResult<LibrarySet> set = open_libraries(*roots);
