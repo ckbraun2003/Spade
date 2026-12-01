@@ -88,11 +88,14 @@ TEST(ViewDecor, WP1ProjectToViewIsTheExactInverseOfPickAtsRay) {
         const rd::Camera cam = camera_with(glm::vec3(static_cast<float>(rng.next() * 20.0 - 10.0), static_cast<float>(rng.next() * 20.0), static_cast<float>(rng.next() * 20.0 - 10.0)), rng.rotation(), fov);
         const double x = 0.5 + rng.next() * (w - 1.0), y = 0.5 + rng.next() * (h - 1.0);
         const DocRay ray = doc_ray(cam, w, h, x, y);
+        // the point is a FLOAT: its rounding (about 1e-6 m a long way from the origin) is the input's own error, and it is seen as 1 / t of an angle, so the near point gets a wider band: 1e-3 px at 10 m, 3e-3 at 100 m (the ray's own
+        // double error grows with t), 1e-3 * 5 / t (0.025 at 0.2 m) near the camera
+        const auto tol_at = [](double t) { return 1e-3f * (t > 50.0 ? 3.0f : (t < 5.0 ? static_cast<float>(5.0 / t) : 1.0f)); };
         for (const double t : {2.0 * cam.near_plane, 10.0, 100.0}) {
             const glm::dvec3 p = ray.origin + ray.dir * t;
             const auto got = project(cam, glm::vec3(p), w, h);
             ASSERT_TRUE(got.has_value()) << "pixel " << i << " t " << t;
-            EXPECT_TRUE(near_px(*got, glm::vec2(static_cast<float>(x), static_cast<float>(y)), 1e-3f * (t > 50.0 ? 3.0f : 1.0f))) << "pixel (" << x << ", " << y << ") t " << t << " came back (" << got->x << ", " << got->y << ")";
+            EXPECT_TRUE(near_px(*got, glm::vec2(static_cast<float>(x), static_cast<float>(y)), tol_at(t))) << "pixel (" << x << ", " << y << ") t " << t << " came back (" << got->x << ", " << got->y << ")";
         }
     }
     // through pick_at's own ground hit
@@ -126,6 +129,38 @@ TEST(ViewDecor, WP1ProjectToViewIsTheExactInverseOfPickAtsRay) {
     const auto first = project(ident, glm::vec3(-0.99f, 0.99f, -1.0f), 100, 100);
     ASSERT_TRUE(first.has_value());
     EXPECT_TRUE(near_px(*first, glm::vec2(0.5f, 0.5f), 1e-3f)) << "the first pixel's centre is (0.5, 0.5)";
+}
+
+// WP1b (the lead's ruling: pick_at's pixel convention is the only one in Spade). The round trip the other way: a point p on the ground, project_to_view to a pixel, pick_at at that pixel: the hit is p (to 1 mm over 50 m of
+// view), 40 seeded points over two cameras and two view sizes. A -0.5 px slip in either would put the hit about 3 mm to 4 cm off the point at these distances, so the 1e-3 m band tells the conventions apart.
+TEST(ViewDecor, WP1bPickAtAtTheProjectedPixelHitsThePoint) {
+    rd::RenderScene scene;
+    scene.materials.resize(1);
+    rd::GroundPlane g;
+    g.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+    scene.ground_planes.push_back(g);
+    scene.has_ground = true;
+    const auto rays = rd::RayScene::build(scene);
+    ASSERT_TRUE(rays.has_value());
+    Lcg rng{20261202u};
+    const std::array<rd::Camera, 2> cams = {camera_with(glm::vec3(0.0f, 30.0f, 0.0f), glm::angleAxis(0.2f, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(-1.2f, glm::vec3(1.0f, 0.0f, 0.0f)), 60.0f),
+                                             camera_with(glm::vec3(3.0f, 8.0f, -2.0f), glm::angleAxis(-0.5f, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(-0.7f, glm::vec3(1.0f, 0.0f, 0.0f)), 75.0f)};
+    const std::array<std::pair<uint32_t, uint32_t>, 2> sizes = {{{640, 360}, {301, 517}}};
+    size_t checked = 0;
+    for (size_t k = 0; k < cams.size(); ++k) {
+        const auto [w, h] = sizes[k];
+        for (int i = 0; i < 400 && checked < 20u * (k + 1u); ++i) {
+            const glm::vec3 p(static_cast<float>(rng.next() * 60.0 - 30.0), 0.0f, static_cast<float>(rng.next() * 60.0 - 30.0));
+            const auto px = project(cams[k], p, w, h);
+            if (!px.has_value() || px->x < 0.5f || px->y < 0.5f || px->x > static_cast<float>(w) - 0.5f || px->y > static_cast<float>(h) - 0.5f) continue;
+            const auto hit = rd::pick_at(*rays, cams[k], w, h, static_cast<double>(px->x), static_cast<double>(px->y), 0xFFFFFFFFu);
+            ASSERT_TRUE(hit.has_value());
+            ASSERT_EQ(hit->kind, rd::RayHitKind::ground);
+            EXPECT_LT(glm::length(glm::dvec3(hit->point) - glm::dvec3(p)), 1e-3) << "camera " << k << " point (" << p.x << ", " << p.z << ") hit (" << hit->point.x << ", " << hit->point.z << ")";
+            ++checked;
+        }
+    }
+    EXPECT_EQ(checked, 40u) << "40 on-screen points found";
 }
 
 // WP2 (behind and on the camera plane is none; in front is a pixel). The depth must be above 0 (strictly): a point at depth below 0, exactly 0 and the camera's own position give none; 1e-3 and 1e-6 in front give
@@ -490,7 +525,7 @@ TEST(ViewDecor, WB3bTheGuardBandCutsDropsAndLeavesInsideLinesBitForBit) {
 // WB4 (same inputs, same bytes). Fifty seeded (camera, box) cases: FNV-1a over the float bits of every line (a, b, axis) is the literal below, recorded when the GREEN landed (reviewed by Test/Docs), the same twice in
 // one process; the three hand cases of WB1 to WB3 are also plain numbers, so this hash is not the only pin.
 TEST(ViewDecor, WB4FiftySeededCasesHashToThePinnedLiteral) {
-    constexpr uint64_t kExpected = 0;  // RED: the GREEN records the real value
+    constexpr uint64_t kExpected = 3805686394145166984ull;  // recorded at GREEN, for the Test/Docs review
     const auto run = []() {
         Lcg rng{20261201u};
         uint64_t h = 1469598103934665603ull;

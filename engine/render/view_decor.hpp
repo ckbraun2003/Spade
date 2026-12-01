@@ -24,8 +24,13 @@ struct DecorLine {
 };
 
 // Where the world point `p` falls in a `width` x `height` view of `camera`, in CONTINUOUS pixels (the left edge of the first pixel is 0, as pick_at takes them: project_to_view then pick_at's ray through
-// the result passes through `p`); none when `p` is at or behind the camera plane. A zero view size is refused by name.
+// the result passes through `p`; NO -0.5: the editor gizmo's own `project` subtracts 0.5 and so sits half a pixel from pick_at, until it moves onto this one); none when `p` is at or behind the camera plane (depth <= 0). It does
+// NOT clip to the near plane (the selection box does). A zero view size, a non-finite point and an invalid camera are refused by name ("project_to_view <field>: ...").
 [[nodiscard]] Result<std::optional<glm::vec2>> project_to_view(const Camera& camera, const glm::vec3& p, uint32_t width, uint32_t height);
+
+// The label's offsets, in pixels at ui_scale 1 (both scale by ui_scale): past an arm's tip along the arm, and from the anchor for an axis that has collapsed to a point (an arm of half a pixel or less).
+inline constexpr float kCompassLabelGap = 10.0f;
+inline constexpr glm::vec2 kCompassDotLabelOffset{8.0f, -8.0f};
 
 struct CompassStyle {
     float margin_px = 48.0f;  // the anchor's distance in from the view's left and bottom edges
@@ -49,9 +54,12 @@ struct ViewBox {
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};
 };
 
-// The box's 12 edges, projected, in a fixed order (the four edges along local x, then y, then z, each by the corner signs, low to high), each CUT at the camera's near plane where it crosses it (an edge wholly in
-// front of the near plane is kept, wholly behind it is dropped), `axis` 3. The host clips to its view. A half extent that is not finite and above 0, a non-finite centre, a zero orientation and a zero view size are
-// refused by name ("selection_box <field>: ...").
+// COORDINATES ARE BOUNDED: every returned coordinate lies inside the GUARD BAND [-8 W, 9 W] x [-8 H, 9 H] (8 view sizes past each edge), so a corner 1e-3 m past the near plane never reaches 1e5 px (ImGui's draw list loses precision in
+// the millions). A line is cut to the band where it crosses it (collinear with the uncut line, the cut end exactly on the band), dropped when wholly outside on one side, and returned bit for bit as the projection of its corners
+// when already inside. The host clips to its own view from there.
+// The box's 12 edges, projected, in a fixed order (the four edges along local x, then y, then z: corner i to corner i | bit, with corner bits x = 1, y = 2, z = 4 and a clear bit meaning the low sign), each CUT at the camera's near plane (depth >= near is kept, inclusive)
+// where it crosses it, and wholly behind it dropped, `axis` 3. The host clips to its view. A half extent that is not finite and above 0, a non-finite centre, a zero orientation and a zero view size are
+// refused by name ("selection_box_lines <field>: ..."; the editor pads a flat selection to a small named minimum half before it calls).
 [[nodiscard]] Result<std::vector<DecorLine>> selection_box_lines(const Camera& camera, uint32_t width, uint32_t height, const ViewBox& box);
 
 }  // namespace spade::render
