@@ -4,6 +4,7 @@
 //   FormatDoc.EveryExampleLoadsValidatesAndResavesByteEqual   each file in docs/format/examples/ is read by its kind's reader, which validates it, and written back by
 //                                                             the kind's writer to the same bytes (CRLF read as LF): the doc's examples are the canonical text
 //   FormatDoc.TheSceneExampleSitsBesideItsWorldAndLoadsWithIt   load_scene_file() reads the world the scene example names and checks its hash
+//   FormatDoc.TheProjectExampleLoadsByItsFileName               the project example is read by load_project_file, which holds the file name to the project name
 //   FormatDoc.TheVersionTableMatchesTheConstants              the doc's version table names each k*Version constant with its value, and no constant it does not know
 //   FormatDoc.EveryExampleIsNamedInTheDoc                     each example file is referenced by the doc, and the folder holds nothing else
 // ---------------------------------------------------------------------------
@@ -29,6 +30,7 @@
 #include "scene/model_file.hpp"
 #include "scene/object_file.hpp"
 #include "scene/part_file.hpp"
+#include "scene/project_file.hpp"
 #include "scene/scene_file.hpp"
 #include "world/mesh_file.hpp"
 #include "world/world_file.hpp"
@@ -88,6 +90,11 @@ std::vector<Example> examples() {
              if (!v) return std::unexpected(v.error());
              return sc::group_to_yaml(*v);
          }},
+        {"bounce_lane.spade-project.yaml", [](const std::string& t) -> spade::Result<std::string> {
+             auto v = sc::project_from_yaml(t);
+             if (!v) return std::unexpected(v.error());
+             return sc::project_to_yaml(*v);
+         }},
         {"index.yaml", [](const std::string& t) -> spade::Result<std::string> {
              auto v = sc::library_from_yaml(t);
              if (!v) return std::unexpected(v.error());
@@ -113,6 +120,13 @@ TEST(FormatDoc, TheSceneExampleSitsBesideItsWorldAndLoadsWithIt) {
     // load_scene_file reads the world the scene names and checks its hash, so a drifted world example would fail here, not in a reader's hands
     const auto scene = sc::load_scene_file(format_dir() / "examples" / "bounce_lane.scene.yaml");
     ASSERT_TRUE(scene.has_value()) << scene.error().context;
+}
+
+TEST(FormatDoc, TheProjectExampleLoadsByItsFileName) {
+    // load_project_file also checks that the file's name is <name>.spade-project.yaml
+    const auto project = sc::load_project_file(format_dir() / "examples" / "bounce_lane.spade-project.yaml");
+    ASSERT_TRUE(project.has_value()) << project.error().context;
+    EXPECT_EQ(project->name, "bounce_lane");
 }
 
 // The version table: rows of "| kind | `kName` | N |".
