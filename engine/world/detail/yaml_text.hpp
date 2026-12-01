@@ -563,7 +563,7 @@ inline void append_sdf_nodes(std::string& out, std::span<const SdfNode> nodes,
     }
 }
 
-inline constexpr std::string_view kPatternKindNames[] = {"checker", "stripes", "asphalt", "grass"};
+inline constexpr std::string_view kPatternKindNames[] = {"checker", "stripes", "asphalt", "grass", "carbon"};
 static_assert(std::size(kPatternKindNames) == kSurfacePatternKindCount, "one name per SurfacePatternKind");
 inline constexpr std::string_view kAxisNames[] = {"x", "y", "z"};
 
