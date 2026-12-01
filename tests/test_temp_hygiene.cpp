@@ -15,16 +15,27 @@
 // engine/ and sandbox/. A product use would need its own argument: a fixed
 // name in a shared temp directory is the same hazard outside a test.
 // A scan that finds no sources fails (TD-5).
+//
+// SPEED. The scan reads about 1000 files and 18 MB, and a debug build (MSVC's
+// /Od /Ob0 /RTC1 with the checked STL) once ran it character by character at
+// 3.4 s: on a loaded box, where a below-normal job gets a twentieth of the CPU,
+// that was 60 s against ctest's limit of 60 (gate 55, 2026-12-01). The scan
+// now jumps with std::string::find (memchr and memcmp underneath, quick in
+// every build) and copies whole runs of text, which is about 0.2 s in the same
+// build. It is the same scan: TheFastScanEqualsThePlainScan keeps the old
+// character-by-character one below, as the reference, and checks the two give
+// the same text and the same hits on seeded random inputs.
 // ---------------------------------------------------------------------------
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <random>
-#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -46,8 +57,51 @@ constexpr const char* kAllowed[] = {"unique_temp.hpp", "test_unique_temp.cpp", "
 // The text with // and /* */ comments blanked, keeping line breaks so line
 // numbers survive. String literals are not parsed; a "//" inside one only
 // hides the rest of that line from the scan, which can miss but never invent
-// a hit.
-[[nodiscard]] std::string strip_comments(const std::string& text) {
+// a hit. Runs of text between comments are copied whole: find() jumps to the
+// next '/', so a file costs a few passes of memchr, not a call per character.
+[[nodiscard]] std::string strip_comments_fast(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const std::size_t slash = text.find('/', i);
+        if (slash == std::string::npos) {
+            out.append(text, i, std::string::npos);
+            break;
+        }
+        out.append(text, i, slash - i);
+        const char next = slash + 1 < text.size() ? text[slash + 1] : '\0';
+        if (next == '/') {  // to the end of the line; the line break itself is copied by the next run
+            const std::size_t eol = text.find('\n', slash);
+            i = eol == std::string::npos ? text.size() : eol;
+        } else if (next == '*') {  // to the closing */ (or the end), keeping one line break per line the comment spans
+            const std::size_t close = text.find("*/", slash + 2);
+            const std::size_t stop = close == std::string::npos ? text.size() : close;
+            out.append(static_cast<std::size_t>(std::count(text.begin() + static_cast<std::ptrdiff_t>(slash + 2), text.begin() + static_cast<std::ptrdiff_t>(stop), '\n')), '\n');
+            i = close == std::string::npos ? text.size() : close + 2;
+        } else {
+            out += '/';
+            i = slash + 1;
+        }
+    }
+    return out;
+}
+
+// Every hit of the pattern in `text` (already stripped), as "<line>: <the line's text>", the hits not overlapping.
+[[nodiscard]] std::vector<std::string> hits_in_fast(const std::string& text) {
+    std::vector<std::string> hits;
+    for (std::size_t at = text.find(kPattern); at != std::string::npos; at = text.find(kPattern, at + kPattern.size())) {
+        const std::size_t line = 1 + static_cast<std::size_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at), '\n'));
+        const std::size_t before = at == 0 ? std::string::npos : text.rfind('\n', at - 1);
+        const std::size_t line_start = before == std::string::npos ? 0 : before + 1;
+        const std::size_t end = text.find('\n', at);
+        hits.push_back(std::to_string(line) + ": " + text.substr(line_start, (end == std::string::npos ? text.size() : end) - line_start));
+    }
+    return hits;
+}
+
+// THE REFERENCE: the scan as it was before the speed-up, a character at a time. Only the equivalence test calls these.
+[[nodiscard]] std::string strip_comments_plain(const std::string& text) {
     std::string out;
     out.reserve(text.size());
     for (std::size_t i = 0; i < text.size();) {
@@ -67,22 +121,6 @@ constexpr const char* kAllowed[] = {"unique_temp.hpp", "test_unique_temp.cpp", "
     return out;
 }
 
-[[nodiscard]] std::vector<fs::path> sources_under(const fs::path& root) {
-    std::vector<fs::path> out;
-    if (!fs::exists(root)) return out;
-    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(root)) {
-        if (!entry.is_regular_file()) continue;
-        const std::string ext = entry.path().extension().string();
-        if (ext == ".cpp" || ext == ".hpp" || ext == ".h") out.push_back(entry.path());
-    }
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
-// RED (the speed-up of 2026-12-01): the fast scan as a stub nothing is right about yet, and the plain scan as the reference it must equal.
-[[nodiscard]] std::string strip_comments_plain(const std::string& text) { return strip_comments(text); }
-[[nodiscard]] std::string strip_comments_fast(const std::string& text) { return text; }
-
 [[nodiscard]] std::vector<std::string> hits_in_plain(const std::string& text) {
     std::vector<std::string> hits;
     std::size_t line = 1;
@@ -99,13 +137,40 @@ constexpr const char* kAllowed[] = {"unique_temp.hpp", "test_unique_temp.cpp", "
     }
     return hits;
 }
-[[nodiscard]] std::vector<std::string> hits_in_fast(const std::string&) { return {}; }
+
+[[nodiscard]] std::vector<fs::path> sources_under(const fs::path& root) {
+    std::vector<fs::path> out;
+    if (!fs::exists(root)) return out;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(root)) {
+        if (!entry.is_regular_file()) continue;
+        const std::string ext = entry.path().extension().string();
+        if (ext == ".cpp" || ext == ".hpp" || ext == ".h") out.push_back(entry.path());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// The whole file in one read (not through a stringstream); a file that cannot be read fails the test, it is not skipped.
+[[nodiscard]] std::string read_file(const fs::path& file, bool& ok) {
+    std::ifstream in(file, std::ios::binary);
+    ok = static_cast<bool>(in);
+    if (!ok) return {};
+    in.seekg(0, std::ios::end);
+    const std::streamoff size = in.tellg();
+    in.seekg(0, std::ios::beg);
+    std::string text(static_cast<std::size_t>(size < 0 ? 0 : size), '\0');
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    ok = static_cast<bool>(in) || in.eof();
+    return text;
+}
 
 }  // namespace
 
 TEST(TestHygiene, NoTempDirectoryPathOutsideUniqueTemp) {
     const fs::path tests_dir(SPADE_TESTS_DIR);
     const fs::path roots[] = {tests_dir, fs::path(SPADE_ENGINE_DIR), tests_dir.parent_path() / "sandbox"};
+    std::vector<fs::path> allowed;  // normalised once, not once per file
+    for (const char* name : kAllowed) allowed.push_back((tests_dir / name).lexically_normal());
 
     std::size_t scanned = 0;
     std::vector<std::string> hits;
@@ -113,29 +178,17 @@ TEST(TestHygiene, NoTempDirectoryPathOutsideUniqueTemp) {
         const std::vector<fs::path> files = sources_under(root);
         ASSERT_FALSE(files.empty()) << "no sources under " << root.string() << " -- is the scan root right?";
         for (const fs::path& file : files) {
-            if (std::any_of(std::begin(kAllowed), std::end(kAllowed), [&](const char* allowed) {
-                    return file.lexically_normal() == (tests_dir / allowed).lexically_normal();
-                })) {
+            const fs::path normal = file.lexically_normal();
+            if (std::find(allowed.begin(), allowed.end(), normal) != allowed.end()) continue;
+            bool ok = false;
+            const std::string raw = read_file(file, ok);
+            if (!ok) {
+                ADD_FAILURE() << "could not read " << file.string();
                 continue;
             }
-            std::ifstream in(file, std::ios::binary);
-            std::stringstream buffer;
-            buffer << in.rdbuf();
-            const std::string text = strip_comments(buffer.str());
             ++scanned;
-            std::size_t line = 1;
-            std::size_t line_start = 0;
-            for (std::size_t i = 0; i < text.size(); ++i) {
-                if (text[i] == '\n') {
-                    ++line;
-                    line_start = i + 1;
-                } else if (text.compare(i, kPattern.size(), kPattern) == 0) {
-                    const std::size_t end = text.find('\n', i);
-                    hits.push_back(file.lexically_relative(tests_dir.parent_path()).generic_string() + ":" +
-                                   std::to_string(line) + ": " +
-                                   text.substr(line_start, (end == std::string::npos ? text.size() : end) - line_start));
-                    i += kPattern.size() - 1;
-                }
+            for (const std::string& hit : hits_in_fast(strip_comments_fast(raw))) {
+                hits.push_back(file.lexically_relative(tests_dir.parent_path()).generic_string() + ":" + hit);
             }
         }
     }
