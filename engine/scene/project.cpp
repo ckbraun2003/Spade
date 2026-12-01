@@ -127,9 +127,21 @@ void clear_folder(const fs::path& folder, bool remove_folder) {
     const bool dest_existed = fs::exists(dest, ec);
     Result<std::vector<std::string>> files = file_list(op, source);
     if (!files) return std::unexpected(files.error());
-    // The highest folder this call will have to make (the destination's missing parents too): what a failure removes.
+    // The highest folder this call will have to make (the destination's missing parents too): what a failure removes. The climb stops at the first folder that
+    // exists, at a relative path's start, and at a root that does not exist (a drive that is not there: refused, nothing made). A folder whose state cannot be
+    // read (a stat error) is never ours to remove: the copy is refused before it makes anything.
     fs::path made_top = dest;
-    for (fs::path p = dest; !p.empty() && !fs::exists(p, ec); p = p.parent_path()) made_top = p;
+    for (fs::path p = dest;;) {
+        std::error_code stat;
+        const bool there = fs::exists(p, stat);
+        if (stat) return std::unexpected(refuse(op, Code::io_error, "cannot tell whether " + shown(p) + " exists: " + stat.message()));
+        if (there) break;
+        made_top = p;
+        const fs::path parent = p.parent_path();
+        if (parent.empty()) break;  // a relative path: the working folder is its start
+        if (parent == p) return std::unexpected(refuse(op, Code::io_error, "cannot create " + shown(dest) + ": " + shown(p) + " does not exist"));
+        p = parent;
+    }
 
     const auto fail = [&](Code code, const std::string& message) -> Result<LibraryCopy> {
         if (dest_existed) {
