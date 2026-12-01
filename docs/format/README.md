@@ -24,6 +24,9 @@ mesh named by its content hash.
 | library index (one folder) | `index.yaml` | `kLibraryVersion` | 2 | `engine/scene/library.hpp` | [index.yaml](examples/index.yaml) (hand-written) |
 | library root | `library.yaml` + per-kind `index.yaml` (`index_version` 1) | `kLibrarySetVersion` | 3 | `engine/scene/library_set.hpp` | (see `assets/library/library.yaml`) |
 | sources | `sources.yaml` | `kSourcesVersion` | 1 | `engine/scene/library_sources.hpp` | (see `assets/library/SOURCES.md`) |
+| keymap | `default.keymap.json` (shipped), `keymap.user.json` (a user's: only the bindings that differ) | `kKeymapVersion` | 1 | `engine/editing/keymap.hpp` (the module: load, merge, the canonical writer; a host reads the text with its own reader) | [default.keymap.json](../../engine/editing/default.keymap.json) |
+
+A **keymap** says which input does which editor action: `{"keymap_version": 1, "name": "Mine", "contexts": {"scene": {"throttle_up": ["T"]}}}` rebinds one key and changes nothing else. It is JSON, which is valid YAML 1.2, so one file serves a JSON reader and a YAML reader; its example is the shipped default itself, which `tests/test_keymap.cpp` holds to the canonical text (sorted keys, two spaces) and to its JSON Schema, `engine/editing/keymap.schema.json`. It is not a library or scene file, so it has no `*.yaml` extension and no example in `examples/`.
 
 The writer only ever writes the version in the table or an older one (rule 3); a reader reads back to its kind's oldest version named in its header.
 
