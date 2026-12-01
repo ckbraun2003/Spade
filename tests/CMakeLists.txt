@@ -175,6 +175,7 @@ add_executable(spade_tests
     test_camera_capacities.cpp
     test_camera_lens.cpp
     test_ray_scene.cpp
+    test_render_pick_at.cpp
     test_camera_shade.cpp
     test_camera_frame.cpp
     test_camera_mount.cpp
