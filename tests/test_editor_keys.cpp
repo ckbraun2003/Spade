@@ -209,12 +209,12 @@ TEST(EditorKeys, AUserFileThatIsNotAFileIsNamedWithItsLineAndColumn) {
 }
 
 TEST(EditorKeys, APadInputInAUserFileIsNamedAndSkippedButTheRestApplies) {
-    const std::string user = R"({"keymap_version": 1, "contexts": {"scene": {"level": ["L"], "yaw": [{"xinput": "right_stick_x"}]}}})";
+    const std::string user = R"({"keymap_version": 1, "contexts": {"scene": {"level": ["L"], "yaw": [{"xinput": "left_trigger"}]}}})";
     const spade::Result<ek::Loaded> loaded = ek::load_keymap(slurp(kDefaultFile), std::string_view(user));
     ASSERT_TRUE(loaded.has_value()) << (loaded ? "" : loaded.error().context);
     bool named = false;
     for (const std::string& w : loaded->warnings) {
-        named = named || (w.find("xinput right_stick_x") != std::string::npos && w.find("not supported") != std::string::npos);
+        named = named || (w.find("xinput left_trigger") != std::string::npos && w.find("not supported") != std::string::npos);
     }
     EXPECT_TRUE(named) << "the user's pad input is named";
     EXPECT_TRUE(ek::resolve(loaded->map, InputMode::scene, held({"L"}, true)).presses("level"));
