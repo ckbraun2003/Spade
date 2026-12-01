@@ -605,6 +605,8 @@ TEST(EditorRun, TheArmButtonIsTheSimulationsArmedFlag) {
         if (s.vehicles[i].name != "quad") {
             const std::vector<uint32_t> lanes = armed_lanes(*run, s.vehicles[i].name);
             EXPECT_EQ(std::count(lanes.begin(), lanes.end(), 1u), 0) << s.vehicles[i].name << " is not the piloted drone";
+            // A vehicle Run does not fly keeps the command its scene started it with (the sample scene's hover quad spins at its hover speed); only a flown, unpiloted one is commanded nothing.
+            if (!run->flies(s.vehicles[i].name)) continue;
             for (const float cmd : commands(*run, s.vehicles[i].name)) {
                 EXPECT_EQ(cmd, 0.0f) << s.vehicles[i].name << " is not the piloted drone: no command";
             }
