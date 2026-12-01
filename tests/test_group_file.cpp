@@ -155,6 +155,12 @@ TEST(GroupFile, TheValidatorRefusesEachRuleByItsPath) {
     g.members[0].pose.position.x = std::numeric_limits<float>::infinity();
     EXPECT_TRUE(refused(g, "group.members[0].pose"));
     g = pair();
+    g.members[0].pose.position.y = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_TRUE(refused(g, "group.members[0].pose")) << "NaN is not finite";
+    g = pair();
+    g.members[0].pose.rotation = {0.0f, 0.0f, 0.0f, 0.0f};
+    EXPECT_TRUE(refused(g, "group.members[0].pose.orientation")) << "a zero quaternion is not a unit one";
+    g = pair();
     g.members[1].pose.scale = 0.0f;
     EXPECT_TRUE(refused(g, "group.members[1].pose.scale"));
     g = pair();
@@ -193,8 +199,10 @@ TEST(GroupFile, UnknownMissingAndDuplicateKeysAreRefusedAtEveryLevel) {
     EXPECT_TRUE(refuses(with(body, "object: \"default:object.gate\", ", "object: \"default:object.gate\", color: 1, "), Code::invalid_argument, "color"));
     EXPECT_TRUE(refuses(with(body, "scale: 2}", "scale: 2, shear: 0}"), Code::invalid_argument, "shear"));
     EXPECT_TRUE(refuses(with(body, "orientation: [1, 0, 0, 0], scale: 1}}\n    - {name: \"right\"", "scale: 1}}\n    - {name: \"right\""), Code::invalid_argument, "orientation"));
-    // the line is named
+    // the line is named, for the unknown key and for the missing and the duplicate ones
     EXPECT_TRUE(refuses(with(body, "group_version: 1\n", "group_version: 1\nextra: 1\n"), Code::invalid_argument, "line 2"));
+    EXPECT_TRUE(refuses(with(body, "  name: \"pair\"\n", ""), Code::invalid_argument, "(line "));
+    EXPECT_TRUE(refuses(with(body, "    - {name: \"left\", ", "    - {name: \"left\", name: \"again\", "), Code::invalid_argument, "(line "));
 }
 
 TEST(GroupFile, LoadingAFileThatIsNotThereIsAnIoError) {
