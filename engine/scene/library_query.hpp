@@ -36,6 +36,11 @@
 
 namespace spade::scene {
 
+// The one rule for which files a hash reads with CRLF folded to LF (the contract's section 3), by extension and case-folded: .yaml .yml .json .gltf .md
+// .txt .csv. The library's entry hash and the project's folder hash both use it. fold_crlf: CR LF pairs read as LF; a lone CR stays.
+[[nodiscard]] bool is_text_file(const std::string& rel);
+[[nodiscard]] std::string fold_crlf(const std::string& s);
+
 // What the panel shows without loading an entry. Every field is empty or
 // nullopt where it does not apply to the entry's kind.
 struct EntryPeek {

@@ -55,6 +55,8 @@ const SetRoot* find_root(const LibrarySet& set, const std::string& name) {
     return nullptr;
 }
 
+}  // namespace
+
 // The files whose line endings the hash ignores (a fixed list; the contract's section 3).
 bool is_text_file(const std::string& rel) {
     const std::string ext = lower_ascii(fs::path(rel).extension().string());
@@ -74,6 +76,8 @@ std::string fold_crlf(const std::string& s) {
     }
     return out;
 }
+
+namespace {
 
 bool to_double(const YAML::Node& n, double& out) {
     if (!n.IsScalar()) {

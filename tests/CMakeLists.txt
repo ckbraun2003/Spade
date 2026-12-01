@@ -199,6 +199,8 @@ add_executable(spade_tests
     test_model_file.cpp
     test_object_file.cpp
     test_group_file.cpp
+    test_project_file.cpp
+    test_project.cpp
     test_format_doc.cpp
     test_library_group.cpp
     test_scene_bounds.cpp
