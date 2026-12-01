@@ -123,7 +123,7 @@ TEST(EditorKeys, TabSwitchesTheModeAndF3IsTheFallbackWhileNothingElseUsesF3) {
 }
 
 TEST(EditorKeys, F3IsNotTheFallbackOnceTheKeymapUsesIt) {
-    const std::string user = R"({"contexts": {"world": {"tool_select": ["F3"]}}})";
+    const std::string user = R"({"keymap_version": 1, "contexts": {"world": {"tool_select": ["F3"]}}})";
     const spade::Result<ek::Loaded> loaded = ek::load_keymap(slurp(kDefaultFile), std::string_view(user));
     ASSERT_TRUE(loaded.has_value()) << (loaded ? "" : loaded.error().context);
     EXPECT_TRUE(loaded->warnings.empty());
@@ -160,7 +160,7 @@ TEST(EditorKeys, ThePilotsKeysAreTheSceneActions) {
 TEST(EditorKeys, ThePilotHelpLineNamesTheKeysTheKeymapHas) {
     const ek::Loaded d = shipped();
     EXPECT_EQ(ek::pilot_help(d.map), "Space arm/disarm, W/S throttle, Up/Down pitch, Left/Right roll, A/D turn, R level");
-    const std::string user = R"({"contexts": {"scene": {"throttle_up": ["T"], "level": []}}})";
+    const std::string user = R"({"keymap_version": 1, "contexts": {"scene": {"throttle_up": ["T"], "level": []}}})";
     const spade::Result<ek::Loaded> mine = ek::load_keymap(slurp(kDefaultFile), std::string_view(user));
     ASSERT_TRUE(mine.has_value()) << (mine ? "" : mine.error().context);
     EXPECT_EQ(ek::pilot_help(mine->map), "Space arm/disarm, T/S throttle, Up/Down pitch, Left/Right roll, A/D turn")
@@ -178,7 +178,7 @@ TEST(EditorKeys, NoPilotKeyActsInWorld) {
 }
 
 TEST(EditorKeys, AUserFileRebindsOneActionAndLeavesTheRest) {
-    const std::string user = R"({"contexts": {"scene": {"throttle_up": ["T"]}}})";
+    const std::string user = R"({"keymap_version": 1, "contexts": {"scene": {"throttle_up": ["T"]}}})";
     const spade::Result<ek::Loaded> loaded = ek::load_keymap(slurp(kDefaultFile), std::string_view(user));
     ASSERT_TRUE(loaded.has_value()) << (loaded ? "" : loaded.error().context);
     EXPECT_TRUE(loaded->warnings.empty());
@@ -189,7 +189,7 @@ TEST(EditorKeys, AUserFileRebindsOneActionAndLeavesTheRest) {
 }
 
 TEST(EditorKeys, AUserFileThatClashesIsNamedAndTheDefaultStays) {
-    const std::string user = R"({"contexts": {"scene": {"yaw_left": ["W"]}}})";
+    const std::string user = R"({"keymap_version": 1, "contexts": {"scene": {"yaw_left": ["W"]}}})";
     const spade::Result<ek::Loaded> loaded = ek::load_keymap(slurp(kDefaultFile), std::string_view(user));
     ASSERT_TRUE(loaded.has_value()) << "a bad user file does not stop the editor";
     ASSERT_EQ(loaded->warnings.size(), 1u);
@@ -209,7 +209,7 @@ TEST(EditorKeys, AUserFileThatIsNotAFileIsNamedWithItsLineAndColumn) {
 }
 
 TEST(EditorKeys, APadInputInAUserFileIsNamedAndSkippedButTheRestApplies) {
-    const std::string user = R"({"contexts": {"scene": {"level": ["L"], "yaw": [{"xinput": "right_stick_x"}]}}})";
+    const std::string user = R"({"keymap_version": 1, "contexts": {"scene": {"level": ["L"], "yaw": [{"xinput": "right_stick_x"}]}}})";
     const spade::Result<ek::Loaded> loaded = ek::load_keymap(slurp(kDefaultFile), std::string_view(user));
     ASSERT_TRUE(loaded.has_value()) << (loaded ? "" : loaded.error().context);
     bool named = false;
@@ -246,7 +246,7 @@ TEST(EditorKeys, TheFilesAreReadFromTheirFolders) {
     ASSERT_TRUE(no_user.has_value()) << (no_user ? "" : no_user.error().context);
     EXPECT_TRUE(no_user->warnings.empty()) << "no user file is the normal case";
 
-    write_file(user, R"({"contexts": {"scene": {"level": ["L"]}}})");
+    write_file(user, R"({"keymap_version": 1, "contexts": {"scene": {"level": ["L"]}}})");
     const spade::Result<ek::Loaded> with_user = ek::load_keymap_files(def, user);
     ASSERT_TRUE(with_user.has_value());
     EXPECT_TRUE(with_user->warnings.empty());
