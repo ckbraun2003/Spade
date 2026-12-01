@@ -182,7 +182,7 @@ struct Frame {
         s.kind = SpriteShapeKind::glyphs;
         s.fill = kWhite;
         s.x0 = 0.0f;
-        s.y0 = 0.0f;
+        s.y0 = 10.0f;  // the four blocks span x 0..19, y 10..16: across the box's left and right edges (x 8, 18), inside its rows (8..18)
         s.run = std::make_shared<const spade::render::GlyphRun>(spade::render::layout_hud_text(block_font(), "AAAA"));
         out.emplace_back("glyphs", s);
     }
