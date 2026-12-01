@@ -63,6 +63,7 @@ TEST(LibraryGroup, AGroupEntryOpensListsAndFindsAsKindGroup) {
 
     sc::ListFilter filter;
     filter.kind = "group";
+    filter.roots = {"tracks"};  // the default root ships groups of its own (A3)
     const auto page = sc::list_entries(*set, filter);
     ASSERT_TRUE(page.has_value()) << page.error().message;
     ASSERT_EQ(page->rows.size(), 1u);
@@ -87,6 +88,18 @@ TEST(LibraryGroup, AnEntryWhoseFileIsNotAGroupFileIsABadIndex) {
     ASSERT_FALSE(set.error().issues.empty());
     EXPECT_EQ(set.error().issues[0].code, "bad_index");
     EXPECT_EQ(set.error().issues[0].field.find("entries[0]"), 0u) << set.error().issues[0].field;
+}
+
+TEST(LibraryGroup, TheReverseKindAndExtensionCaseIsABadIndexToo) {
+    std::vector<sc::LibraryRootSpec> roots;
+    sc::LibraryRootSpec bad;
+    bad.name = "wrong_ext_object";
+    bad.path = repo("tests/data/library_group/wrong_ext_object");
+    roots.push_back(bad);
+    const auto set = sc::open_libraries(roots);
+    ASSERT_FALSE(set.has_value()) << "an object.* id with a .group.yaml file was opened";
+    ASSERT_FALSE(set.error().issues.empty());
+    EXPECT_EQ(set.error().issues[0].code, "bad_index");
 }
 
 TEST(LibraryGroup, ValidateTextAsGroupAnswersTheLoadersIssue) {
@@ -154,6 +167,9 @@ TEST(LibraryGroup, EachUnplaceableMemberIsRefusedByItsPath) {
     EXPECT_EQ(r.field, "group.members[0].object");
     r = refusal("foreign_root.group.yaml", "tracks");
     EXPECT_EQ(r.code, "foreign_root_reference");
+    EXPECT_EQ(r.field, "group.members[0].object");
+    r = refusal("group_member.group.yaml", "tracks");
+    EXPECT_EQ(r.code, "invalid_entry") << "a group entry named as a member: no nesting";
     EXPECT_EQ(r.field, "group.members[0].object");
     // with no home root the dependency rule is not applied: the same group resolves
     const auto group = sc::load_group_file(repo("tests/data/library_group/bad/foreign_root.group.yaml"));

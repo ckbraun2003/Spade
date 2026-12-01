@@ -338,3 +338,30 @@ entries:
       - {slot: prop_front_left, part: "default:part.prop.x500_rotor_front_cw", parent: motor_front_left, install_point: prop_hub, adjust: {pitch_deg: -90}}
       - {slot: prop_rear_left, part: "default:part.prop.x500_rotor_rear_ccw", parent: motor_rear_left, install_point: prop_hub, adjust: {pitch_deg: -180}}
       - {slot: prop_rear_right, part: "default:part.prop.x500_rotor_rear_cw", parent: motor_rear_right, install_point: prop_hub, adjust: {pitch_deg: 90}}
+
+  # Starter content (A3 of the builder spec): four groups of this library's own objects, and an open map. The group files and the map are GENERATED
+  # (tests/test_library_starters.cpp, with SPADE_LIBRARY_WRITE set); this index is edited by hand.
+  - id: group.gate_corridor
+    name: "Gate corridor"
+    category: "tracks"
+    file: "groups/gate_corridor.group.yaml"
+
+  - id: group.gate_circuit
+    name: "Gate circuit"
+    category: "tracks"
+    file: "groups/gate_circuit.group.yaml"
+
+  - id: group.slalom
+    name: "Slalom"
+    category: "tracks"
+    file: "groups/slalom.group.yaml"
+
+  - id: group.wall_corridor
+    name: "Wall corridor"
+    category: "tracks"
+    file: "groups/wall_corridor.group.yaml"
+
+  - id: world.open_field
+    name: "Open field"
+    category: "maps"
+    file: "worlds/open_field.world.yaml"

@@ -543,6 +543,50 @@ TEST(LibraryC, EveryComposeRefusalNamesItsCause) {
     EXPECT_GE(refusals, 7u);
 }
 
+// C12 and the base_dir rule. Covered: `root` is the folder the world file must stay inside; the world path is relative to base_dir (the scene file's own folder, as
+// compose_file reads it). A scene that reaches its world with `..` composes when `root` holds it, exactly as compose_file composes it; without `root` (root = base_dir)
+// the same text is refused; a `root` that is not absolute, or does not hold base_dir, or is held by nothing it names, is refused by name.
+TEST(LibraryC, ComposeRootIsWhereTheWorldFileMayBe) {
+    const fs::path assets = fs::path(SPADE_REPO_DIR) / "assets";
+    const std::string text = slurp(assets / "scenes" / "gate.scene.yaml");  // its world is ../worlds/gate.world.yaml
+    const auto direct = spade::scene::compose_file(assets / "scenes" / "gate.scene.yaml");
+    ASSERT_TRUE(direct.has_value()) << direct.error().context;
+    const Json open = Json{{"roots", Json::array()}};
+
+    Json request{{"scene", text}, {"base_dir", generic(assets / "scenes")}, {"root", generic(assets)}};
+    const Exchange ok = run(open, "compose", request);
+    ASSERT_EQ(ok.rc, 0) << ok.response.dump(2);
+    const auto back = spade::world_from_yaml(ok.response.at("result").at("world_yaml").get<std::string>());
+    ASSERT_TRUE(back.has_value()) << back.error().context;
+    EXPECT_EQ(spade::scene::world_hash(*back).value(), spade::scene::world_hash(direct->world).value());
+    EXPECT_EQ(ok.response.at("result").at("manifest").at("placed").size(), direct->vehicles.size());
+
+    Json no_root = request;
+    no_root.erase("root");
+    const Exchange escapes = run(open, "compose", no_root);
+    EXPECT_EQ(escapes.rc, 1);
+    EXPECT_EQ(escapes.response.at("refusal").at("code"), "world_path_escapes") << "without root the same text is confined to base_dir";
+
+    Json relative = request;
+    relative["root"] = "assets";
+    const Exchange rel = run(open, "compose", relative);
+    EXPECT_EQ(rel.response.at("refusal").at("code"), "relative_path");
+    EXPECT_EQ(rel.response.at("refusal").at("field"), "root");
+
+    Json apart = request;
+    apart["root"] = generic(fixtures());
+    const Exchange not_holding = run(open, "compose", apart);
+    EXPECT_EQ(not_holding.rc, 1);
+    EXPECT_EQ(not_holding.response.at("refusal").at("code"), "invalid_request");
+    EXPECT_EQ(not_holding.response.at("refusal").at("field"), "root") << "a root must hold the base dir";
+
+    // a path that climbs out of root itself is still refused
+    Json too_far = request;
+    too_far["base_dir"] = generic(assets / "scenes");
+    too_far["root"] = generic(assets / "scenes");
+    EXPECT_EQ(run(open, "compose", too_far).response.at("refusal").at("code"), "world_path_escapes");
+}
+
 // C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).
 TEST(LibraryC, EveryResponseCarriesTheMinorOne) {
     for (const fs::path& file : golden_files()) {

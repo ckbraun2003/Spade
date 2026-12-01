@@ -487,24 +487,38 @@ Json placed_row(const std::string& name, const char* kind, const spade::SdfPose&
 }
 
 Answer op_compose(const Json& req) {
-    only_keys(req, {"scene", "base_dir"}, "", true);
+    only_keys(req, {"scene", "base_dir", "root"}, "", true);
     const std::string text = as_string(need(req, "scene", ""), "scene");
     const fs::path base = path_of(as_string(need(req, "base_dir", ""), "base_dir"));
     if (!base.is_absolute()) return refused_answer("compose", refusal("relative_path", "base_dir must be an absolute path", "base_dir"));
+    // `root` is the folder the world file must stay inside; left out it is base_dir, so a scene reaches only its own folder. A project passes its folder, a library scene
+    // the library's: `world.file` is relative to base_dir either way (the scene file's own folder, as compose_file reads it).
+    fs::path root = base.lexically_normal();
+    if (const Json* r = member(req, "root")) {
+        root = path_of(as_string(*r, "root"));
+        if (!root.is_absolute()) return refused_answer("compose", refusal("relative_path", "root must be an absolute path", "root"));
+        root = root.lexically_normal();
+        const fs::path held = base.lexically_normal().lexically_relative(root);
+        if (held.empty() || *held.begin() == "..") {
+            return refused_answer("compose", refusal("invalid_request", "root must hold base_dir", "root"));
+        }
+    }
 
     const auto scene = sc::scene_from_yaml(text, base);
     if (!scene) return refused_answer("compose", refusal("scene_invalid", scene.error().context));
 
-    // The world is found under the base dir and nowhere else: a path that climbs out of it is refused by name (the scene reader already refuses an absolute one).
-    const fs::path world_rel = path_of(scene->world.file).lexically_normal();
-    if (world_rel.empty() || world_rel.is_absolute() || *world_rel.begin() == "..") {
-        return refused_answer("compose", refusal("world_path_escapes", "the world file '" + scene->world.file + "' must be a path inside the base directory", "world.file"));
+    // The world is found under `root` and nowhere else: a path that climbs out of it is refused by name (the scene reader already refuses an absolute one).
+    const fs::path world_rel = path_of(scene->world.file);
+    const fs::path world_path = (base / world_rel).lexically_normal();
+    const fs::path inside = world_path.lexically_relative(root);
+    if (world_rel.empty() || world_rel.is_absolute() || inside.empty() || *inside.begin() == "..") {
+        return refused_answer("compose", refusal("world_path_escapes", "the world file '" + scene->world.file + "' must be a path inside the root directory", "world.file"));
     }
     std::error_code ec;
-    if (!fs::is_regular_file(base / world_rel, ec)) {
-        return refused_answer("compose", refusal("world_file_missing", "the world file '" + scene->world.file + "' is not in the base directory", "world.file"));
+    if (!fs::is_regular_file(world_path, ec)) {
+        return refused_answer("compose", refusal("world_file_missing", "the world file '" + scene->world.file + "' is not there", "world.file"));
     }
-    const auto world = spade::load_world_file(base / world_rel);
+    const auto world = spade::load_world_file(world_path);
     if (!world) return refused_answer("compose", refusal("world_invalid", world.error().context, "world.file"));
     const auto hash = sc::world_hash(*world);
     if (!hash) return refused_answer("compose", refusal("world_invalid", hash.error().context, "world.file"));

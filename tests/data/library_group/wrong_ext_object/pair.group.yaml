@@ -1,0 +1,8 @@
+group_version: 1
+group:
+  name: "pair"
+  members:
+    - {name: "left", object: "default:object.gate", pose: {position: [-1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}
+    - {name: "right", object: "default:object.pole", pose: {position: [1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}
+  spawns:
+    - {name: "start", pose: {position: [0, 1, 0], orientation: [1, 0, 0, 0], scale: 1}}
