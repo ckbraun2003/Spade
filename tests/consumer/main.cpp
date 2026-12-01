@@ -48,7 +48,7 @@
 #include "analysis/launch.hpp"
 #include "analysis/run.hpp"
 #include "core/build_identity.hpp"
-#include "editing/placeholder.hpp"
+#include "editing/gizmo.hpp"
 #include "render/scene.hpp"
 #include "render_parts/render_parts.hpp"
 #include "scene/compose.hpp"
@@ -352,10 +352,15 @@ int main() {
     }
     std::printf("spade::render_parts OK: a posed part bound into a render scene\n");
 
-    // spade::editing, installed: the header root is reachable through the target (header-only, so there is nothing to link).
-    if (spade::editing::kPlaceholder != 1) {
-        std::fprintf(stderr, "spade::editing did not resolve\n");
-        return 1;
+    // spade::editing, installed: the header root is reachable through the target (header-only, so there is nothing to
+    // link), and the gizmo's maths run: a point straight ahead of a camera at the origin is drawn at the view's centre.
+    {
+        const spade::editing::GizmoCamera view;
+        const std::optional<glm::vec2> centre = spade::editing::project(view, glm::vec3(0.0f, 0.0f, -5.0f), 800u, 600u);
+        if (!centre || std::abs(centre->x - 399.5f) > 1e-3f || std::abs(centre->y - 299.5f) > 1e-3f) {
+            std::fprintf(stderr, "spade::editing did not resolve, or its gizmo projects wrongly\n");
+            return 1;
+        }
     }
     std::printf("spade::editing OK: editing/ headers are installed\n");
 

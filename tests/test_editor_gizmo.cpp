@@ -5,11 +5,14 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstddef>
 #include <optional>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include "editing/gizmo.hpp"           // the shared header, reached through spade::editing
 #include "../sandbox/screen_ray.hpp"  // ray_from_screen()
 #include "../sandbox/editor_gizmo.hpp"
 #include "../sandbox/orbit_camera.hpp"
@@ -204,5 +207,28 @@ TEST(EditorGizmo, ItsLinesAreInTheViewAndMarkTheHotHandle) {
             }
         }
         EXPECT_TRUE(marked);
+    }
+}
+
+// The shared header (editing/gizmo.hpp, KAT's too) and the sandbox's adapter agree: one camera gives one pixel, one
+// size, one hit and the same lines whichever door they are asked through.
+TEST(EditorGizmo, TheSharedHeaderAndTheSandboxAdapterAgree) {
+    const spade::render::Camera cam = camera();
+    const spade::editing::GizmoCamera shared = ed::gizmo_camera(cam);
+    const std::optional<glm::vec2> a = ed::project(cam, kCentre, kW, kH);
+    const std::optional<glm::vec2> b = spade::editing::project(shared, kCentre, kW, kH);
+    ASSERT_TRUE(a.has_value());
+    ASSERT_TRUE(b.has_value());
+    EXPECT_EQ(*a, *b);
+    EXPECT_EQ(ed::gizmo_size(cam, kCentre), spade::editing::gizmo_size(shared, kCentre));
+    const std::vector<ed::GizmoLine> via_sandbox = ed::gizmo_lines(GizmoTool::move, cam, kW, kH, kCentre, GizmoHandle{});
+    const std::vector<spade::editing::GizmoLine> via_shared =
+        spade::editing::gizmo_lines(GizmoTool::move, shared, kW, kH, kCentre, GizmoHandle{});
+    ASSERT_FALSE(via_shared.empty());
+    ASSERT_EQ(via_sandbox.size(), via_shared.size());
+    for (std::size_t i = 0; i < via_shared.size(); ++i) {
+        EXPECT_EQ(via_sandbox[i].a, via_shared[i].a);
+        EXPECT_EQ(via_sandbox[i].b, via_shared[i].b);
+        EXPECT_EQ(via_sandbox[i].axis, via_shared[i].axis);
     }
 }
