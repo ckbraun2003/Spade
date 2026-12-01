@@ -172,17 +172,28 @@ void clear_folder(const fs::path& folder, bool remove_folder) {
     return out;
 }
 
-// Writes the project file's text, shows it to the fault seam, and reads it back: it must be exactly the text.
+// Writes the project file as a temporary file beside it, shows the temporary to the fault seam, reads it back (it must be exactly the text) and only
+// then renames it over `path`: a failure leaves the old file untouched and removes the temporary, and a process that dies leaves no torn project file.
 [[nodiscard]] Result<void> write_project_file(std::string_view op, const fs::path& path, const std::string& text, std::size_t count, const WriteHook& after_write) {
-    if (Result<void> w = write_file(op, path, text); !w) return w;
+    fs::path temp = path;
+    temp += ".tmp";
+    const auto fail = [&](const std::string& message) -> Result<void> {
+        std::error_code ec;
+        fs::remove(temp, ec);
+        return std::unexpected(refuse(op, Code::io_error, message));
+    };
+    if (Result<void> w = write_file(op, temp, text); !w) return fail(w.error().context.substr(op.size() + 2));
     if (after_write) {
-        if (Result<void> hook = after_write(path, count, count); !hook) {
-            return std::unexpected(refuse(op, Code::io_error, "writing the project file " + shown(path) + " failed: " + hook.error().context));
+        if (Result<void> hook = after_write(temp, count, count); !hook) {
+            return fail("writing the project file " + shown(temp) + " failed: " + hook.error().context);
         }
     }
-    const Result<std::string> back = read_file(op, path);
-    if (!back) return std::unexpected(back.error());
-    if (*back != text) return std::unexpected(refuse(op, Code::io_error, "the project file " + shown(path) + " differs from what was written"));
+    const Result<std::string> back = read_file(op, temp);
+    if (!back) return fail(back.error().context.substr(op.size() + 2));
+    if (*back != text) return fail("the project file " + shown(temp) + " differs from what was written");
+    std::error_code ec;
+    fs::rename(temp, path, ec);
+    if (ec) return fail("cannot move " + shown(temp) + " to " + shown(path) + ": " + ec.message());
     return {};
 }
 
@@ -303,11 +314,7 @@ Result<ProjectFile> add_library(const fs::path& project_file, const fs::path& so
     if (fs::exists(dest, ec)) return std::unexpected(refuse(op, Code::invalid_argument, "the folder " + shown(dest) + " already exists"));
 
     const bool library_dir_existed = fs::exists(folder / "library", ec);
-    const Result<std::string> old_bytes = read_file(op, file_path);
-    if (!old_bytes) return std::unexpected(old_bytes.error());
-    bool wrote_file = false;
     const auto fail = [&](Code code, const std::string& message) -> Result<ProjectFile> {
-        if (wrote_file) (void)write_file(op, file_path, *old_bytes);
         clear_folder(dest, true);
         if (!library_dir_existed) clear_folder(folder / "library", true);
         return std::unexpected(Error{code, message});
@@ -332,7 +339,6 @@ Result<ProjectFile> add_library(const fs::path& project_file, const fs::path& so
     if (!set) return fail(Code::invalid_argument, std::string(op) + ": the libraries of " + shown(file_path) + " do not open with " + shown(source_library) + ": " + refusal_text(set.error()));
     const Result<std::string> text = project_to_yaml(next);
     if (!text) return fail(text.error().code, std::string(op) + ": " + text.error().context);
-    wrote_file = true;
     if (Result<void> w = write_project_file(op, file_path, *text, copy->files, after_write); !w) return fail(w.error().code, w.error().context);
     return next;
 }
