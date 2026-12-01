@@ -51,6 +51,7 @@ struct LibraryCopy {
     std::string name{};
     uint32_t version = 0;
     std::string hash{};
+    std::size_t files = 0;  // how many files were copied
 };
 
 [[nodiscard]] Result<LibraryCopy> copy_library_folder(const std::filesystem::path& source, const std::filesystem::path& dest, const WriteHook& after_write = {});

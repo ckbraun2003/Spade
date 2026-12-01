@@ -140,6 +140,7 @@ sc::WriteHook hook_for(const Fault& fault, std::string* hit) {
 TEST(Project, TheFolderHashIsTheContentAndTheNamesNotThePlace) {
     const spade::test::TempDir temp("project_hash");
     fs::copy(fixture_root("default"), temp.path() / "a", fs::copy_options::recursive);
+    fs::create_directories(temp.path() / "elsewhere");
     fs::copy(fixture_root("default"), temp.path() / "elsewhere" / "b", fs::copy_options::recursive);
     const auto a = sc::library_folder_hash(temp.path() / "a");
     const auto b = sc::library_folder_hash(temp.path() / "elsewhere" / "b");
@@ -152,7 +153,11 @@ TEST(Project, TheFolderHashIsTheContentAndTheNamesNotThePlace) {
 
     // a changed byte
     const fs::path index = temp.path() / "a" / "library.yaml";
-    const std::string original = read_bytes(index);
+    std::string original;  // the file as LF (a checkout may have given it CRLF)
+    for (const char c : read_bytes(index)) {
+        if (c != '\r') original += c;
+    }
+    write_bytes(index, original);
     write_bytes(index, original + "#\n");
     EXPECT_NE(*sc::library_folder_hash(temp.path() / "a"), *b);
     // only the line ends change: the same hash (text files are CRLF-folded)
@@ -428,7 +433,9 @@ TEST(Project, AddLibraryAppendsAndLeavesTheSourceAlone) {
     ASSERT_FALSE(default_ids.empty());
     EXPECT_EQ(default_ids, mine_ids);
     for (const sc::SetEntry& e : both->set.entries) {
-        if (e.root == "mine") EXPECT_EQ(e.id, "mine:" + e.local_id);
+        if (e.root == "mine") {
+            EXPECT_EQ(e.id, "mine:" + e.local_id);
+        }
     }
 }
 
@@ -526,7 +533,11 @@ TEST(Project, DiffersFromInstalledIsAHashComparison) {
 
     EXPECT_EQ(*sc::library_folder_hash(copy), origin) << "an untouched copy";
     const fs::path index = copy / "library.yaml";
-    const std::string original = read_bytes(index);
+    std::string original;  // the file as LF (a checkout may have given it CRLF; the hash folds it either way)
+    for (const char c : read_bytes(index)) {
+        if (c != '\r') original += c;
+    }
+    write_bytes(index, original);
     fs::last_write_time(index, fs::last_write_time(index) + std::chrono::hours(3));
     EXPECT_EQ(*sc::library_folder_hash(copy), origin) << "only the modified time changed";
     std::string crlf;
@@ -570,6 +581,7 @@ TEST(Project, AProjectIsPortableAndDeterministic) {
 
     // a copy of the whole folder (as unzipping would give) opens the same and holds the same hashes
     const fs::path unzipped = temp.path() / "unzipped" / "renamed_folder";
+    fs::create_directories(unzipped.parent_path());
     fs::copy(first, unzipped, fs::copy_options::recursive);
     EXPECT_EQ(read_bytes(unzipped / "race_day.spade-project.yaml"), read_bytes(first / "race_day.spade-project.yaml"));
     const auto a = sc::open_project(first / "race_day.spade-project.yaml");
