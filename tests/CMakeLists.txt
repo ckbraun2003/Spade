@@ -315,6 +315,7 @@ add_executable(spade_tests
     test_render_surface_pattern.cpp
     test_render_pattern_cpu.cpp
     test_render_ground_pattern.cpp
+    test_render_pattern_aa.cpp
     test_render_planar_texture.cpp
     test_render_flow_feed.cpp
     test_render_flow_field.cpp
