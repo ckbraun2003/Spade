@@ -12,10 +12,15 @@
 //   Project.ARenamedCopyKeepsTheSourceAsItWas                    PO6: the rename rewrites the COPY's library.yaml name only; origin.hash is the hash of the copy right after the rename
 //   Project.DiffersFromInstalledIsAHashComparison                PO7: origin.hash equals the copy's hash now when untouched, differs after one byte, equals after only the mtime or the line ends change
 //   Project.AProjectIsPortableAndDeterministic                   PO8, PO9: nothing written holds an absolute path, a drive letter or the parent folder's name; a copied folder opens the same with a byte-equal file; two creates give byte-equal trees
+//   Project.OneTextFileRuleServesTheLibraryAndTheProject         (c): is_text_file is case-folded and holds .gltf and .csv, shared with the entry hash; a folder with a .CSV and a .gltf hashes the same with CRLF
+//   Project.ARenamedLibraryThatNamesItsOwnRootIsRefused          (d): a group file naming <root>:... cannot be renamed: refused naming the entry and the reference; without a rename it adds
+//   Project.AFailedCopyRemovesTheParentsItMade                   (e): copy_library_folder into a missing parent chain removes the chain on failure, a listing check
+//   Project.NoLibraryIsNamedAfterADevice                         (a): add_library under the name nul/con/com1 is refused and the tree is as it was
 //   Project.EveryRefusalNamesTheOperation                        PO10: each message starts with the operation and names the file or folder; none is schema_mismatch
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "scene/library_query.hpp"
 #include "scene/library_set.hpp"
 #include "scene/project.hpp"
 #include "scene/project_file.hpp"
@@ -75,7 +81,9 @@ std::string expected_hash(const fs::path& dir) {
         if (!e.is_regular_file()) continue;
         std::string bytes = read_bytes(e.path());
         const std::string ext = e.path().extension().string();
-        if (ext == ".yaml" || ext == ".yml" || ext == ".json" || ext == ".md" || ext == ".txt") {
+        std::string lower_ext = ext;
+        for (char& c : lower_ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower_ext == ".yaml" || lower_ext == ".yml" || lower_ext == ".json" || lower_ext == ".gltf" || lower_ext == ".md" || lower_ext == ".txt" || lower_ext == ".csv") {
             std::string folded;
             for (std::size_t i = 0; i < bytes.size(); ++i) {
                 if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
@@ -623,4 +631,80 @@ TEST(Project, EveryRefusalNamesTheOperation) {
     const auto copy_failed = sc::copy_library_folder(temp.path() / "nope", temp.path() / "dest");
     ASSERT_FALSE(copy_failed.has_value());
     check(copy_failed.error(), "copy_library_folder", "nope");
+}
+
+TEST(Project, OneTextFileRuleServesTheLibraryAndTheProject) {
+    // (c) the one function the library's entry hash and the project's folder hash share
+    for (const char* text : {"a.yaml", "a.YML", "a.json", "a.gltf", "a.GLTF", "a.md", "a.txt", "a.CSV", "dir/b.Csv"}) EXPECT_TRUE(sc::is_text_file(text)) << text;
+    for (const char* binary : {"a.png", "a.glb", "a.spmesh", "a", "a.yaml.bak", "csv"}) EXPECT_FALSE(sc::is_text_file(binary)) << binary;
+    EXPECT_EQ(sc::fold_crlf("a\r\nb\rc\r\r\nd"), "a\nb\rc\r\nd") << "CR LF pairs read as LF; a lone CR stays";
+
+    const spade::test::TempDir temp("project_text_rule");
+    fs::copy(fixture_root("default"), temp.path() / "lf", fs::copy_options::recursive);
+    fs::copy(fixture_root("default"), temp.path() / "crlf", fs::copy_options::recursive);
+    write_bytes(temp.path() / "lf" / "data" / "table.CSV", "a,b\n1,2\n");
+    write_bytes(temp.path() / "crlf" / "data" / "table.CSV", "a,b\r\n1,2\r\n");
+    write_bytes(temp.path() / "lf" / "model.gltf", "{\n}\n");
+    write_bytes(temp.path() / "crlf" / "model.gltf", "{\r\n}\r\n");
+    EXPECT_EQ(*sc::library_folder_hash(temp.path() / "lf"), *sc::library_folder_hash(temp.path() / "crlf"));
+    EXPECT_EQ(*sc::library_folder_hash(temp.path() / "lf"), expected_hash(temp.path() / "lf"));
+    // a binary file is hashed as it is
+    write_bytes(temp.path() / "lf" / "b.bin", "x\r\ny");
+    write_bytes(temp.path() / "crlf" / "b.bin", "x\ny");
+    EXPECT_NE(*sc::library_folder_hash(temp.path() / "lf"), *sc::library_folder_hash(temp.path() / "crlf"));
+}
+
+TEST(Project, ARenamedLibraryThatNamesItsOwnRootIsRefused) {
+    // (d) spec 2.4: a rename must leave the libraries opening together, and a group file that names <root>:... would no longer resolve
+    const spade::test::TempDir temp("project_selfref");
+    const fs::path project = temp.path() / "race_day";
+    ASSERT_TRUE(sc::create_project(project, "race_day", fixture_root("default")).has_value());
+    const fs::path file = project / "race_day.spade-project.yaml";
+    const std::map<std::string, std::string> before = listing(temp.path());
+
+    const auto renamed = sc::add_library(file, fixture_root("selfref"), "mine");
+    ASSERT_FALSE(renamed.has_value());
+    EXPECT_TRUE(contains(renamed.error().context, "add_library")) << renamed.error().context;
+    EXPECT_TRUE(contains(renamed.error().context, "selfref:object.gate")) << "the reference is named: " << renamed.error().context;
+    EXPECT_TRUE(contains(renamed.error().context, "pair.group.yaml")) << "the entry's file is named: " << renamed.error().context;
+    EXPECT_TRUE(contains(renamed.error().context, "group.pair")) << "the entry is named: " << renamed.error().context;
+    EXPECT_EQ(listing(temp.path()), before) << "nothing was left behind";
+
+    // under its own name it adds, and the group's references still resolve to its own root
+    const auto kept = sc::add_library(file, fixture_root("selfref"));
+    ASSERT_TRUE(kept.has_value()) << kept.error().context;
+    EXPECT_EQ(kept->libraries.back().name, "selfref");
+}
+
+TEST(Project, AFailedCopyRemovesTheParentsItMade) {
+    // (e) the destination's missing parents are made by the copy, so a failed copy takes them away again
+    const spade::test::TempDir temp("project_parents");
+    const std::map<std::string, std::string> before = listing(temp.path());
+    std::string hit;
+    const auto failed = sc::copy_library_folder(fixture_root("default"), temp.path() / "a" / "b" / "c" / "dest", hook_for({Damage::fail, Where::last}, &hit));
+    ASSERT_FALSE(failed.has_value());
+    ASSERT_FALSE(hit.empty());
+    EXPECT_EQ(listing(temp.path()), before) << "no a/, a/b/ or a/b/c/ left";
+    // an existing parent stays
+    fs::create_directories(temp.path() / "keep");
+    const std::map<std::string, std::string> with_keep = listing(temp.path());
+    EXPECT_FALSE(sc::copy_library_folder(fixture_root("default"), temp.path() / "keep" / "x" / "dest", hook_for({Damage::corrupt, Where::middle}, &hit)).has_value());
+    EXPECT_EQ(listing(temp.path()), with_keep);
+    // and the call that succeeds keeps what it made
+    EXPECT_TRUE(sc::copy_library_folder(fixture_root("default"), temp.path() / "a" / "b" / "dest").has_value());
+    EXPECT_TRUE(fs::exists(temp.path() / "a" / "b" / "dest" / "library.yaml"));
+}
+
+TEST(Project, NoLibraryIsNamedAfterADevice) {
+    // (a) add_library would create library/nul, a Windows device
+    const spade::test::TempDir temp("project_device");
+    const fs::path project = temp.path() / "race_day";
+    ASSERT_TRUE(sc::create_project(project, "race_day", fixture_root("default")).has_value());
+    const std::map<std::string, std::string> before = listing(temp.path());
+    for (const char* bad : {"nul", "con", "com1", "lpt1", "aux", "prn"}) {
+        const auto added = sc::add_library(project / "race_day.spade-project.yaml", fixture_root("groups"), bad);
+        ASSERT_FALSE(added.has_value()) << bad;
+        EXPECT_TRUE(contains(added.error().context, bad)) << added.error().context;
+        EXPECT_EQ(listing(temp.path()), before) << bad;
+    }
 }

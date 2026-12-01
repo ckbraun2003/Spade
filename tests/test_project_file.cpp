@@ -9,6 +9,7 @@
 //   ProjectFile.LoadingAFileThatIsNotThereIsAnIoError             the path in the message
 //   ProjectFile.TheNameRulesIncludeWindowsDeviceNames             PF3: CON, NUL, COM1, LPT9 ... (any case, with or without an extension after a dot) cannot be a project's name
 //   ProjectFile.LibraryFoldersMayNotNestOrDifferOnlyInCase        PF3: a library's folder inside another's (either way round) is refused, naming the path
+//   ProjectFile.WindowsNamesAndCharactersAreRefusedPerSegment   (a): device names as a root name and as any path or scene segment, trailing dot or space, * ? " < > | and control characters
 //   ProjectFile.OriginFieldsAreChecked                            PF3: a version of 0, a hash that is not "sha256:<64 lowercase hex>", an empty name
 //   ProjectFile.TheVersionIsReadFirstAndRefusedByPathWhenBad      PF2: missing, duplicate and non-integer project_version are refused naming the key and the line
 //   ProjectFile.TheFileNameIsTheProjectName                       PF4: <name>.spade-project.yaml whose name differs from its stem is refused by load_project_file, naming both
@@ -340,4 +341,46 @@ TEST(ProjectFile, RootsAreResolvedAgainstTheProjectFolderAndNothingElse) {
     for (std::size_t i = 0; i < roots->size(); ++i) {
         EXPECT_EQ((*again)[i].path, (*roots)[i].path);
     }
+}
+
+TEST(ProjectFile, WindowsNamesAndCharactersAreRefusedPerSegment) {
+    // (a) a library named nul would make add_library create library/nul, which Windows treats as a device
+    for (const char* bad : {"con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"}) {
+        ProjectFile p = race_day();
+        p.libraries[1].name = bad;
+        EXPECT_TRUE(refused(p, "project.libraries[1].name")) << bad << " is a device name";
+        p = race_day();
+        p.libraries[0].origin->name = bad;
+        EXPECT_TRUE(refused(p, "project.libraries[0].origin.name")) << bad;
+    }
+    for (const char* fine : {"console", "com10", "lpt0", "comet", "nulx", "aux2"}) {
+        ProjectFile p = race_day();
+        p.libraries[1].name = fine;
+        p.libraries[1].path = std::string("library/") + fine;
+        EXPECT_TRUE(spade::scene::validate_project_file(p).has_value()) << fine;
+    }
+    // any SEGMENT of a library path or a scene path: a device name (with or without an extension, any case), a trailing dot or space, the characters * ? " < > |
+    for (const char* bad : {"library/nul", "library/NUL", "library/com1", "library/Aux.txt", "con/x", "library/lpt3.d/x", "library/x.", "library/x ", "library/ x/y",
+                            "library/a*b", "library/a?b", "library/a\"b", "library/a<b", "library/a>b", "library/a|b", "library/a\tb", "library/a\x01" "b"}) {
+        ProjectFile p = race_day();
+        p.libraries[1].path = bad;
+        EXPECT_TRUE(refused(p, "project.libraries[1].path")) << "'" << bad << "'";
+    }
+    for (const char* bad : {"scenes/con.scene.yaml", "scenes/NUL.scene.yaml", "scenes/nul/lap.scene.yaml", "scenes/lap .scene.yaml", "scenes/a*b.scene.yaml", "scenes/a?b.scene.yaml",
+                            "scenes/a\"b.scene.yaml", "scenes/a<b.scene.yaml", "scenes/a>b.scene.yaml", "scenes/a|b.scene.yaml", "scenes/a\tb.scene.yaml", "scenes/x./lap.scene.yaml"}) {
+        ProjectFile p = race_day();
+        p.scenes[1] = bad;
+        EXPECT_TRUE(refused(p, "project.scenes[1]")) << "'" << bad << "'";
+    }
+    // control characters in the project name
+    for (const char* bad : {"a\tb", "a\nb", "a\rb", "a\x01" "b", "a\x1f" "b", "a\x7f" "b"}) {
+        ProjectFile p = race_day();
+        p.name = bad;
+        EXPECT_TRUE(refused(p, "project.name")) << "control character in a name";
+    }
+    // ordinary names with spaces, dots and dashes stay fine
+    ProjectFile p = race_day();
+    p.libraries[1].path = "library/my lib.v2";
+    p.scenes[1] = "scenes/lap 2.final.scene.yaml";
+    EXPECT_TRUE(spade::scene::validate_project_file(p).has_value());
 }
