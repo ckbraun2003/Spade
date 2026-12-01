@@ -1588,3 +1588,16 @@ TEST(RotorMotorEntry, AThrottleCommandGoesThroughTheTableThenTheThrustToSpeedMap
     EXPECT_EQ(motor_target_omega(e, MotorCommandKind::throttle, std::numeric_limits<float>::quiet_NaN(), false), 0.0f);
     EXPECT_EQ(motor_target_omega(e, MotorCommandKind::throttle, -1.0f, false), 0.0f);
 }
+
+// M9 (pure layer): an infinite value asks for nothing in every kind, armed or not (an armed rotor then idles): rotor.cpp's isfinite exit, pinned.
+TEST(RotorMotorEntry, AnInfiniteCommandAsksForNothingInEveryKind) {
+    MotorEntry e = CompetitionMotor();
+    e.throttle_table = kCurve;
+    const float inf = std::numeric_limits<float>::infinity();
+    const float idle = std::sqrt(kMotorIdleN / e.thrust_coeff);
+    for (const MotorCommandKind kind : {MotorCommandKind::rotor_speed, MotorCommandKind::thrust_n, MotorCommandKind::throttle}) {
+        EXPECT_EQ(motor_target_omega(e, kind, inf, false), 0.0f) << static_cast<int>(kind);
+        EXPECT_EQ(motor_target_omega(e, kind, -inf, false), 0.0f) << static_cast<int>(kind);
+        EXPECT_NEAR(motor_target_omega(e, kind, inf, true), idle, idle * 4e-7f) << static_cast<int>(kind);
+    }
+}

@@ -20,6 +20,7 @@
 #include "vehicles/model_type.hpp"
 #include "vehicles/quadrotor.hpp"
 #include "vehicles/rotor.hpp"
+#include "vehicles/spawn_overrides.hpp"
 #include "vehicles/throttle_point.hpp"
 #include "world/builder.hpp"
 
@@ -347,6 +348,7 @@ TEST(MotorEntrySim, TheArmedFlagRidesTheSnapshot) {
     ASSERT_TRUE(f.sim.step(5).has_value());
     const auto armed_blob = f.sim.snapshot();
     ASSERT_TRUE(armed_blob.has_value());
+    EXPECT_EQ(armed_blob->bytes().size(), disarmed_blob->bytes().size());  // M3: the flag lives in an existing lane, the blob does not grow
     const uint64_t armed_digest = spade::testing::state_digest(f.sim);
 
     ASSERT_TRUE(f.sim.restore(*disarmed_blob).has_value());
@@ -408,38 +410,139 @@ TEST(MotorEntrySim, ArmedFloorsEveryKindAtIdleAndTheOtherVehicleIsUntouched) {
     }
 }
 
-// M8, M9: every refusal names its cause and changes nothing (the whole state digest is equal, also when ONE of four values is bad).
+// M8, M9: every refusal names its cause and changes nothing: the state digest is compared after EACH refused call, for every kind.
 TEST(MotorEntrySim, ARefusedSetMotorCommandsChangesNothing) {
     Flight f = MakeFlight(FlightQuad());
     const float good[4] = {0.5f, 0.5f, 0.5f, 0.5f};
     ASSERT_TRUE(f.sim.set_motor_commands(f.a, MotorCommandKind::throttle, good).has_value());
     const uint64_t before = spade::testing::state_digest(f.sim);
+    const auto unchanged = [&](const char* what) { EXPECT_EQ(spade::testing::state_digest(f.sim), before) << what; };
 
     const float three[3] = {0.5f, 0.5f, 0.5f};
-    const auto count = f.sim.set_motor_commands(f.a, MotorCommandKind::throttle, three);
-    ASSERT_FALSE(count.has_value());
-    EXPECT_EQ(count.error().code, spade::Code::invalid_argument);
-    EXPECT_NE(count.error().context.find("set_motor_commands: expected 4"), std::string::npos) << count.error().context;
-    EXPECT_NE(count.error().context.find("got 3"), std::string::npos) << count.error().context;
+    for (const MotorCommandKind kind : {MotorCommandKind::rotor_speed, MotorCommandKind::thrust_n, MotorCommandKind::throttle}) {
+        const auto count = f.sim.set_motor_commands(f.a, kind, three);
+        ASSERT_FALSE(count.has_value());
+        EXPECT_EQ(count.error().code, spade::Code::invalid_argument);
+        EXPECT_NE(count.error().context.find("set_motor_commands: expected 4"), std::string::npos) << count.error().context;
+        EXPECT_NE(count.error().context.find("got 3"), std::string::npos) << count.error().context;
+        unchanged("wrong count");
+    }
 
-    const auto kind = f.sim.set_motor_commands(f.a, static_cast<MotorCommandKind>(7), good);
-    ASSERT_FALSE(kind.has_value());
-    EXPECT_EQ(kind.error().code, spade::Code::invalid_argument);
+    const auto unknown = f.sim.set_motor_commands(f.a, static_cast<MotorCommandKind>(7), good);
+    ASSERT_FALSE(unknown.has_value());
+    EXPECT_EQ(unknown.error().code, spade::Code::invalid_argument);
+    unchanged("unknown kind");
 
-    for (const float bad : {kNaN, -0.1f, kInf}) {
-        const float one_bad[4] = {0.5f, 0.5f, bad, 0.5f};
-        const auto refused = f.sim.set_motor_commands(f.a, MotorCommandKind::throttle, one_bad);
-        ASSERT_FALSE(refused.has_value()) << bad;
-        EXPECT_EQ(refused.error().code, spade::Code::invalid_argument);
-        EXPECT_NE(refused.error().context.find("every value must be finite and >= 0"), std::string::npos) << refused.error().context;
+    for (const MotorCommandKind kind : {MotorCommandKind::rotor_speed, MotorCommandKind::thrust_n, MotorCommandKind::throttle}) {
+        for (const float bad : {kNaN, -0.1f, kInf}) {
+            for (std::size_t at = 0; at < 4; ++at) {  // the bad value in each of the four places: nothing of the other three is written
+                float values[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+                values[at] = bad;
+                const auto refused = f.sim.set_motor_commands(f.a, kind, values);
+                ASSERT_FALSE(refused.has_value()) << static_cast<int>(kind) << " " << bad << " at " << at;
+                EXPECT_EQ(refused.error().code, spade::Code::invalid_argument);
+                EXPECT_NE(refused.error().context.find("every value must be finite and >= 0"), std::string::npos) << refused.error().context;
+                unchanged("bad value");
+            }
+        }
     }
 
     const spade::VehicleRef null_ref{};
     const float four[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     const auto raw = f.sim.set_rotor_commands(null_ref, four);
-    const auto motor = f.sim.set_motor_commands(null_ref, MotorCommandKind::throttle, good);
     ASSERT_FALSE(raw.has_value());
-    ASSERT_FALSE(motor.has_value());
-    EXPECT_EQ(motor.error().code, raw.error().code);
-    EXPECT_EQ(spade::testing::state_digest(f.sim), before);
+    for (const MotorCommandKind kind : {MotorCommandKind::rotor_speed, MotorCommandKind::thrust_n, MotorCommandKind::throttle}) {
+        const auto motor = f.sim.set_motor_commands(null_ref, kind, good);
+        ASSERT_FALSE(motor.has_value());
+        EXPECT_EQ(motor.error().code, raw.error().code);
+        unchanged("null ref");
+    }
+}
+
+// M8: an unflushed vehicle and a stale ref (a despawned vehicle) are refused by set_motor_commands and set_armed with the SAME code as
+// set_rotor_commands gives, and nothing changes after each refused call.
+TEST(MotorEntrySim, AnUnflushedVehicleAndAStaleRefAreRefusedLikeSetRotorCommands) {
+    const float four[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    {
+        Flight f = MakeFlight(FlightQuad(), /*flush=*/false);
+        const uint64_t before = spade::testing::state_digest(f.sim);
+        const auto raw = f.sim.set_rotor_commands(f.a, four);
+        ASSERT_FALSE(raw.has_value());
+        for (const MotorCommandKind kind : {MotorCommandKind::rotor_speed, MotorCommandKind::thrust_n, MotorCommandKind::throttle}) {
+            const auto motor = f.sim.set_motor_commands(f.a, kind, four);
+            ASSERT_FALSE(motor.has_value());
+            EXPECT_EQ(motor.error().code, raw.error().code);
+            EXPECT_EQ(spade::testing::state_digest(f.sim), before);
+        }
+    }
+    Flight f = MakeFlight(FlightQuad());
+    const spade::VehicleRef stale = f.b;
+    ASSERT_TRUE(f.sim.despawn(stale.body).has_value());
+    ASSERT_TRUE(f.sim.flush_structural().has_value());
+    const uint64_t before = spade::testing::state_digest(f.sim);
+    const auto raw = f.sim.set_rotor_commands(stale, four);
+    ASSERT_FALSE(raw.has_value());
+    for (const MotorCommandKind kind : {MotorCommandKind::rotor_speed, MotorCommandKind::thrust_n, MotorCommandKind::throttle}) {
+        const auto motor = f.sim.set_motor_commands(stale, kind, four);
+        ASSERT_FALSE(motor.has_value());
+        EXPECT_EQ(motor.error().code, raw.error().code);
+        EXPECT_EQ(spade::testing::state_digest(f.sim), before);
+    }
+    for (const bool on : {true, false}) {
+        const auto armed = f.sim.set_armed(stale, on);
+        ASSERT_FALSE(armed.has_value());
+        EXPECT_EQ(armed.error().code, raw.error().code);
+        EXPECT_EQ(spade::testing::state_digest(f.sim), before);
+    }
+}
+
+// M4: disarming sets the command to 0 and the REAL shaft speed then decays with tau_down, not tau (tau 20 ms up, 100 ms down, one 1 ms tick a step):
+// from the full-throttle speed, 50 ticks after the disarm it is w0 * exp(-50 ms / 100 ms), not w0 * exp(-50 ms / 20 ms).
+TEST(MotorEntrySim, DisarmingLetsTheShaftDecayWithTauDown) {
+    Flight f = MakeFlight(FlightQuad());
+    spade::VehicleSpawn where;
+    where.pos = glm::vec3(10.0f, 50.0f, 0.0f);
+    where.overrides.tau_up = 0.02f;
+    where.overrides.tau_down = 0.1f;
+    const auto c = f.sim.spawn(0, f.model, where);
+    ASSERT_TRUE(c.has_value());
+    ASSERT_TRUE(f.sim.flush_structural().has_value());
+    ASSERT_TRUE(f.sim.set_armed(*c, true).has_value());
+    const float full[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    ASSERT_TRUE(f.sim.set_motor_commands(*c, MotorCommandKind::throttle, full).has_value());
+    ASSERT_TRUE(f.sim.step(300).has_value());  // 15 rise time constants: at the 8 N speed
+    const double w0 = static_cast<double>(RowsOf(f.sim, *c)[0].omega);
+    EXPECT_NEAR(w0, std::sqrt(8.0 / static_cast<double>(kKT)), w0 * 1e-3);
+    ASSERT_TRUE(f.sim.set_armed(*c, false).has_value());
+    for (const auto& row : RowsOf(f.sim, *c)) {
+        EXPECT_EQ(row.armed, 0u);
+        EXPECT_EQ(row.omega_cmd, 0.0f);
+    }
+    ASSERT_TRUE(f.sim.step(50).has_value());
+    for (const auto& row : RowsOf(f.sim, *c)) {
+        EXPECT_NEAR(static_cast<double>(row.omega), w0 * std::exp(-0.05 / 0.1), w0 * 2e-4);
+    }
+}
+
+// M9: throttle 0 is a real command: with the table's first point above 0 N the entry gives that point's speed, not 0 (disarmed: no floor to hide it).
+TEST(MotorEntrySim, ThrottleZeroIsARealCommandWhenTheFirstPointIsAboveZero) {
+    QuadrotorParams p = QuadWithATable();
+    p.throttle_table = {{0.0f, 1.0f}, {0.5f, 2.0f}, {1.0f, 8.0f}};
+    for (auto& rotor : p.rotors) {
+        rotor.thrust_coeff = kKT;
+        rotor.omega_max = kCap;
+    }
+    p.name = "first_point_quad";
+    p.param_schema_id = 7;
+    p.visual_ref = "meshes/first_point_quad";
+    p.mass = 1.0f;
+    p.inertia_diag = glm::vec3(0.01f, 0.02f, 0.01f);
+    p.arm_length = 0.2f;
+    p.proxy_radius = 0.18f;
+    p.imu.rate_divider = 1;
+    Flight f = MakeFlight(Build(p));
+    const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(f.sim.set_motor_commands(f.a, MotorCommandKind::throttle, zero).has_value());
+    const float want = static_cast<float>(std::sqrt(1.0 / static_cast<double>(kKT)));
+    for (const auto& row : RowsOf(f.sim, f.a)) EXPECT_NEAR(row.omega_cmd, want, want * 4e-7f);
 }
