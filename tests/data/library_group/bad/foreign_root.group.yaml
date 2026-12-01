@@ -1,0 +1,5 @@
+group_version: 1
+group:
+  name: "bad"
+  members:
+    - {name: "one", object: "extra:object.box", pose: {position: [0, 0, 0], orientation: [1, 0, 0, 0], scale: 1}}

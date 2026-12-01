@@ -306,11 +306,11 @@ std::optional<EntryPeek> peek_entry(const SetEntry& entry, std::string* why) {
 }
 
 LibraryResult<ListPage> list_entries(const LibrarySet& set, const ListFilter& filter) {
-    static const std::set<std::string> kinds = {"",      "model", "object", "part",
-                                                "drone", "world", "mesh",   "opaque"};
+    static const std::set<std::string> kinds = {"",      "model", "object", "group",
+                                                "part",  "drone", "world",  "mesh", "opaque"};
     if (kinds.count(filter.kind) == 0) {
         return std::unexpected(make("invalid_request",
-                                    "kind must be model, object, part, drone, world, mesh or opaque, got '" + filter.kind + "'",
+                                    "kind must be model, object, group, part, drone, world, mesh or opaque, got '" + filter.kind + "'",
                                     {}, {}, {}, "kind"));
     }
     for (const std::string& r : filter.roots) {

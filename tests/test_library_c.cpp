@@ -477,28 +477,32 @@ TEST(LibraryC, ComposeRunsConcurrentlyOnOneHandle) {
     ASSERT_EQ(spade_lib_open(open_text.c_str(), &handle, &opened), 0) << (opened != nullptr ? opened : "");
     spade_lib_free(opened);
     const std::string request = compose_request(scene_text("flat")).dump();
-    std::vector<std::string> answers(4);
-    std::vector<int> codes(4, -1);
+    // the answer one thread alone gets, taken first: every answer of every iteration of every thread must be these bytes
+    char* first_response = nullptr;
+    ASSERT_EQ(spade_lib_call(handle, "compose", request.c_str(), &first_response), 0);
+    ASSERT_NE(first_response, nullptr);
+    const std::string expected = first_response;
+    spade_lib_free(first_response);
+    std::vector<int> wrong_code(4, 0);
+    std::vector<int> wrong_bytes(4, 0);
     std::vector<std::thread> threads;
-    for (std::size_t t = 0; t < answers.size(); ++t) {
+    for (std::size_t t = 0; t < wrong_code.size(); ++t) {
         threads.emplace_back([&, t] {
             for (int i = 0; i < 10; ++i) {
                 char* response = nullptr;
-                codes[t] = spade_lib_call(handle, "compose", request.c_str(), &response);
-                if (response != nullptr) {
-                    answers[t] = response;
-                    spade_lib_free(response);
-                }
+                if (spade_lib_call(handle, "compose", request.c_str(), &response) != 0) ++wrong_code[t];
+                if (response == nullptr || expected != response) ++wrong_bytes[t];
+                if (response != nullptr) spade_lib_free(response);
             }
         });
     }
     for (std::thread& t : threads) t.join();
     spade_lib_close(handle);
-    for (std::size_t t = 0; t < answers.size(); ++t) {
-        EXPECT_EQ(codes[t], 0) << t;
-        EXPECT_EQ(answers[t], answers[0]) << "thread " << t << " answered other bytes";
+    for (std::size_t t = 0; t < wrong_code.size(); ++t) {
+        EXPECT_EQ(wrong_code[t], 0) << "thread " << t;
+        EXPECT_EQ(wrong_bytes[t], 0) << "thread " << t << " answered other bytes in some iteration";
     }
-    EXPECT_FALSE(answers[0].empty());
+    EXPECT_FALSE(expected.empty());
 }
 
 // C12. Covered: an absolute world path (the scene reader refuses it), a base_dir that is not absolute, and a missing key each refuse by name; a path that climbs out with .. is compose_07.
@@ -522,6 +526,21 @@ TEST(LibraryC, ComposeReadsOnlyUnderTheBaseDir) {
     const Exchange missing = run(Json{{"roots", Json::array()}}, "compose", no_scene);
     EXPECT_EQ(missing.response.at("refusal").at("code"), "invalid_request");
     EXPECT_EQ(missing.response.at("refusal").at("field"), "scene");
+}
+
+// C4, the words half. Covered: every compose refusal names its cause, in the real answer and in the golden that documents it.
+TEST(LibraryC, EveryComposeRefusalNamesItsCause) {
+    std::size_t refusals = 0;
+    for (const fs::path& file : golden_files()) {
+        if (file.filename().string().rfind("compose_", 0) != 0 || file.filename().string().rfind("compose_placement", 0) == 0) continue;
+        const Json golden = load_golden(file);
+        if (golden.at("response").at("ok").get<bool>()) continue;
+        ++refusals;
+        const Exchange ex = run(golden.value("open", Json()), "compose", golden.at("request"));
+        EXPECT_FALSE(ex.response.at("refusal").at("message").get<std::string>().empty()) << file.filename().string() << ": the real answer has no message";
+        EXPECT_FALSE(golden.at("response").at("refusal").at("message").get<std::string>().empty()) << file.filename().string() << ": the golden has no message";
+    }
+    EXPECT_GE(refusals, 7u);
 }
 
 // C10. Covered: every response carries minor 1 (the existing goldens carry it, and nothing else of theirs moved).

@@ -1,0 +1,5 @@
+library_version: 3
+name: tracks
+depends: [default]
+indexes:
+  - index.yaml

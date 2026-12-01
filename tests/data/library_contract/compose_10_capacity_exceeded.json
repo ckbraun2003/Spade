@@ -23,7 +23,7 @@
   "refusal": {
    "code": "capacity_exceeded",
    "severity": "error",
-   "message": "",
+   "message": "scene 'gate': the composed capacity 'bodies' would be 4294967301 (the world's 1, plus 5 for the vehicles, plus 4294967295 spare), beyond 2^32 - 1; lower the scene's spare count",
    "root": null,
    "path": null,
    "id": null,

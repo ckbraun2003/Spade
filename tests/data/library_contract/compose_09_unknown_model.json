@@ -23,7 +23,7 @@
   "refusal": {
    "code": "scene_invalid",
    "severity": "error",
-   "message": "",
+   "message": "vehicle 'gate_0': unknown model 'no_such_model'; the scene declares no model of that name",
    "root": null,
    "path": null,
    "id": null,

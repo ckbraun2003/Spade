@@ -92,7 +92,7 @@ struct FindResult {
 [[nodiscard]] LibraryResult<FindResult> find_entry(const LibrarySet& set, std::string_view id, const FindOptions& options);
 
 // The set's entries, filtered and paged. Refused: root_not_loaded (a filter root that is not open) and
-// invalid_request (a kind that is not one of the seven).
+// invalid_request (a kind that is not one of the eight).
 [[nodiscard]] LibraryResult<ListPage> list_entries(const LibrarySet& set, const ListFilter& filter);
 
 // The entry's computed hash. io_error (with the entry's id and the file's path) if a file cannot be read.
