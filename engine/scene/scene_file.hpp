@@ -98,8 +98,10 @@ namespace spade::scene {
 //   6  adds `collision` to a model (L82), its contact shape (physics::ShapeDesc), written only when
 //      a model has one. Any shape makes the scene version 6, whatever else it holds;
 //   7  adds groups, views, an asset's layer, source, source_hash and source_pose, and a group's generator (A2 of the builder spec), each written only when set; a
-//      scene with none is written as before, byte for byte.
-inline constexpr uint32_t kSceneFileVersion = 7;
+//      scene with none is written as before, byte for byte;
+//   8  adds a material's `pattern` (any kind, the world file's encoding) and `pbr: {metallic, roughness}` (realistic materials), each written only when a material has
+//      one; a scene with neither keeps the version it has. An older document naming either is refused by key and schema.
+inline constexpr uint32_t kSceneFileVersion = 8;
 inline constexpr uint32_t kSceneFileOldestVersion = 1;
 
 // The world a scene is placed in (SCN-001).

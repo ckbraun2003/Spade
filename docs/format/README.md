@@ -14,8 +14,8 @@ mesh named by its content hash.
 | Kind | Extension | Constant | Version | Reader and writer (one validator each) | Example |
 |---|---|---|---|---|---|
 | world | `*.world.yaml` | `kWorldFileVersion` | 6 | `engine/world/world_file.hpp` | [bounce_lane.world.yaml](examples/bounce_lane.world.yaml) |
-| scene | `*.scene.yaml` | `kSceneFileVersion` | 7 | `engine/scene/scene_file.hpp` | [bounce_lane.scene.yaml](examples/bounce_lane.scene.yaml) |
-| object | `*.object.yaml` | `kObjectFileVersion` | 1 | `engine/scene/object_file.hpp` | [box.object.yaml](examples/box.object.yaml) |
+| scene | `*.scene.yaml` | `kSceneFileVersion` | 8 | `engine/scene/scene_file.hpp` | [bounce_lane.scene.yaml](examples/bounce_lane.scene.yaml) |
+| object | `*.object.yaml` | `kObjectFileVersion` | 2 | `engine/scene/object_file.hpp` | [box.object.yaml](examples/box.object.yaml) |
 | group | `*.group.yaml` | `kGroupFileVersion` | 1 | `engine/scene/group_file.hpp` | [slalom.group.yaml](examples/slalom.group.yaml) |
 | project | `<name>.spade-project.yaml` | `kProjectFileVersion` | 1 | `engine/scene/project_file.hpp` (making and opening one: `engine/scene/project.hpp`) | [bounce_lane.spade-project.yaml](examples/bounce_lane.spade-project.yaml) |
 | model | `*.model.yaml` | `kModelFileVersion` | 2 | `engine/scene/model_file.hpp` | [crate.model.yaml](examples/crate.model.yaml) |

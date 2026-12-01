@@ -308,7 +308,7 @@ TEST(MaterialKeysV8, AnObjectKeyInAVersion1DocumentIsRefusedNamingIt) {
     const spade::Result<sc::ObjectFile> future = sc::object_from_yaml(replace_once(pbr_text, "object_version: 2", "object_version: 3"));
     ASSERT_FALSE(future.has_value());
     EXPECT_EQ(future.error().code, Code::schema_mismatch);
-    EXPECT_TRUE(contains(future.error().context, "reads versions 1-2") || contains(future.error().context, "1 and 2") || contains(future.error().context, "1-2")) << future.error().context;
+    EXPECT_TRUE(contains(future.error().context, "versions 1 to 2")) << future.error().context;
 }
 
 TEST(MaterialKeysV8, PlacingAnObjectCarriesItsMaterialsAndRefusesAConflict) {

@@ -78,10 +78,12 @@ constexpr uint32_t kMeshPartsVersion = 3;
 constexpr uint32_t kPropulsionVersion = 4;
 constexpr uint32_t kAirflowVersion = 5;
 constexpr uint32_t kCollisionVersion = 6;
-constexpr uint32_t kGroupsVersion = 7;  // groups, views, an asset's layer, source, source_hash and source_pose (A2)
+constexpr uint32_t kGroupsVersion = 7;     // groups, views, an asset's layer, source, source_hash and source_pose (A2)
+constexpr uint32_t kMaterialsVersion = 8;  // a material's pattern and pbr (realistic materials)
 static_assert(kSceneFileOldestVersion < kPartsVersion && kPartsVersion < kMeshPartsVersion &&
                   kMeshPartsVersion < kPropulsionVersion && kPropulsionVersion < kAirflowVersion &&
-                  kAirflowVersion < kCollisionVersion && kCollisionVersion < kGroupsVersion && kGroupsVersion <= kSceneFileVersion,
+                  kAirflowVersion < kCollisionVersion && kCollisionVersion < kGroupsVersion && kGroupsVersion < kMaterialsVersion &&
+                  kMaterialsVersion <= kSceneFileVersion,
               "this build reads the versions that carry parts, mesh parts, chains, airflow regions and shapes");
 
 // The schema a diagnostic blames: the file's OWN declared version wherever
@@ -154,7 +156,16 @@ static_assert(physics::airflow::kXMinus == 0 && physics::airflow::kXPlus == 1 &&
     return false;
 }
 
+// A material with a pattern or a pbr makes the scene version 8, whatever else it holds.
+[[nodiscard]] bool uses_material_keys(const SceneDesc& scene) {
+    for (const MaterialDesc& m : scene.materials) {
+        if (m.pattern || m.pbr) return true;
+    }
+    return false;
+}
+
 [[nodiscard]] uint32_t written_version(const SceneDesc& scene) {
+    if (uses_material_keys(scene)) return kMaterialsVersion;
     if (uses_groups_version(scene)) return kGroupsVersion;
     for (const vehicles::ModelType& m : scene.models) {
         if (m.shape) return kCollisionVersion;
@@ -1836,7 +1847,8 @@ template <std::size_t N, class E>
     if (!materials) return std::unexpected(materials.error());
     for (std::size_t i = 0; i < materials->size(); ++i) {
         const Result<MaterialDesc> m =
-            yaml_text::parse_material((*materials)[i], "scene.materials[" + dec(i) + "]", file_schema);
+            yaml_text::parse_material((*materials)[i], "scene.materials[" + dec(i) + "]", file_schema,
+                                      yaml_text::MaterialKeys{*version >= kMaterialsVersion, *version >= kMaterialsVersion, *version >= kMaterialsVersion});
         if (!m) return std::unexpected(m.error());
         out.materials.push_back(*m);
     }
@@ -2056,9 +2068,6 @@ Result<void> detail::validate_materials(std::span<const MaterialDesc> materials,
         const MaterialDesc& m = materials[i];
         if (Result<void> r = validate_material(m, std::string(label) + " " + dec(i)); !r) {
             return r;
-        }
-        if (m.pattern) {
-            return std::unexpected(invalid(std::string(label) + " " + dec(i) + " has a pattern, which this file does not carry: a surface pattern is a world file material's (schema v5)"));
         }
         for (std::size_t j = 0; j < i; ++j) {
             if (materials[j].name == m.name) {

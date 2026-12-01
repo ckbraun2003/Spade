@@ -8,6 +8,7 @@
 #include <exception>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -42,7 +43,9 @@ using yaml_text::path_text;
 // detail::kAssetKeySetVersion, and this assert then asks for the new keys to
 // be gated by version and for a new object_version, mapped here.
 constexpr uint32_t kObjectBlockSceneVersion = 3;
-static_assert(kObjectFileVersion == 1, "one mapping per object version: map the new version's key set here");
+static_assert(kObjectFileVersion == 2, "one mapping per object version: map the new version's key set here (version 2 adds only a material's pattern and pbr)");
+// The first object version that carries a material's `pattern` and `pbr`.
+constexpr uint32_t kObjectMaterialsVersion = 2;
 static_assert(kObjectBlockSceneVersion <= kSceneFileVersion,
               "this build reads the scene key set object_version 1 borrows");
 // Scene version 7 added keys to the asset block (layer, source, source_hash, source_pose), gated by version: parse_asset and validate_asset
@@ -53,6 +56,7 @@ static_assert(detail::kAssetKeySetVersion > kObjectBlockSceneVersion,
 // Every diagnostic blames the file's own schema (property 3), never the scene
 // schema whose key set the object block borrows.
 constexpr std::string_view kSchema = "object schema v1";
+[[nodiscard]] std::string schema_of(uint32_t version) { return "object schema v" + dec(version); }
 // The top level's name in a diagnostic.
 constexpr std::string_view kTop = "object file";
 // An object with no name, in validate_asset()'s "<unnamed> has no name".
@@ -100,13 +104,22 @@ constexpr std::string_view kMaterialsComment = R"YAML(
 # reuses an identical one of the same name.
 )YAML";
 
+// The lowest version that holds the object: 2 when a material has a pattern or a pbr, else 1.
+[[nodiscard]] uint32_t written_version(const ObjectFile& file) {
+    for (const MaterialDesc& m : file.materials) {
+        if (m.pattern || m.pbr) return kObjectMaterialsVersion;
+    }
+    return 1;
+}
+
 [[nodiscard]] std::string emit(const ObjectFile& file) {
     std::string out;
     out.reserve(2048);
     out += kHeaderRule;
-    out += "# Spade object file -- schema version " + dec(kObjectFileVersion) + ".\n";
+    const uint32_t version = written_version(file);
+    out += "# Spade object file -- schema version " + dec(version) + ".\n";
     out += kFileHeader;
-    out += "\nobject_version: " + dec(kObjectFileVersion) + "\n";
+    out += "\nobject_version: " + dec(version) + "\n";
 
     // The scene's per-asset block, as a mapping.
     out += kObjectComment;
@@ -140,21 +153,23 @@ constexpr std::string_view kMaterialsComment = R"YAML(
     if (!version_node) return std::unexpected(version_node.error());
     const Result<uint32_t> version = parse_uint<uint32_t>(*version_node, "object_version");
     if (!version) return std::unexpected(version.error());
-    if (*version != kObjectFileVersion) {
+    if (*version < 1 || *version > kObjectFileVersion) {
         return std::unexpected(Error{Code::schema_mismatch, "object file is schema version " + dec(*version) +
-                                                                ", this build reads version " +
-                                                                dec(kObjectFileVersion) + " only" +
+                                                                ", this build reads versions 1 to " +
+                                                                dec(kObjectFileVersion) +
                                                                 mark_of(*version_node)});
     }
+    // Every diagnostic below blames the file's own version.
+    const std::string file_schema = schema_of(*version);
 
-    if (Result<void> r = yaml_text::check_map(root, kTop, {"object_version", "object", "materials"}, kSchema); !r) {
+    if (Result<void> r = yaml_text::check_map(root, kTop, {"object_version", "object", "materials"}, file_schema); !r) {
         return std::unexpected(r.error());
     }
 
     ObjectFile out{};
     const Result<YAML::Node> object_node = field(root, "object", kTop);
     if (!object_node) return std::unexpected(object_node.error());
-    Result<SceneAsset> object = detail::parse_asset(*object_node, "object", kSchema, kObjectBlockSceneVersion);
+    Result<SceneAsset> object = detail::parse_asset(*object_node, "object", file_schema, kObjectBlockSceneVersion);
     if (!object) return std::unexpected(object.error());
     out.object = std::move(*object);
 
@@ -166,7 +181,8 @@ constexpr std::string_view kMaterialsComment = R"YAML(
             return std::unexpected(at(list, "materials must be a sequence"));
         }
         for (std::size_t i = 0; i < list.size(); ++i) {
-            const Result<MaterialDesc> m = yaml_text::parse_material(list[i], "materials[" + dec(i) + "]", kSchema);
+            const Result<MaterialDesc> m = yaml_text::parse_material(list[i], "materials[" + dec(i) + "]", file_schema,
+                                           yaml_text::MaterialKeys{*version >= kObjectMaterialsVersion, *version >= kObjectMaterialsVersion, *version >= kObjectMaterialsVersion});
             if (!m) return std::unexpected(m.error());
             out.materials.push_back(*m);
         }
@@ -227,9 +243,31 @@ constexpr std::string_view kMaterialsComment = R"YAML(
            std::bit_cast<uint32_t>(a.w) == std::bit_cast<uint32_t>(b.w);
 }
 
+// A pattern as the file writes it (its canonical text compares it bit for bit); an unvalidated one the writer would index out of range is named as invalid.
+[[nodiscard]] std::string pattern_text(const std::optional<SurfacePatternDesc>& p) {
+    if (!p) return "no pattern";
+    if (static_cast<uint32_t>(p->kind) >= kSurfacePatternKindCount || p->axis > 2) return "an invalid pattern";
+    return yaml_text::surface_pattern_flow(*p);
+}
+
+[[nodiscard]] std::string pbr_text(const std::optional<PbrDesc>& p) {
+    if (!p) return "no pbr";
+    return "metallic " + shortest(p->metallic) + ", roughness " + shortest(p->roughness);
+}
+
+[[nodiscard]] bool same_pbr(const std::optional<PbrDesc>& a, const std::optional<PbrDesc>& b) {
+    if (a.has_value() != b.has_value()) return false;
+    return !a || (std::bit_cast<uint32_t>(a->metallic) == std::bit_cast<uint32_t>(b->metallic) &&
+                  std::bit_cast<uint32_t>(a->roughness) == std::bit_cast<uint32_t>(b->roughness));
+}
+
+[[nodiscard]] bool same_pattern(const std::optional<SurfacePatternDesc>& a, const std::optional<SurfacePatternDesc>& b) {
+    return pattern_text(a) == pattern_text(b);
+}
+
 // Every field in which the object's material (`here`) differs from the
 // scene's of the same name, each with both values; empty when they are
-// identical. The name is the same by construction.
+// identical (base_color, shading, pattern and pbr, bit for bit). The name is the same by construction.
 [[nodiscard]] std::string differences(const MaterialDesc& here, const MaterialDesc& scene) {
     std::string out;
     const auto differs = [&](std::string_view key, const std::string& ours, const std::string& theirs) {
@@ -241,6 +279,12 @@ constexpr std::string_view kMaterialsComment = R"YAML(
     }
     if (here.shading != scene.shading) {
         differs("shading", shading_text(here.shading), shading_text(scene.shading));
+    }
+    if (!same_pattern(here.pattern, scene.pattern)) {
+        differs("pattern", pattern_text(here.pattern), pattern_text(scene.pattern));
+    }
+    if (!same_pbr(here.pbr, scene.pbr)) {
+        differs("pbr", pbr_text(here.pbr), pbr_text(scene.pbr));
     }
     return out;
 }
