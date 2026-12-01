@@ -1002,6 +1002,9 @@ TEST(LibraryC, TheBoundsGoldensExist) {
         {"bounds_14_unbounded_plane.json", "a plane collider fills half of space: refused unbounded", Json{{"entry", "bounds:object.plane"}}},
         {"bounds_15_world_entry.json", "a world entry has no placing box: invalid_entry", Json{{"entry", "default:world.open_field"}}},
         {"bounds_16_mesh_entry.json", "a mesh entry: no box known yet, one no_bounds warning", Json{{"entry", "bounds:mesh.body"}}},
+        {"bounds_18_model.json", "a model: the union of its parts' boxes through their mounts (two box parts, one mounted turned a quarter)", Json{{"entry", "bounds:model.duo"}}},
+        {"bounds_19_drone_with_a_model_file.json", "a drone entry with a model file answers its model's box", Json{{"entry", "bounds:drone.duo"}}},
+        {"bounds_20_part_entry.json", "a part entry: no box known yet, one no_bounds warning", Json{{"entry", "default:part.motor.cf_7x16_coreless"}}},
         {"bounds_17_turned_group.json", "a group whose member is turned a quarter and scaled 2: the box of the turned corners", Json{{"entry", "bounds:group.turned"}}},
     };
     for (const auto& c : cases) {

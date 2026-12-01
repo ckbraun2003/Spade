@@ -14,6 +14,8 @@
 
 #include "scene/group_generators.hpp"
 #include "scene/library_query.hpp"
+#include "vehicles/model_part.hpp"
+#include "vehicles/model_type.hpp"
 
 namespace spade::scene {
 namespace {
@@ -103,7 +105,18 @@ Result<std::optional<Aabb>> collider_bounds(const SdfProgram& collider) {
 
 Result<std::optional<Aabb>> object_bounds(const ObjectFile& object) { return collider_bounds(object.object.collider); }
 
-Result<std::optional<Aabb>> model_bounds(const vehicles::ModelType&) { return std::optional<Aabb>{}; }  // RED stub
+Result<std::optional<Aabb>> model_bounds(const vehicles::ModelType& model) {
+    std::optional<Aabb> out;
+    for (const vehicles::PartDesc& part : model.parts) {
+        const Result<Aabb> own = vehicles::part_bounds(part);
+        if (!own) return std::unexpected(Error{own.error().code, own.error().context});  // part_bounds names the part ("part 'arm': ...")
+        SdfPose mount;
+        mount.position = part.mount_pos;
+        mount.rotation = part.mount_orient;
+        unite(out, transformed_box(*own, mount));
+    }
+    return out;
+}
 
 Result<GroupBox> group_bounds(const ResolvedGroup& group) {
     GroupBox out;
@@ -149,8 +162,30 @@ LibraryResult<BoundsAnswer> entry_bounds(const LibrarySet& set, std::string_view
     if (entry.kind == "world") {
         return std::unexpected(refused("invalid_entry", "'" + full + "' is a world entry: a world is not placed, so it has no placing box", full, entry.root));
     }
-    // model, drone and part: the parts' boxes through their mounts (the next slice)
-    return std::unexpected(refused("invalid_entry", "'" + full + "' is a " + entry.kind + " entry: its box is not answered yet", full, entry.root));
+    if (entry.kind == "model" || entry.kind == "drone") {
+        // A drone that is only a parts_map has no model file to read: no box is known for it.
+        if (entry.file.empty()) {
+            BoundsAnswer out;
+            out.warnings.push_back(refused("no_bounds", "'" + full + "' is a drone with a parts map and no model file: compile it to know its box", full, entry.root));
+            return out;
+        }
+        const Result<ModelFile> model = load_model_file(entry.file);
+        if (!model) {
+            LibraryRefusal r = refused("invalid_entry", model.error().context, full, entry.root);
+            r.path = entry.file.generic_string();
+            return std::unexpected(std::move(r));
+        }
+        const Result<std::optional<Aabb>> box = model_bounds(model->model);
+        if (!box) return std::unexpected(refused(refusal_code(box.error().context), "'" + full + "': " + box.error().context, full, entry.root));
+        BoundsAnswer out;
+        out.box = *box;
+        if (!box->has_value()) out.warnings.push_back(refused("no_bounds", "'" + full + "' has no parts, so no box is known", full, entry.root));
+        return out;
+    }
+    // part: its block shape (point, sphere, box, cylinder) is not read yet, so no box is known
+    BoundsAnswer out;
+    out.warnings.push_back(refused("no_bounds", "'" + full + "' is a " + entry.kind + " entry: its shape is not read yet, so no box is known", full, entry.root));
+    return out;
 }
 
 LibraryResult<BoundsAnswer> generated_bounds(const LibrarySet& set, const SceneGeneratorRef& generator) {
