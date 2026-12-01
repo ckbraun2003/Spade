@@ -209,7 +209,7 @@ TEST(TestHygiene, TheFastScanEqualsThePlainScan) {
         "// " + kPattern + "\n" + kPattern + "\n",
         "/* " + kPattern + " \n */ x\n" + kPattern,
         kPattern + kPattern,
-        "temp_dir/**/ectory_path " + kPattern,
+        std::string("temp_dir/**/ec") + "tory_path " + kPattern,  // pieces: the scan strips /**/ and would join the halves in this very file
         "x\n\n" + kPattern + "\n" + kPattern + "y",
         kPattern,
         "",

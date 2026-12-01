@@ -17,6 +17,7 @@ mesh named by its content hash.
 | scene | `*.scene.yaml` | `kSceneFileVersion` | 7 | `engine/scene/scene_file.hpp` | [bounce_lane.scene.yaml](examples/bounce_lane.scene.yaml) |
 | object | `*.object.yaml` | `kObjectFileVersion` | 1 | `engine/scene/object_file.hpp` | [box.object.yaml](examples/box.object.yaml) |
 | group | `*.group.yaml` | `kGroupFileVersion` | 1 | `engine/scene/group_file.hpp` | [slalom.group.yaml](examples/slalom.group.yaml) |
+| project | `<name>.spade-project.yaml` | `kProjectFileVersion` | 1 | `engine/scene/project_file.hpp` (making and opening one: `engine/scene/project.hpp`) | [bounce_lane.spade-project.yaml](examples/bounce_lane.spade-project.yaml) |
 | model | `*.model.yaml` | `kModelFileVersion` | 2 | `engine/scene/model_file.hpp` | [crate.model.yaml](examples/crate.model.yaml) |
 | part | `*.motor/prop/esc/battery.yaml` | `kPartVersion` | 1 | `engine/scene/part_file.hpp` | (generated; see `assets/library/parts/`) |
 | mesh sidecar | `*.spmesh` | `kMeshFileVersion` | 1 | `engine/world/mesh_file.hpp` | (binary) |
@@ -42,6 +43,11 @@ The two tables are the version tables the test checks: it scans the `engine/` he
 
 **Each kind's keys, types, ranges and defaults are in its example file**, in the order the writer emits them, with the writer's own comment
 blocks. Those comments are part of the canonical text: they are not stripped on re-save.
+
+A **project** is a folder: `<name>.spade-project.yaml`, `library/<root>/` (an own COPY of each library it uses), `scenes/`, `worlds/`, `meshes/` and `exports/`. The project file lists the libraries
+in display order (each with an `origin`: what the copy started from, so "differs from the installed library" is a hash comparison of the copy now against `origin.hash`), the scenes, and the
+scene to open first. `origin.hash` is `sha256:` over one `<path> TAB <file sha256>` line per file, CRLF folded in text files, so it ignores modified times and the folder's place
+(`library_folder_hash`, `engine/scene/project.hpp`). Every path in the file is relative to the project folder, so the folder can be moved or zipped.
 
 ## 2. Conventions
 

@@ -1,0 +1,6 @@
+group_version: 1
+group:
+  name: "pair"
+  members:
+    - {name: "left", object: "selfref:object.gate", pose: {position: [-1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}
+    - {name: "right", object: "selfref:object.gate", pose: {position: [1.5, 0, 5], orientation: [1, 0, 0, 0], scale: 1}}
