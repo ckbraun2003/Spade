@@ -13,6 +13,8 @@
 //   SceneBounds.NoColliderIsNoBoxAndAnUnboundedOneIsRefused           E3, E9: visual only is none, a plane is `unbounded` (a member of a group, named)
 //   SceneBounds.MeshAndOpaqueEntriesHaveNoBoxAndAWorldIsRefused       E1: the table's rows for mesh, opaque and world
 //   SceneBounds.AGeneratedGroupHasItsBoxWithoutACompose               E13: the ring's radius sets its box by exactly 2 dr on x and z; bad parameters and an unknown generator are refused by name
+//   SceneBounds.AModelAndADroneAreTheirPartsThroughTheirMounts        E5: the union of part_bounds through the mounts, worked by hand for an axis-aligned and a turned mount; a drone entry with a file is its model
+//   SceneBounds.APartOrAMapOnlyDroneHasNoBoxYet                       E1: a part entry and a parts_map-only drone answer none + no_bounds (their shapes are not read yet)
 //   SceneBounds.OnlyEntriesThatExistAreAnswered                       E9: an unknown id, a bare id, a root not loaded
 #include <gtest/gtest.h>
 
@@ -33,6 +35,7 @@
 #include "scene/library_group.hpp"
 #include "scene/library_query.hpp"
 #include "scene/library_set.hpp"
+#include "scene/model_file.hpp"
 #include "scene/object_file.hpp"
 #include "world/sdf.hpp"
 
@@ -133,6 +136,7 @@ constexpr int kCells = 44;
 
 TEST(SceneBounds, TheFixtureObjectsLoad) {
     const sc::LibrarySet set = open_roots();
+    EXPECT_TRUE(sc::load_model_file(sc::find_entry(open_roots(), "bounds:model.duo", {}).value().entry->file).has_value());
     for (const char* name : {"slab", "flat", "ghost", "plane"}) {
         const sc::ObjectFile object = load_object(set, std::string("bounds:object.") + name);
         EXPECT_EQ(object.object.name, name);
@@ -463,4 +467,68 @@ TEST(SceneBounds, OnlyEntriesThatExistAreAnswered) {
     const auto no_root = sc::entry_bounds(set, "elsewhere:object.gate");
     ASSERT_FALSE(no_root.has_value());
     EXPECT_EQ(no_root.error().code, "root_not_loaded");
+}
+
+TEST(SceneBounds, AModelAndADroneAreTheirPartsThroughTheirMounts) {
+    const sc::LibrarySet set = open_roots();
+    // "duo": two box parts of half extents (0.1, 0.2, 0.3). left is mounted at (-1, 0, 0), unturned: x in [-1.1, -0.9], y in [-0.2, 0.2], z in [-0.3, 0.3]. right is at (1, 0, 0.5)
+    // turned a quarter about z (x to y, y to -x): its x half is 0.2, its y half 0.1: x in [0.8, 1.2], y in [-0.1, 0.1], z in [0.2, 0.8]. The union is below; each part's own box
+    // is sdf_bounds' padded one and nothing is added on top.
+    const glm::vec3 lo(-1.1f, -0.2f, -0.3f), hi(1.2f, 0.2f, 0.8f);
+    for (const char* id : {"bounds:model.duo", "bounds:drone.duo"}) {
+        const auto answer = sc::entry_bounds(set, id);
+        ASSERT_TRUE(answer.has_value()) << id << ": " << answer.error().message;
+        ASSERT_TRUE(answer->box.has_value()) << id;
+        EXPECT_TRUE(answer->warnings.empty()) << id;
+        for (int a = 0; a < 3; ++a) {
+            EXPECT_LE(answer->box->min[a], lo[a]) << id << " holds the parts, axis " << a;
+            EXPECT_GE(answer->box->max[a], hi[a]) << id << a;
+            EXPECT_NEAR(answer->box->min[a], lo[a], 1e-4f) << id << " is no more than the padding, axis " << a;
+            EXPECT_NEAR(answer->box->max[a], hi[a], 1e-4f) << id << a;
+        }
+    }
+    // the same as the pure call over the loaded model
+    const auto file = sc::load_model_file(sc::find_entry(set, "bounds:model.duo", {}).value().entry->file);
+    ASSERT_TRUE(file.has_value());
+    const auto direct = sc::model_bounds(file->model);
+    ASSERT_TRUE(direct.has_value() && direct->has_value());
+    const auto again = sc::entry_bounds(set, "bounds:model.duo");
+    EXPECT_EQ((*direct)->min, again->box->min);
+    EXPECT_EQ((*direct)->max, again->box->max);
+    // a part part_bounds refuses refuses the call, naming the part: a model whose shape is a plane
+    {
+        sc::ModelFile bad = *file;
+        spade::SdfNode plane{};
+        plane.kind = static_cast<uint32_t>(spade::SdfPrim::plane);
+        plane.op = static_cast<uint32_t>(spade::SdfOp::none);
+        plane.params = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+        bad.model.parts[1].shape.nodes.assign(1, plane);
+        const auto refused = sc::model_bounds(bad.model);
+        ASSERT_FALSE(refused.has_value());
+        EXPECT_NE(refused.error().context.find("part 'right'"), std::string::npos) << refused.error().context;
+    }
+}
+
+TEST(SceneBounds, APartOrAMapOnlyDroneHasNoBoxYet) {
+    const sc::LibrarySet set = open_roots();
+    const auto motor = sc::entry_bounds(set, "default:part.motor.cf_7x16_coreless");
+    ASSERT_TRUE(motor.has_value()) << motor.error().message;
+    EXPECT_FALSE(motor->box.has_value());
+    ASSERT_EQ(motor->warnings.size(), 1u);
+    EXPECT_EQ(motor->warnings[0].code, "no_bounds");
+    EXPECT_EQ(motor->warnings[0].id, "default:part.motor.cf_7x16_coreless");
+
+    // a drone that is only a parts_map has no file to read a model from
+    sc::LibraryRootSpec fixture_default, fixture_kat;
+    fixture_default.name = "default";
+    fixture_default.path = fs::path(SPADE_REPO_DIR) / "tests" / "data" / "library_contract" / "roots" / "default";
+    fixture_kat.name = "kat";
+    fixture_kat.path = fs::path(SPADE_REPO_DIR) / "tests" / "data" / "library_contract" / "roots" / "kat";
+    const auto mapped = sc::open_libraries(std::vector<sc::LibraryRootSpec>{fixture_default, fixture_kat});
+    ASSERT_TRUE(mapped.has_value()) << mapped.error().message;
+    const auto drone = sc::entry_bounds(*mapped, "kat:drone.quad");
+    ASSERT_TRUE(drone.has_value()) << drone.error().message;
+    EXPECT_FALSE(drone->box.has_value());
+    ASSERT_EQ(drone->warnings.size(), 1u);
+    EXPECT_EQ(drone->warnings[0].code, "no_bounds");
 }

@@ -103,6 +103,8 @@ Result<std::optional<Aabb>> collider_bounds(const SdfProgram& collider) {
 
 Result<std::optional<Aabb>> object_bounds(const ObjectFile& object) { return collider_bounds(object.object.collider); }
 
+Result<std::optional<Aabb>> model_bounds(const vehicles::ModelType&) { return std::optional<Aabb>{}; }  // RED stub
+
 Result<GroupBox> group_bounds(const ResolvedGroup& group) {
     GroupBox out;
     for (std::size_t i = 0; i < group.group.members.size(); ++i) {

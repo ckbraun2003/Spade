@@ -15,7 +15,10 @@
 //            every member has none          -> none + `no_bounds`. A member refused -> refused, naming the member.
 //   mesh     none + `no_bounds` (Rendering's mesh box is not here yet).      opaque  none + `no_bounds`.
 //   world    refused `invalid_entry`: a world is not placed, it has no placing box.
-//   model, drone, part                       -> Slice 3 (the parts' boxes through their mounts); until it lands they are refused `invalid_entry`, saying so.
+//   model    the union of every part's part_bounds (vehicles/model_part.hpp) through its mount, in the design frame: nothing is added on top of the parts' own padding; a part
+//            part_bounds refuses refuses the call, naming the part. A model with no parts: none + `no_bounds`.
+//   drone    with a model file: its model's box. A drone that is only a parts_map (no file): none + `no_bounds`.
+//   part     none + `no_bounds`: a part's block shape (point, sphere, box, cylinder) is not read yet.
 // A generated group is asked for by a generator ref {name, params} (scene v7's generator record) instead of an id: the generator makes the group (scene/group_generators.hpp,
 // its refusals by name) and the members' objects come from the set, so a ring's radius has its box before any compose.
 //
@@ -28,6 +31,7 @@
 #include "core/error.hpp"
 #include "scene/library_group.hpp"
 #include "scene/library_set.hpp"
+#include "scene/model_file.hpp"
 #include "scene/object_file.hpp"
 #include "scene/scene_file.hpp"
 #include "world/aabb.hpp"
@@ -43,6 +47,9 @@ namespace spade::scene {
 
 // An object's box (its collider's).
 [[nodiscard]] Result<std::optional<Aabb>> object_bounds(const ObjectFile& object);
+
+// A model's box: the union of its parts' boxes through their mounts (design frame). Refused, naming the part, when part_bounds() refuses it.
+[[nodiscard]] Result<std::optional<Aabb>> model_bounds(const vehicles::ModelType& model);
 
 // A resolved group's box: the union, members in order; `skipped` names the members that have none (visual only), in member order. Refused, naming the member, when a member's
 // box is refused.

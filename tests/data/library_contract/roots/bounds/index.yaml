@@ -36,6 +36,14 @@ entries:
     name: Planar
     category: Groups
     file: groups/planar.group.yaml
+  - id: model.duo
+    name: Duo
+    category: Models
+    file: models/duo.model.yaml
+  - id: drone.duo
+    name: Duo drone
+    category: Drones
+    file: models/duo.model.yaml
   - id: mesh.body
     name: Body
     category: Meshes
