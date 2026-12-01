@@ -906,11 +906,11 @@ TEST(LibraryLoad, EachKindLoadsWithItsOwnLoaderAndTheOtherRefusesItByName) {
     const fs::path box_file = dir.path() / "primitives" / "box.object.yaml";
     std::string box_text;
     ASSERT_TRUE(read_bytes(box_file, box_text));
-    write_text(box_file, with(box_text, "\nobject_version: 1\n", "\nobject_version: 2\n"));
+    write_text(box_file, with(box_text, "\nobject_version: 1\n", "\nobject_version: 3\n"));
     const spade::Result<ObjectFile> newer = spade::scene::load_library_object(*library, box);
     EXPECT_EQ(code_of(newer), code(spade::Code::schema_mismatch));
     EXPECT_TRUE(why(newer).starts_with("library entry 'Box': " + spade::path_text(dir.path() / fs::path(box.file)) +
-                                       ": object file is schema version 2"))
+                                       ": object file is schema version 3"))
         << why(newer);
 }
 

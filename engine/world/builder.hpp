@@ -179,9 +179,9 @@ inline constexpr uint32_t kMaterialShadingCount = 3;
 // The highest render layer a prop can be put on (layer 0 is the ground grid's and is not a prop's).
 inline constexpr uint32_t kMaxPropLayer = 31;
 
-enum class SurfacePatternKind : uint8_t { checker = 0, stripes = 1, asphalt = 2, grass = 3 };
+enum class SurfacePatternKind : uint8_t { checker = 0, stripes = 1, asphalt = 2, grass = 3, carbon = 4 };
 
-inline constexpr uint32_t kSurfacePatternKindCount = 4;
+inline constexpr uint32_t kSurfacePatternKindCount = 5;
 
 struct SurfacePatternDesc {
     SurfacePatternKind kind = SurfacePatternKind::checker;
@@ -193,11 +193,21 @@ struct SurfacePatternDesc {
     uint32_t axis = 0;       // 0 x, 1 y, 2 z; stripes and grass only
 };
 
+// PBR-lite (world file schema v6): metallic 0..1 and roughness 0.04..1, both finite. Render-only: nothing here reaches a collider, a digest or a snapshot.
+struct PbrDesc {
+    float metallic = 0.0f;
+    float roughness = 1.0f;
+};
+
+// The lowest roughness a PbrDesc may hold.
+inline constexpr float kMinRoughness = 0.04f;
+
 struct MaterialDesc {
     std::string name = "default";
     glm::vec4 base_color{0.800000012f, 0.800000012f, 0.800000012f, 1.0f};
     MaterialShading shading = MaterialShading::lambert;
     std::optional<SurfacePatternDesc> pattern{};  // schema v5; absent is every world before it, to the byte
+    std::optional<PbrDesc> pbr{};                 // schema v6; absent is every world before it, to the byte
 };
 
 // Per-world lighting: one directional sun plus a flat ambient term and a two-

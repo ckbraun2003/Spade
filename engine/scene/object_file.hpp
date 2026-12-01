@@ -64,8 +64,10 @@
 
 namespace spade::scene {
 
-// The object-file schema this build reads and writes (the only one so far).
-inline constexpr uint32_t kObjectFileVersion = 1;
+// The newest object-file schema this build reads. VERSION 2 IS VERSION 1 PLUS a material's `pattern` (any kind) and `pbr: {metallic, roughness}`, the world file's
+// encoding: the writer writes the lowest version that holds the object, so an object with neither is the version-1 text it always was, byte for byte, and a version-1
+// document naming either key is refused by key and schema.
+inline constexpr uint32_t kObjectFileVersion = 2;
 
 struct ObjectFile {
     // Exactly the scene's per-asset block. Its pose is the object's as the

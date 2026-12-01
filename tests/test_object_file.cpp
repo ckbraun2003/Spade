@@ -475,19 +475,19 @@ TEST(ObjectFile, TheObjectBlockIsTheScenesPerAssetBlock) {
 // ===========================================================================
 
 TEST(ObjectFile, AnotherObjectVersionIsASchemaMismatch) {
-    for (const char* version : {"2", "0"}) {
+    for (const char* version : {"3", "0"}) {
         SCOPED_TRACE(version);
         const spade::Result<ObjectFile> r = spade::scene::object_from_yaml(
             with(std::string(kPinnedText), "\nobject_version: 1\n", std::string("\nobject_version: ") + version + "\n"));
         ASSERT_FALSE(r);
         EXPECT_EQ(r.error().code, spade::Code::schema_mismatch);
         EXPECT_TRUE(contains(r.error().context, std::string("object file is schema version ") + version +
-                                                    ", this build reads version 1 only"))
+                                                    ", this build reads versions 1 to 2"))
             << r.error().context;
     }
-    // A version-2 file's keys are not reported as unknown: the version comes first.
+    // A version-3 file's keys are not reported as unknown: the version comes first.
     const spade::Result<ObjectFile> newer = spade::scene::object_from_yaml(
-        with(with(std::string(kPinnedText), "\nobject_version: 1\n", "\nobject_version: 2\n"), "\nmaterials:\n",
+        with(with(std::string(kPinnedText), "\nobject_version: 1\n", "\nobject_version: 3\n"), "\nmaterials:\n",
              "\nmesh_collider: {file: \"m.spmesh\"}\nmaterials:\n"));
     ASSERT_FALSE(newer);
     EXPECT_EQ(newer.error().code, spade::Code::schema_mismatch);
@@ -817,11 +817,11 @@ TEST(ObjectFile, LoadObjectFileNamesThePath) {
     ASSERT_FALSE(syntax);
     EXPECT_EQ(syntax.error().code, spade::Code::invalid_argument);
     EXPECT_TRUE(syntax.error().context.starts_with(spade::path_text(bad) + ": ")) << syntax.error().context;
-    write_text(bad, with(std::string(kPinnedText), "\nobject_version: 1\n", "\nobject_version: 2\n"));
+    write_text(bad, with(std::string(kPinnedText), "\nobject_version: 1\n", "\nobject_version: 3\n"));
     const spade::Result<ObjectFile> newer = spade::scene::load_object_file(bad);
     ASSERT_FALSE(newer);
     EXPECT_EQ(newer.error().code, spade::Code::schema_mismatch);
-    EXPECT_TRUE(newer.error().context.starts_with(spade::path_text(bad) + ": object file is schema version 2"))
+    EXPECT_TRUE(newer.error().context.starts_with(spade::path_text(bad) + ": object file is schema version 3"))
         << newer.error().context;
 
     // And a good one loads.
@@ -1034,25 +1034,4 @@ TEST(AddObject, AWorldMaterialTheObjectNamesIsResolvedWhenTheSceneComposes) {
     EXPECT_TRUE(contains(unresolved.error().context, "steel")) << unresolved.error().context;
 }
 
-// A procedural surface pattern is a WORLD file material's (schema v5, H1b): the object file and the scene file do not carry one, so a material with a pattern is
-// refused by name on write and a `pattern:` key is an unknown key on read, never dropped silently.
-TEST(ObjectFile, AMaterialWithAPatternIsRefusedNamingTheWorldFile) {
-    ObjectFile file = ball_object();
-    spade::SurfacePatternDesc pattern;
-    pattern.colour_a = glm::vec3(0.0f);
-    pattern.colour_b = glm::vec3(1.0f);
-    file.materials[0].pattern = pattern;
-    const spade::Result<void> validated = spade::scene::validate_object_file(file);
-    ASSERT_FALSE(validated);
-    EXPECT_EQ(validated.error().code, spade::Code::invalid_argument);
-    EXPECT_TRUE(contains(validated.error().context, "pattern")) << validated.error().context;
-    EXPECT_TRUE(contains(validated.error().context, "world file")) << validated.error().context;
-    EXPECT_FALSE(spade::scene::object_to_yaml(file).has_value()) << "and it is not written";
-
-    const std::string line = "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\"}\n";
-    const std::string with_pattern =
-        "  - {name: \"red\", base_color: [0.800000012, 0.100000001, 0.100000001, 1], shading: \"lambert\", pattern: {kind: checker, colour_a: [0, 0, 0], colour_b: [1, 1, 1]}}\n";
-    const spade::Result<ObjectFile> read = spade::scene::object_from_yaml(with(std::string(kPinnedText), line, with_pattern));
-    ASSERT_FALSE(read);
-    EXPECT_TRUE(contains(read.error().context, "pattern")) << read.error().context;
-}
+// (A material's pattern and pbr are carried since object version 2: tests/test_material_keys_v8.cpp.)

@@ -39,7 +39,7 @@ struct LibraryIssue {
     std::string kind{};  // the block the problem is in ("motor"), when the loader says
     std::size_t index = 0;
     std::string id{};
-    std::string path{};  // the field path, when the loader's message gives one
+    std::string path{};  // the field path, when the loader's message gives one: today a material's key in a world's or object's text ("world.materials[0] ('paint').pbr.metallic"; a scene's arrives as compose's scene_invalid field), else empty
     std::optional<uint32_t> line{};    // 1-based, when the loader's message carries a position
     std::optional<uint32_t> column{};  // 1-based
     std::string message{};             // the loader's whole message
@@ -54,6 +54,12 @@ struct ValidationResult {
     bool valid = false;
     std::vector<LibraryIssue> issues{};
 };
+
+// The field path of a material's key in a reader's message, or "" when the message names none: "world.materials[0] ('paint').pbr.metallic: ..." (a value), or "missing
+// required key 'k' in P" / "unknown key 'k' in P -- ..." (P.k). The list token is exactly world.materials[, scene.materials[ or materials[ (the object form) at the
+// message's start or right after a space, so a node's material index (world.sdf.node_materials[1]) names none. Shared by validate (an issue's `path`, for a world's or an
+// object's text: validate has no scene kind) and compose (a scene_invalid refusal's `field`, for a scene's).
+[[nodiscard]] std::string material_key_path(std::string_view message);
 
 // Refused: invalid_request (an `as` that is not one of the eight), relative_path (a base_dir that is not
 // absolute), not_implemented ("drone").
