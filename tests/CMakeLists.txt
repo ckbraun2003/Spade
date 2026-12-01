@@ -191,6 +191,7 @@ add_executable(spade_tests
     test_device_features.cpp
     test_model_file.cpp
     test_object_file.cpp
+    test_group_file.cpp
     test_library_crate.cpp
     test_geodesy.cpp
     test_world_anchor.cpp

@@ -1053,6 +1053,7 @@ install(DIRECTORY vehicles/ DESTINATION include/vehicles FILES_MATCHING PATTERN 
 # ------------------------------------------------------------------------------
 add_library(spade_scene STATIC
     scene/compose.cpp
+    scene/group_file.cpp
     scene/library.cpp
     scene/library_set.cpp
     scene/library_place.cpp
