@@ -68,15 +68,36 @@ if defined FAKE_DOCKER_COMES_UP (
     $env:SPADE_DOCKER_DESKTOP = Join-Path $fake 'Docker Desktop.cmd'
     $env:SPADE_DOCKER_POLL_S = '1'
 
-    # RED: what Reset did, a silent Remove-Item (the stub the reset case below is written against)
+    # Remove each file and VERIFY it is gone. A file the fake still holds open is a sharing violation for a delete (cmd keeps a redirection's handle until its
+    # command ends, which under load can be after docker-up.ps1 has already seen the file and returned), so it is retried every 100 ms for up to $BudgetS s in all,
+    # and then NAMED. Returns the first file still there, or $null. (Gate 55: a silent failure left the marker, and the next case saw the daemon 'up'.)
     function Remove-Verified([string[]] $Paths, [double] $BudgetS = 10) {
-        Remove-Item -LiteralPath $Paths -Force -ErrorAction SilentlyContinue
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($p in $Paths) {
+            while ($true) {
+                Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+                if (-not (Test-Path -LiteralPath $p)) { break }
+                if ($clock.Elapsed.TotalSeconds -ge $BudgetS) { return $p }
+                Start-Sleep -Milliseconds 100
+            }
+        }
         $null
     }
-    function Wait-FakeDesktopGone([double] $BudgetS = 10) { $true }
+    # The fake Docker Desktop is a cmd.exe started by docker-up.ps1 with no handle to wait on: find it by its command line (it holds this run's own folder in it).
+    function Wait-FakeDesktopGone([double] $BudgetS = 10) {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $left = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($fake) })
+            if ($left.Count -eq 0) { return $true }
+            if ($clock.Elapsed.TotalSeconds -ge $BudgetS) { return $false }
+            Start-Sleep -Milliseconds 100
+        }
+    }
 
     function Reset([bool] $DaemonUp, [bool] $ComesUp) {
-        Remove-Item -LiteralPath $marker, $started, $calls -ErrorAction SilentlyContinue
+        if (-not (Wait-FakeDesktopGone)) { throw 'Reset: the fake Docker Desktop was still running 10 s after its case' }
+        $stuck = Remove-Verified @($marker, $started, $calls)
+        if ($stuck) { throw "Reset: could not remove $stuck in 10 s: a fake process still holds it open" }
         if ($DaemonUp) { Set-Content -LiteralPath $marker 'up' }
         if ($ComesUp) { $env:FAKE_DOCKER_COMES_UP = '1' } else { Remove-Item Env:FAKE_DOCKER_COMES_UP -ErrorAction SilentlyContinue }
     }
@@ -123,6 +144,7 @@ if defined FAKE_DOCKER_COMES_UP (
     Expect 'starts' ($out -match 'waiting for the Docker daemon \(\d+ s of 60\)') 'no wait line'
     Expect 'starts' ($out -match 'the Docker daemon answered after \d+ s') 'no answered line'
     Expect 'starts' ($took -lt 30) "took $took s with a daemon that comes up in 2 s"
+    Expect 'starts' (Wait-FakeDesktopGone) 'the fake Docker Desktop was still running 10 s after docker-up.ps1 returned'
     $allCalls.AddRange([string[]](Calls))
 
     # never
