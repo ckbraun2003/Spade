@@ -699,12 +699,22 @@ struct PatternShade {
     glm::vec3 step_x{0.0f}, step_y{0.0f};      // what a ray of planar depth 1 changes by one pixel right and one pixel down (surface_pattern.hpp's pattern_footprint)
 };
 
+// Realistic-materials slice B: a lambert material that carries PBR-lite is shaded PER PIXEL (render/pbr_lite.hpp's shade_pixel_pbr) from the perspective-correct world position and normal of the pixel, not per
+// vertex; the three vertex normals of the fan triangle ride here. Opted-in materials only: every other triangle keeps the Gouraud fill untouched.
+struct PbrShade {
+    const PbrParams* params = nullptr;
+    const Lighting* lighting = nullptr;
+    glm::vec3 base{0.0f};  // the material's colour; a pattern, when the material has one, replaces it per pixel
+    glm::vec3 eye{0.0f};
+    glm::vec3 n0{0.0f}, n1{0.0f}, n2{0.0f};
+};
+
 void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const ScreenPoint& v1, const ScreenPoint& v2,
                                const glm::vec3& combined0, const glm::vec3& combined1, const glm::vec3& combined2,
                                const glm::vec3& sun0, const glm::vec3& sun1, const glm::vec3& sun2,
                                const glm::vec3& wpos0, const glm::vec3& wpos1, const glm::vec3& wpos2,
                                const glm::vec3& receiver_normal, const ShadowSet* shadow,
-                               const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr, const PatternShade* pattern = nullptr) {
+                               const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr, const PatternShade* pattern = nullptr, const PbrShade* pbr = nullptr) {
     const bool equal_combined = (combined0 == combined1 && combined1 == combined2);
     // ⚠⚠ `!atmo.active()` IS LOAD-BEARING, NOT DEFENSIVE. The flat fast path
     // paints ONE colour over the whole triangle, and it is only equivalent to
@@ -714,7 +724,7 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
     // term across every constant-normal triangle (which is most of them: a
     // plane, a box face, a wall). It would look like the feature simply did not
     // work on flat surfaces, with nothing red.
-    if (equal_combined && shadow == nullptr && !atmo.active() && fb.blend_alpha < 0.0f && texture == nullptr && pattern == nullptr) {
+    if (equal_combined && shadow == nullptr && !atmo.active() && fb.blend_alpha < 0.0f && texture == nullptr && pattern == nullptr && pbr == nullptr) {
         rasterizeTriangleFlat(fb, v0, v1, v2, to_byte(combined0.r), to_byte(combined0.g), to_byte(combined0.b));
         return;
     }
@@ -775,7 +785,7 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
             // quantity is the shape SR-17 clause 4 exists to forbid, and it
             // would also double the per-pixel cost of the common case.
             glm::vec3 world(0.0f);
-            if (shadow != nullptr || atmo.active() || texture != nullptr || pattern != nullptr) {
+            if (shadow != nullptr || atmo.active() || texture != nullptr || pattern != nullptr || pbr != nullptr) {
                 // SR-24: perspective-correct world position -- interpolate
                 // world*invDepth AFFINELY (the SAME b0/b1/b2 screen-space
                 // weights invD itself uses) and divide by the ALREADY
@@ -793,7 +803,24 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
                                                     wpos2 * static_cast<float>(b2 * v2.invDepth);
                 world = world_over_depth / static_cast<float>(invD);
             }
-            if (shadow != nullptr) {
+            if (pbr != nullptr) {
+                // Slice B: PBR-lite per pixel. The normal is interpolated PERSPECTIVE-CORRECTLY, as the world position is (n * invDepth affinely, then normalised: the scale cancels), the albedo is the pattern's
+                // at this world point when the material has one, the material's colour otherwise, and the shadow takes the sun's two terms (the diffuse sun and the lobe) and nothing else.
+                const glm::vec3 n_over_depth = pbr->n0 * static_cast<float>(b0 * v0.invDepth) + pbr->n1 * static_cast<float>(b1 * v1.invDepth) + pbr->n2 * static_cast<float>(b2 * v2.invDepth);
+                const float n_len = glm::length(n_over_depth);
+                const glm::vec3 normal = n_len > 0.0f ? n_over_depth / n_len : receiver_normal;
+                glm::vec3 base = pbr->base;
+                if (pattern != nullptr) {
+                    const float pattern_depth = 1.0f / static_cast<float>(invD);
+                    base = pattern_albedo(*pattern->pattern, world, pattern_footprint(pattern_depth, (world - pattern->eye) * static_cast<float>(invD), pattern->step_x, pattern->step_y, receiver_normal));
+                }
+                const glm::vec3 to_eye_raw = pbr->eye - world;
+                const float to_eye_len = glm::length(to_eye_raw);
+                const glm::vec3 to_eye = to_eye_len > 0.0f ? to_eye_raw / to_eye_len : normal;
+                const PbrShaded shaded = shade_pixel_pbr(base, *pbr->params, *pbr->lighting, normal, to_eye);
+                const float lit = shadow != nullptr ? shadow->sample(world, receiver_normal) : 1.0f;
+                color = shaded.combined() - shaded.sun() * (1.0f - lit);
+            } else if (shadow != nullptr) {
                 const float lit = shadow->sample(world, receiver_normal);
                 const glm::vec3 sun = equal_sun ? sun0
                                                  : (sun0 * static_cast<float>(b0) + sun1 * static_cast<float>(b1) +
@@ -802,12 +829,12 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
                 // shadowed -- only the sun term is attenuated.
                 color = apply_shadow(ShadedColor{combined, sun}, lit);
             }
-            if (texture != nullptr) {
+            if (texture != nullptr && pbr == nullptr) {
                 // SP-4: the surface's albedo at this pixel's own world point (perspective-correct by the same recovery as the shadow's), multiplying the lighting that
                 // was computed for a white material -- after the shadow, before the haze, as a base colour would have.
                 color *= sample_planar_texture(*texture, world.x, world.z);
             }
-            if (pattern != nullptr) {
+            if (pattern != nullptr && pbr == nullptr) {
                 // O168: the material's pattern at this pixel's own world point, the same hook, with the pixel's world size here (depth is 1 / invD) as the footprint.
                 const float pattern_depth = 1.0f / static_cast<float>(invD);
                 color *= pattern_albedo(*pattern->pattern, world, pattern_footprint(pattern_depth, (world - pattern->eye) * static_cast<float>(invD), pattern->step_x, pattern->step_y, receiver_normal));
@@ -871,7 +898,7 @@ void rasterizeTriangleGouraud(FrameBuffers& fb, const ScreenPoint& v0, const Scr
 void draw_mesh_triangle_shaded(FrameBuffers& fb, const ViewContext& vc, const Vec3& a, const Vec3& b, const Vec3& c,
                                 const glm::vec3& na, const glm::vec3& nb, const glm::vec3& nc,
                                 const Material& material, const Lighting& lighting, const ShadowSet* shadow,
-                                const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr, const PatternShade* pattern = nullptr) {
+                                const AtmosphereContext& atmo, const PlanarTexture* texture = nullptr, const PatternShade* pattern = nullptr, const PbrShade* pbr = nullptr) {
     const ClipVertex ac{worldToCameraSpace(vc, a), na, vec3f(a)};
     const ClipVertex bc{worldToCameraSpace(vc, b), nb, vec3f(b)};
     const ClipVertex cc{worldToCameraSpace(vc, c), nc, vec3f(c)};
@@ -901,8 +928,15 @@ void draw_mesh_triangle_shaded(FrameBuffers& fb, const ViewContext& vc, const Ve
         const glm::vec3 across = glm::cross(poly[i].world - poly[0].world, poly[i + 1].world - poly[0].world);
         const float across_len = glm::length(across);
         const glm::vec3 receiver_normal = across_len > 0.0f ? across / across_len : glm::vec3(0.0f);
+        PbrShade fan_pbr;
+        if (pbr != nullptr) {
+            fan_pbr = *pbr;
+            fan_pbr.n0 = poly[0].normal;
+            fan_pbr.n1 = poly[i].normal;
+            fan_pbr.n2 = poly[i + 1].normal;
+        }
         rasterizeTriangleGouraud(fb, sa, sb, sc, sca.combined, scb.combined, scc.combined, sca.sun, scb.sun, scc.sun,
-                                  poly[0].world, poly[i].world, poly[i + 1].world, receiver_normal, shadow, atmo, texture, pattern);
+                                  poly[0].world, poly[i].world, poly[i + 1].world, receiver_normal, shadow, atmo, texture, pattern, pbr != nullptr ? &fan_pbr : nullptr);
     }
 }
 
@@ -1113,6 +1147,15 @@ void draw_mesh_item(FrameBuffers& fb, const ViewContext& vc, const RenderScene& 
                 pattern_shade.step_y = vec3f(up_world * (-2.0 / f / static_cast<double>(vc.height)));
             }
         }
+        // Slice B: a lambert material that carries PBR-lite (and no planar texture: that wins) is shaded per pixel (shaded mode only; unlit and emissive ignore it, the sensor modes and the wireframe never reach this).
+        const bool pbr_shaded = mode == DrawMode::shaded && texture == nullptr && material.shading == 0u && material.pbr.has_value();
+        PbrShade pbr_shade;
+        if (pbr_shaded) {
+            pbr_shade.params = &*material.pbr;
+            pbr_shade.lighting = &scene.lighting;
+            pbr_shade.base = glm::vec3(material.base_color);
+            pbr_shade.eye = glm::vec3(static_cast<float>(vc.camPos[0]), static_cast<float>(vc.camPos[1]), static_cast<float>(vc.camPos[2]));
+        }
         Material white_lit = material;
         if (texture != nullptr || patterned) white_lit.base_color = glm::vec4(1.0f, 1.0f, 1.0f, material.base_color.a);
         const Material& lit_material = (texture != nullptr || patterned) ? white_lit : material;
@@ -1162,7 +1205,7 @@ void draw_mesh_item(FrameBuffers& fb, const ViewContext& vc, const RenderScene& 
                     draw_mesh_triangle_sensor(fb, vc, vec3d(wa), vec3d(wb), vec3d(wc), na, nb, nc);
                 } else {
                     draw_mesh_triangle_shaded(fb, vc, vec3d(wa), vec3d(wb), vec3d(wc), na, nb, nc, lit_material,
-                                               scene.lighting, shadow, atmo, texture, patterned ? &pattern_shade : nullptr);
+                                               scene.lighting, shadow, atmo, texture, patterned ? &pattern_shade : nullptr, pbr_shaded ? &pbr_shade : nullptr);
                 }
             }
         }

@@ -1,0 +1,250 @@
+// test_render_pbr_raster.cpp -- realistic-materials slice B on the CPU raster (Test/Docs bars MB1, MB7, MB9; kat-bars/bars-1-3-draft.md section 3e): a lambert material that carries PBR-lite is shaded PER PIXEL
+// from the pixel's own world position and normal (render/pbr_lite.hpp's shade_pixel_pbr), and nothing else moves. MB1: a material without pbr, and an unlit or an emissive material WITH one, draw the bytes they draw
+// without it. MB7: the same surface point seen from two eyes differs for a pbr material (the lobe moves) and is the same, bit for bit, for a non-pbr one. MB9: a coarse UV sphere shows ONE smooth highlight where
+// an analytic sphere (a ray-sphere reference shaded with the same function) puts it, within 1.5 px, with no facet edges.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include "core/error.hpp"
+#include "render/pbr_lite.hpp"
+#include "render/raster_cpu.hpp"
+#include "render/scene.hpp"
+#include "render/target.hpp"
+
+namespace {
+
+using spade::render::Camera;
+using spade::render::Material;
+using spade::render::PbrParams;
+using spade::render::RenderOptions;
+using spade::render::RenderScene;
+
+constexpr uint32_t kSide = 96;
+
+struct Rgb {
+    int r, g, b;
+};
+
+[[nodiscard]] Rgb at(const std::vector<uint8_t>& f, int x, int y) {
+    const size_t i = (static_cast<size_t>(y) * kSide + static_cast<size_t>(x)) * 4u;
+    return Rgb{f[i + 2], f[i + 1], f[i]};
+}
+
+[[nodiscard]] double luma_of(const Rgb& c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }
+
+// A black-sky scene with one sun and a dim ambient, no shadows, no haze.
+[[nodiscard]] RenderScene base_scene(const Material& material, const glm::vec3& toward_sun) {
+    RenderScene scene;
+    scene.materials = {material};
+    scene.lighting.sun_direction = glm::normalize(toward_sun);
+    scene.lighting.sun_color = glm::vec3(1.0f);
+    scene.lighting.sun_intensity = 1.0f;
+    scene.lighting.ambient_color = glm::vec3(0.1f);
+    scene.lighting.sky_zenith = glm::vec3(0.0f);
+    scene.lighting.sky_horizon = glm::vec3(0.0f);
+    scene.bounds = spade::render::Aabb{.min = glm::vec3(-20.0f), .max = glm::vec3(20.0f)};
+    return scene;
+}
+
+void add_quad(RenderScene& scene, float half) {  // in the plane z = 0 facing +z
+    spade::render::MeshData m;
+    m.positions = {{-half, -half, 0.0f}, {half, -half, 0.0f}, {half, half, 0.0f}, {-half, half, 0.0f}};
+    m.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    m.indices = {0, 1, 2, 0, 2, 3};
+    m.submesh_first_index = {0};
+    m.submesh_index_count = {6};
+    m.submesh_material = {0};
+    scene.meshes.push_back(std::move(m));
+    spade::render::DrawItem d;
+    d.mesh_index = static_cast<uint32_t>(scene.meshes.size() - 1);
+    scene.statics.push_back(d);
+}
+
+// A UV sphere of radius 1 at the origin, `segments` x `rings`, with its exact (smooth) vertex normals: the mesh is coarse, the normals are the sphere's.
+void add_uv_sphere(RenderScene& scene, int segments, int rings) {
+    spade::render::MeshData m;
+    constexpr double kPi = 3.14159265358979323846;
+    for (int r = 0; r <= rings; ++r) {
+        const double theta = kPi * r / rings;
+        for (int s = 0; s <= segments; ++s) {
+            const double phi = 2.0 * kPi * s / segments;
+            const glm::vec3 p(static_cast<float>(std::sin(theta) * std::cos(phi)), static_cast<float>(std::cos(theta)), static_cast<float>(std::sin(theta) * std::sin(phi)));
+            m.positions.push_back(p);
+            m.normals.push_back(p);
+        }
+    }
+    for (int r = 0; r < rings; ++r) {
+        for (int s = 0; s < segments; ++s) {
+            const uint32_t a = static_cast<uint32_t>(r * (segments + 1) + s), b = a + static_cast<uint32_t>(segments + 1);
+            // counter-clockwise seen from outside
+            m.indices.insert(m.indices.end(), {a, a + 1, b});
+            m.indices.insert(m.indices.end(), {a + 1, b + 1, b});
+        }
+    }
+    m.submesh_first_index = {0};
+    m.submesh_index_count = {static_cast<uint32_t>(m.indices.size())};
+    m.submesh_material = {0};
+    scene.meshes.push_back(std::move(m));
+    spade::render::DrawItem d;
+    d.mesh_index = static_cast<uint32_t>(scene.meshes.size() - 1);
+    scene.statics.push_back(d);
+}
+
+[[nodiscard]] std::vector<uint8_t> draw(const RenderScene& scene, const Camera& cam) {
+    std::vector<uint8_t> px(static_cast<size_t>(kSide) * kSide * 4u, 0u);
+    spade::render::RenderTarget target{.pixels = std::span<uint8_t>(px), .width = kSide, .height = kSide, .stride = kSide * 4u};
+    RenderOptions o;
+    o.overlays = false;
+    o.shadows = false;
+    o.horizon_blend_strength = 0.0f;
+    const auto r = spade::render::render(scene, cam, o, target);
+    EXPECT_TRUE(r.has_value()) << (r ? "" : r.error().context);
+    return px;
+}
+
+[[nodiscard]] Camera camera_at(const glm::vec3& position) {
+    Camera c;
+    c.position = position;  // identity orientation: looks along -z, +y up
+    return c;
+}
+
+}  // namespace
+
+// MB1 (the mesh raster's half) -- the opt-in guard. An unlit and an emissive material that carry a pbr draw EXACTLY the bytes they draw without it; a pbr material is no longer the Lambert one (the frame changes);
+// and the same pbr material twice is byte-equal (deterministic).
+TEST(RenderPbrRaster, MB1UnlitAndEmissiveIgnorePbrAndALambertOneChanges) {
+    const glm::vec3 sun(0.3f, 0.4f, 1.0f);
+    const Camera cam = camera_at(glm::vec3(0.0f, 0.0f, 4.0f));
+    for (const uint32_t shading : {1u, 2u}) {
+        Material plain{glm::vec4(0.6f, 0.5f, 0.4f, 1.0f), shading};
+        Material with_pbr = plain;
+        with_pbr.pbr = PbrParams{0.8f, 0.3f};
+        RenderScene a = base_scene(plain, sun), b = base_scene(with_pbr, sun);
+        add_uv_sphere(a, 12, 8);
+        add_uv_sphere(b, 12, 8);
+        EXPECT_EQ(draw(a, cam), draw(b, cam)) << "shading " << shading << " ignores pbr";
+    }
+    Material lambert{glm::vec4(0.6f, 0.5f, 0.4f, 1.0f), 0u};
+    Material shiny = lambert;
+    shiny.pbr = PbrParams{0.8f, 0.3f};
+    RenderScene a = base_scene(lambert, sun), b = base_scene(shiny, sun);
+    add_uv_sphere(a, 12, 8);
+    add_uv_sphere(b, 12, 8);
+    const auto fa = draw(a, cam), fb = draw(b, cam);
+    EXPECT_NE(fa, fb) << "a lambert material with pbr is shaded another way";
+    EXPECT_EQ(fb, draw(b, cam)) << "deterministic";
+}
+
+// MB7 -- view dependence. A big quad facing +z, a sun a little off the axis; the point P = (1, 0, 0) seen from two eyes (the same orientation, 3 m apart sideways, 6 m back). The pbr material's colour at P
+// differs between the eyes (the lobe moves); the non-pbr material's is the same, to the byte.
+TEST(RenderPbrRaster, MB7ASurfacePointLooksDifferentFromTwoEyesOnlyWithPbr) {
+    const glm::vec3 sun(0.2f, 0.0f, 1.0f);
+    const glm::vec3 p(1.0f, 0.0f, 0.0f);
+    const auto colour_at_p = [&](const Material& m, const glm::vec3& eye) {
+        RenderScene scene = base_scene(m, sun);
+        add_quad(scene, 10.0f);
+        const Camera cam = camera_at(eye);
+        const auto f = draw(scene, cam);
+        // P in the camera frame: +x right, +y up, -z forward; the default fov is 60 degrees, the target square
+        const glm::vec3 c = p - eye;
+        const double t = std::tan(static_cast<double>(cam.fov_y_radians) * 0.5), depth = -c.z;
+        const int px = static_cast<int>((c.x / (depth * t) + 1.0) * 0.5 * kSide), py = static_cast<int>((1.0 - c.y / (depth * t)) * 0.5 * kSide);
+        return at(f, px, py);
+    };
+    const glm::vec3 eye_a(1.0f + 0.0f, 0.0f, 6.0f), eye_b(1.0f + 3.0f, 0.0f, 6.0f);
+    Material lambert{glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), 0u};
+    const Rgb la = colour_at_p(lambert, eye_a), lb = colour_at_p(lambert, eye_b);
+    EXPECT_EQ(la.r, lb.r);
+    EXPECT_EQ(la.g, lb.g);
+    EXPECT_EQ(la.b, lb.b);
+    Material shiny = lambert;
+    shiny.pbr = PbrParams{1.0f, 0.2f};
+    const Rgb sa = colour_at_p(shiny, eye_a), sb = colour_at_p(shiny, eye_b);
+    EXPECT_GT(std::abs(luma_of(sa) - luma_of(sb)), 10.0) << "the lobe moves with the eye: " << sa.r << " vs " << sb.r;
+}
+
+// MB9 -- the per-pixel normal. A 12 x 8 UV sphere (a faceted mesh with smooth vertex normals) with a glossy pbr material: its highlight sits where an ANALYTIC sphere puts it (each pixel's ray against the exact unit
+// sphere, shaded with the same shade_pixel_pbr), the centroids of the bright core within 1.5 px; the bright core is ONE blob (the highlight region above 90% of the peak is one connected component), where the
+// vertex-lit Gouraud fill of the same mesh has no such thing as a lobe.
+TEST(RenderPbrRaster, MB9ACoarseSphereShowsOneSmoothHighlightWhereTheAnalyticSphereHasIt) {
+    const glm::vec3 sun = glm::normalize(glm::vec3(0.5f, 0.4f, 0.8f));
+    const glm::vec3 eye(0.0f, 0.0f, 4.0f);
+    Material m{glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), 0u};
+    m.pbr = PbrParams{0.0f, 0.25f};
+    RenderScene scene = base_scene(m, sun);
+    add_uv_sphere(scene, 12, 8);
+    const Camera cam = camera_at(eye);
+    const auto mesh = draw(scene, cam);
+
+    // the analytic frame, in luma on the same byte scale
+    std::vector<double> ref(static_cast<size_t>(kSide) * kSide, 0.0), got(ref.size(), 0.0);
+    const double t = std::tan(static_cast<double>(cam.fov_y_radians) * 0.5);
+    for (uint32_t y = 0; y < kSide; ++y) {
+        for (uint32_t x = 0; x < kSide; ++x) {
+            const glm::dvec3 dir = glm::normalize(glm::dvec3((2.0 * (x + 0.5) / kSide - 1.0) * t, (1.0 - 2.0 * (y + 0.5) / kSide) * t, -1.0));
+            const glm::dvec3 o(eye);
+            const double b = glm::dot(o, dir), c = glm::dot(o, o) - 1.0, disc = b * b - c;
+            got[y * kSide + x] = luma_of(at(mesh, static_cast<int>(x), static_cast<int>(y)));
+            if (disc < 0.0) continue;
+            const double s = -b - std::sqrt(disc);
+            const glm::dvec3 hit = o + dir * s;
+            const spade::render::PbrShaded px = spade::render::shade_pixel_pbr(glm::vec3(0.8f), PbrParams{0.0f, 0.25f}, scene.lighting, glm::vec3(hit), glm::vec3(glm::normalize(o - hit)));
+            const glm::vec3 col = glm::clamp(px.combined(), 0.0f, 1.0f) * 255.0f;
+            ref[y * kSide + x] = 0.2126 * col.x + 0.7152 * col.y + 0.0722 * col.z;
+        }
+    }
+    const auto core = [&](const std::vector<double>& f, double& cx, double& cy, int& blobs) {
+        double peak = 0.0;
+        for (const double v : f) peak = std::max(peak, v);
+        const double threshold = 0.9 * peak;
+        double sw = 0.0;
+        cx = cy = 0.0;
+        std::vector<int> label(f.size(), 0);
+        blobs = 0;
+        for (uint32_t y = 0; y < kSide; ++y) {
+            for (uint32_t x = 0; x < kSide; ++x) {
+                if (f[y * kSide + x] < threshold) continue;
+                const double w = f[y * kSide + x] - threshold + 1.0;
+                cx += w * (x + 0.5);
+                cy += w * (y + 0.5);
+                sw += w;
+                if (label[y * kSide + x] != 0) continue;
+                ++blobs;
+                std::vector<std::pair<int, int>> stack{{static_cast<int>(x), static_cast<int>(y)}};
+                label[y * kSide + x] = blobs;
+                while (!stack.empty()) {
+                    const auto [px, py] = stack.back();
+                    stack.pop_back();
+                    for (const auto& [dx, dy] : {std::pair<int, int>{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                        const int nx = px + dx, ny = py + dy;
+                        if (nx < 0 || ny < 0 || nx >= static_cast<int>(kSide) || ny >= static_cast<int>(kSide)) continue;
+                        if (f[static_cast<size_t>(ny) * kSide + static_cast<size_t>(nx)] < threshold || label[static_cast<size_t>(ny) * kSide + static_cast<size_t>(nx)] != 0) continue;
+                        label[static_cast<size_t>(ny) * kSide + static_cast<size_t>(nx)] = blobs;
+                        stack.push_back({nx, ny});
+                    }
+                }
+            }
+        }
+        if (sw > 0.0) {
+            cx /= sw;
+            cy /= sw;
+        }
+    };
+    double rx, ry, gx, gy;
+    int ref_blobs, got_blobs;
+    core(ref, rx, ry, ref_blobs);
+    core(got, gx, gy, got_blobs);
+    EXPECT_EQ(ref_blobs, 1) << "the analytic sphere has one highlight";
+    EXPECT_EQ(got_blobs, 1) << "the coarse mesh shows ONE smooth highlight, not one per facet";
+    EXPECT_NEAR(gx, rx, 1.5) << "the highlight's centroid, x";
+    EXPECT_NEAR(gy, ry, 1.5) << "the highlight's centroid, y";
+}

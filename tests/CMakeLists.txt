@@ -318,6 +318,7 @@ add_executable(spade_tests
     test_render_pattern_cpu.cpp
     test_render_ground_pattern.cpp
     test_render_pbr_lite.cpp
+    test_render_pbr_raster.cpp
     test_render_pattern_aa.cpp
     test_render_planar_texture.cpp
     test_render_flow_feed.cpp
