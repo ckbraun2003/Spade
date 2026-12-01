@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spade and KAT keymap, keymap_version 1",
+  "description": "The structure of a complete keymap file (the shipped default, or a user's or a host's file merged over it). What a schema cannot say is checked by the keymap module (editing/keymap.hpp): two actions on one input in a context or between global and a context, an unprefixed action outside the module's catalogue for its context, an input listed twice with different spellings. The throttle axis is a RATE (keymap.hpp: axis_value, throttle_step); its entry can later gain an optional mode key without changing a file that lacks it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["keymap_version", "name", "contexts"],
+  "properties": {
+    "keymap_version": {"const": 1},
+    "name": {"type": "string", "minLength": 1},
+    "contexts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "global": {"$ref": "#/$defs/global"},
+        "world": {"$ref": "#/$defs/world"},
+        "scene": {"$ref": "#/$defs/scene"}
+      }
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "string",
+      "pattern": "^(?!.*(Ctrl\\+.*Ctrl\\+|Shift\\+.*Shift\\+|Alt\\+.*Alt\\+))((Ctrl|Shift|Alt)\\+){0,3}([A-Z0-9]|F([1-9]|1[0-2])|Up|Down|Left|Right|PageUp|PageDown|Space|Tab|Delete|Escape|Enter|Backspace|Home|End)$"
+    },
+    "xinput_button": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xinput"],
+      "properties": {
+        "xinput": {"enum": ["a", "b", "x", "y", "left_shoulder", "right_shoulder", "back", "start", "left_thumb", "right_thumb", "dpad_up", "dpad_down", "dpad_left", "dpad_right"]}
+      }
+    },
+    "xinput_axis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xinput"],
+      "properties": {
+        "xinput": {"enum": ["left_stick_x", "left_stick_y", "right_stick_x", "right_stick_y", "left_trigger", "right_trigger"]},
+        "invert": {"type": "boolean"}
+      }
+    },
+    "hid_axis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hid_axis"],
+      "properties": {
+        "hid_axis": {"type": "integer", "minimum": 0, "maximum": 15},
+        "invert": {"type": "boolean"}
+      }
+    },
+    "hid_button": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hid_button"],
+      "properties": {
+        "hid_button": {"type": "integer", "minimum": 0, "maximum": 127}
+      }
+    },
+    "input": {
+      "oneOf": [
+        {"$ref": "#/$defs/key"},
+        {"$ref": "#/$defs/xinput_button"},
+        {"$ref": "#/$defs/xinput_axis"},
+        {"$ref": "#/$defs/hid_axis"},
+        {"$ref": "#/$defs/hid_button"}
+      ]
+    },
+    "inputs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/input"}
+    },
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$": {"$ref": "#/$defs/inputs"}},
+      "properties": {
+        "view_mode_next": {"$ref": "#/$defs/inputs"}
+      }
+    },
+    "world": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$": {"$ref": "#/$defs/inputs"}},
+      "properties": {
+        "tool_move": {"$ref": "#/$defs/inputs"},
+        "tool_rotate": {"$ref": "#/$defs/inputs"},
+        "tool_scale": {"$ref": "#/$defs/inputs"},
+        "tool_select": {"$ref": "#/$defs/inputs"},
+        "frame_selection": {"$ref": "#/$defs/inputs"},
+        "duplicate": {"$ref": "#/$defs/inputs"},
+        "delete": {"$ref": "#/$defs/inputs"}
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {"^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$": {"$ref": "#/$defs/inputs"}},
+      "properties": {
+        "throttle_up": {"$ref": "#/$defs/inputs"},
+        "throttle_down": {"$ref": "#/$defs/inputs"},
+        "yaw_left": {"$ref": "#/$defs/inputs"},
+        "yaw_right": {"$ref": "#/$defs/inputs"},
+        "pitch_up": {"$ref": "#/$defs/inputs"},
+        "pitch_down": {"$ref": "#/$defs/inputs"},
+        "roll_left": {"$ref": "#/$defs/inputs"},
+        "roll_right": {"$ref": "#/$defs/inputs"},
+        "level": {"$ref": "#/$defs/inputs"},
+        "throttle": {"$ref": "#/$defs/inputs"},
+        "yaw": {"$ref": "#/$defs/inputs"},
+        "pitch": {"$ref": "#/$defs/inputs"},
+        "roll": {"$ref": "#/$defs/inputs"}
+      }
+    }
+  }
+}

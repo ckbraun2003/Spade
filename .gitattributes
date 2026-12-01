@@ -23,3 +23,7 @@ vendor/stb_truetype/stb_truetype.h -text
 # A committed snapshot blob (state/snapshot.hpp) is binary: never given CRLF, never diffed as text. A converted blob would be refused for the wrong reason
 # (tests/golden/snapshots/, the IMU old-row fixture).
 *.snap binary
+
+# The keymap files are read byte for byte by two editors (Spade and KAT) and the default is stored in the module's canonical JSON form: LF everywhere.
+engine/editing/default.keymap.json text eol=lf
+engine/editing/keymap.schema.json text eol=lf
