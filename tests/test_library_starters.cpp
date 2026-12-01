@@ -264,8 +264,12 @@ TEST(LibraryStarters, NoTwoMembersOfAGroupShareAPlaceAndEveryGateSitsOnTheGround
             }
             const std::string object = s.group.members[i].object;
             const float y = s.group.members[i].pose.position.y;
-            if (object == kGate) EXPECT_FLOAT_EQ(y, 0.85f) << s.group.name << " member " << i;
-            if (object == kPole || object == kWall) EXPECT_FLOAT_EQ(y, 1.0f) << s.group.name << " member " << i;
+            if (object == kGate) {
+                EXPECT_FLOAT_EQ(y, 0.85f) << s.group.name << " member " << i;
+            }
+            if (object == kPole || object == kWall) {
+                EXPECT_FLOAT_EQ(y, 1.0f) << s.group.name << " member " << i;
+            }
         }
     }
 }

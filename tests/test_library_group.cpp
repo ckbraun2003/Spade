@@ -63,6 +63,7 @@ TEST(LibraryGroup, AGroupEntryOpensListsAndFindsAsKindGroup) {
 
     sc::ListFilter filter;
     filter.kind = "group";
+    filter.roots = {"tracks"};  // the default root ships groups of its own (A3)
     const auto page = sc::list_entries(*set, filter);
     ASSERT_TRUE(page.has_value()) << page.error().message;
     ASSERT_EQ(page->rows.size(), 1u);
