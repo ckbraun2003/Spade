@@ -394,21 +394,42 @@ TEST(AirflowMomentumAccount, TheCpuStepsStagesAgainstTheTimeStep) {
 // A fixed downward force in still air: the box holds the impulse put in, whatever the step. Until L90 it did not: the open faces copied their
 // neighbour and refused inflow once a step (boundaries.cpp), the entrainment the disc draws was wiped each step and the box kept a smaller share the
 // smaller h was (0.75, 0.62, 0.45 at h 0.4, 0.2, 0.1 ms here; 0.70, 0.56, 0.40 at h 0.2, 0.1, 0.05 ms on the 64^3 box of the diagnostic above). The
-// share at h and at h/2 must agree within 1.5%.
-TEST(AirflowMomentumAccount, TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH) {
-    const uint32_t n = 24;
-    const float dx = 0.02f;
+// share at h and at h/2 must agree.
+// Downward: thrust along -y; the disc centred in x and z at 0.7 of the height. `stages` null is the engine's own step.
+std::array<double, 3> shares_at_three_steps(double seconds, const Stages* stages) {
     const std::array<float, 3> steps = {0.0004f, 0.0002f, 0.0001f};
     std::array<double, 3> ratio{};
     for (std::size_t i = 0; i < steps.size(); ++i) {
-        // Downward: thrust along -y; the disc centred in x and z at 0.7 of the height.
-        const Engine e = run_engine({Jet{.axis = 1, .layer = 17, .ca = 12.0f, .cb = 12.0f, .radius = 0.127f, .thrust = -16.073f}}, steps[i], 0.02, n, dx);
-        ASSERT_TRUE(e.healthy);
+        const Engine e = run_engine({Jet{.axis = 1, .layer = 17, .ca = 12.0f, .cb = 12.0f, .radius = 0.127f, .thrust = -16.073f}}, steps[i], seconds, 24, 0.02f, 0u, stages);
+        EXPECT_TRUE(e.healthy);
         ratio[i] = e.momentum / e.impulse;  // both negative: the force and the air go down
         std::printf("[ momentum ] h %.2f ms: the box holds %.4f of the impulse\n", static_cast<double>(steps[i]) * 1000.0, ratio[i]);
     }
-    EXPECT_NEAR(ratio[0], ratio[1], 0.015 * ratio[1]) << "h 0.4 ms against 0.2 ms";
-    EXPECT_NEAR(ratio[1], ratio[2], 0.015 * ratio[2]) << "h 0.2 ms against 0.1 ms";
+    return ratio;
+}
+
+double share_deviation(double at_h, double at_half_h) { return std::fabs(at_h - at_half_h) / std::fabs(at_half_h); }
+
+// 0.008 s (20, 40 and 80 steps, 140 in all; the 0.02 s form below is 350 and took 51 s in debug under the gate's load). The engine's shares at h and h/2 differ
+// by 1.2% and 1.0% there (0.6% and 0.4% at 0.02 s: the shorter run is still in the startup, where the step shows a little more); the old rule's (copy, refuse
+// inflow) differ by 17% and 29% (28% and 49% at 0.02 s), so 3% sits 2.5 times over the engine and 5.6 times under the old rule.
+TEST(AirflowMomentumAccount, TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH) {
+    const std::array<double, 3> ratio = shares_at_three_steps(0.008, nullptr);
+    EXPECT_LT(share_deviation(ratio[0], ratio[1]), 0.03) << "h 0.4 ms against 0.2 ms";
+    EXPECT_LT(share_deviation(ratio[1], ratio[2]), 0.03) << "h 0.2 ms against 0.1 ms";
+}
+
+// Opt-in (SPADE_MOMENTUM_ACCOUNT=1): the form the test had before it was shortened (0.02 s, within 1.5%), and the proof that the short form's 3% bar can fail:
+// the old rule (the stages code's Outlets::engine: copy the neighbour, refuse inflow) misses it by far at the short run's own length.
+TEST(AirflowMomentumAccount, TheShareAtHAndHalfHOverTwentyMillisecondsAndTheShortFormCatchesTheOldRule) {
+    if (std::getenv("SPADE_MOMENTUM_ACCOUNT") == nullptr) GTEST_SKIP() << "opt-in: SPADE_MOMENTUM_ACCOUNT=1 (CPU, about a minute in debug)";
+    const std::array<double, 3> long_form = shares_at_three_steps(0.02, nullptr);
+    EXPECT_LT(share_deviation(long_form[0], long_form[1]), 0.015) << "0.02 s, h 0.4 ms against 0.2 ms";
+    EXPECT_LT(share_deviation(long_form[1], long_form[2]), 0.015) << "0.02 s, h 0.2 ms against 0.1 ms";
+    const Stages old_rule{Outlets::engine, true, 0.17f, 1.5e-5f};
+    const std::array<double, 3> old_short = shares_at_three_steps(0.008, &old_rule);
+    EXPECT_GT(share_deviation(old_short[0], old_short[1]), 0.03) << "the old rule, h 0.4 ms against 0.2 ms";
+    EXPECT_GT(share_deviation(old_short[1], old_short[2]), 0.03) << "the old rule, h 0.2 ms against 0.1 ms";
 }
 
 // The open faces take inflow (L90), so a backflow instability is the risk, and two cases that could grow one stay bounded at h 0.2 ms, the largest
