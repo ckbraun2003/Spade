@@ -2255,11 +2255,9 @@ constexpr GeneratorInfo kGenerators[] = {
     }
     const uint32_t n = static_cast<uint32_t>(count);
     const double v = g.params[1].second;
-    Result<GroupFile> made = std::unexpected(Error{Code::internal, "unreachable"});
-    if (g.name == "gate_ring") made = make_gate_ring({n, v});
-    else if (g.name == "figure_eight") made = make_figure_eight({n, v});
-    else if (g.name == "slalom") made = make_slalom({n, v});
-    else made = make_wall_corridor({n, v});
+    (void)n;
+    (void)v;
+    const Result<GroupFile> made = make_generated(g);
     if (!made) {
         const std::string& text = made.error().context;
         const std::string first_words = std::string(info->words) + " " + info->first;

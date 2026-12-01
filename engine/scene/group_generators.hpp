@@ -20,6 +20,7 @@
 
 #include "core/error.hpp"
 #include "scene/group_file.hpp"
+#include "scene/scene_file.hpp"  // SceneGeneratorRef
 
 namespace spade::scene {
 
@@ -69,5 +70,10 @@ struct WallCorridorParams {
     double width = 4.0;     // m, the clear width between the wall faces
 };
 [[nodiscard]] Result<GroupFile> make_wall_corridor(const WallCorridorParams& params = {});
+
+// The generator a group record names (scene v7's `generator: {name, params}`): the same four functions, by name, with the parameters in their order (a count a
+// whole number). A name it does not know, parameters out of order, a count that is not whole, or the generator's own refusal is Code::invalid_argument, the generator's
+// refusal with its "<generator> <parameter>: " words.
+[[nodiscard]] Result<GroupFile> make_generated(const SceneGeneratorRef& generator);
 
 }  // namespace spade::scene
