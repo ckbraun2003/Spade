@@ -263,10 +263,15 @@ TEST(Keymap, AUserOverrideChangesOneBindingAndNothingElse) {
         if (b.action == "throttle_up") b.inputs = {key("T")};
     }
     EXPECT_EQ(*merged, expected) << "every other binding is the default's";
-    // W, freed, is now free for another action.
+    // W, freed by the first override, is free for another action; over the bare default it is still throttle_up's.
     const Result<km::Keymap> second = km::load(user_file("scene", "yaw_left", {str("W")}), km::LoadMode::partial);
     ASSERT_TRUE(second.has_value());
-    EXPECT_FALSE(km::merge(*merged, *second).has_value()) << "W is still throttle_up's in the default";
+    const Result<km::Keymap> both = km::merge(*merged, *second);
+    ASSERT_TRUE(both.has_value()) << both.error().context;
+    EXPECT_EQ(both->find(Context::scene, "yaw_left")->inputs, std::vector<Input>{key("W")});
+    const Result<km::Keymap> over_default = km::merge(d, *second);
+    ASSERT_FALSE(over_default.has_value()) << "W is still throttle_up's in the default";
+    EXPECT_EQ(over_default.error().context, "keymap: scene: W is bound to both throttle_up and yaw_left");
 }
 
 TEST(Keymap, AnEmptyListUnbindsAndTheFreedKeyCanBeTakenByAnother) {
@@ -316,7 +321,6 @@ TEST(Keymap, EveryRefusalNamesItsPath) {
         {"unknown context", "{" + head + R"("contexts": {"pilot": {}}})", "keymap: contexts: pilot: unknown context (global, world, scene)"},
         {"unknown action", "{" + head + R"("contexts": {"scene": {"pilot_thrust": ["W"]}}})", "keymap: scene: pilot_thrust: unknown action"},
         {"an action of another context", "{" + head + R"("contexts": {"world": {"throttle_up": ["W"]}}})", "keymap: world: throttle_up: unknown action"},
-        {"action listed twice", "{" + head + R"("contexts": {"scene": {"level": ["R"], "level": ["T"]}}})", "keymap: scene: level: listed twice"},
         {"inputs not a list", "{" + head + R"("contexts": {"scene": {"level": "R"}}})", "keymap: scene: level: must be a list of inputs (an empty list is unbound)"},
         {"unknown key name", "{" + head + R"("contexts": {"scene": {"level": ["w"]}}})", "keymap: scene: level: input 1: unknown key 'w'"},
         {"unknown modifier", "{" + head + R"("contexts": {"scene": {"level": ["Super+W"]}}})", "keymap: scene: level: input 1: unknown key 'Super+W'"},
@@ -337,6 +341,14 @@ TEST(Keymap, EveryRefusalNamesItsPath) {
     for (const Case& c : cases) {
         EXPECT_EQ(refusal_of(km::load(parse_json(c.json))), c.want) << c.label;
     }
+    // A JSON reader folds a repeated key before the module sees it (nlohmann keeps the last), so the tree is built by
+    // hand: a reader that keeps file order, as the YAML one can, hands the module exactly this.
+    const Value twice = Value::make_map(
+        {{"keymap_version", Value::make_number(1)},
+         {"name", str("x")},
+         {"contexts", Value::make_map({{"scene", Value::make_map({{"level", Value::make_list({str("R")})},
+                                                                    {"level", Value::make_list({str("T")})}})}})}});
+    EXPECT_EQ(refusal_of(km::load(twice)), "keymap: scene: level: listed twice") << "an action listed twice";
 }
 
 TEST(Keymap, ARefusedFileLoadsNothingFromItselfAndTheDefaultStillLoads) {
@@ -358,9 +370,16 @@ TEST(Keymap, AnotherEditorsPrefixedActionsAreCarriedNotChecked) {
     EXPECT_FALSE(spade->find(Context::scene, "spade.arm")->foreign);
     EXPECT_EQ(km::action_for(*spade, Context::scene, key("R")), "level") << "KAT's action on R never answers in Spade";
     EXPECT_EQ(km::action_for(*spade, Context::scene, key("Space")), "spade.arm");
-    const Result<km::Keymap> kat = km::load(tree, km::LoadMode::complete, "kat");
+    // Seen from kat the same tree is NOT fine: kat.play_pause is its own, and R is level's too.
+    const Result<km::Keymap> kat_refuses = km::load(tree, km::LoadMode::complete, "kat");
+    ASSERT_FALSE(kat_refuses.has_value());
+    EXPECT_EQ(kat_refuses.error().context, "keymap: scene: R is bound to both kat.play_pause and level");
+    const Value kat_tree = parse_json(R"({"keymap_version": 1, "name": "x", "contexts": {"scene": {
+        "level": ["R"], "kat.play_pause": ["P"], "spade.arm": ["Space"], "kat.other": ["Space"]}}})");
+    const Result<km::Keymap> kat = km::load(kat_tree, km::LoadMode::complete, "kat");
     ASSERT_TRUE(kat.has_value()) << kat.error().context;
     EXPECT_TRUE(kat->find(Context::scene, "spade.arm")->foreign);
+    EXPECT_EQ(km::action_for(*kat, Context::scene, key("Space")), "kat.other") << "spade.arm is carried, never answers in kat";
     // A user who binds the unprefixed arm to the key spade.arm uses is refused, both actions named.
     const Result<km::Keymap> user = km::load(user_file("scene", "arm", {str("Space")}), km::LoadMode::partial);
     ASSERT_TRUE(user.has_value());
