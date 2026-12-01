@@ -158,7 +158,10 @@ struct Closest {
 }  // namespace detail
 
 // Where `p` is drawn in a view of `width` x `height` pixels (+y down), the
-// inverse of ray_from_screen(); none behind the camera.
+// inverse of ray_from_screen(); none behind the camera. The pixel is pick_at's
+// (render/pick.hpp, the one convention in Spade): continuous framebuffer pixels,
+// the origin the top-left CORNER, so (0.5, 0.5) is the first pixel's centre and
+// (width / 2, height / 2) the frame's centre.
 [[nodiscard]] inline std::optional<glm::vec2> project(const GizmoCamera& cam, glm::vec3 p, uint32_t width,
                                                       uint32_t height) noexcept {
     const float w = static_cast<float>(width == 0u ? 1u : width);
@@ -168,7 +171,7 @@ struct Closest {
     const float tan_half = detail::tan32(cam.fov_y_radians * 0.5f);
     const float ndc_x = c.x / -c.z / (w / h * tan_half);
     const float ndc_y = c.y / -c.z / tan_half;
-    return glm::vec2((ndc_x + 1.0f) * 0.5f * w - 0.5f, (1.0f - ndc_y) * 0.5f * h - 0.5f);
+    return glm::vec2((ndc_x + 1.0f) * 0.5f * w, (1.0f - ndc_y) * 0.5f * h);
 }
 
 // An arm's length in metres, so that the gizmo keeps one size on screen.

@@ -353,11 +353,11 @@ int main() {
     std::printf("spade::render_parts OK: a posed part bound into a render scene\n");
 
     // spade::editing, installed: the header root is reachable through the target (header-only, so there is nothing to
-    // link), and the gizmo's maths run: a point straight ahead of a camera at the origin is drawn at the view's centre.
+    // link), and the gizmo's maths run: a point straight ahead of a camera at the origin is drawn at the view's centre, (400, 300) of 800 x 600 (pick_at's pixel).
     {
         const spade::editing::GizmoCamera view;
         const std::optional<glm::vec2> centre = spade::editing::project(view, glm::vec3(0.0f, 0.0f, -5.0f), 800u, 600u);
-        if (!centre || std::abs(centre->x - 399.5f) > 1e-3f || std::abs(centre->y - 299.5f) > 1e-3f) {
+        if (!centre || std::abs(centre->x - 400.0f) > 1e-3f || std::abs(centre->y - 300.0f) > 1e-3f) {
             std::fprintf(stderr, "spade::editing did not resolve, or its gizmo projects wrongly\n");
             return 1;
         }
