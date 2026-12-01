@@ -117,6 +117,7 @@
 // ---------------------------------------------------------------------------
 
 import fp32_math;
+import surface_pattern;  // O168: the procedural surface pattern (realistic-materials slice A: the analytic ground takes its material's pattern)
 
 // ---------------------------------------------------------------------------
 // Set 1, binding 0 -- the destination. One packed R8G8B8A8 texel per pixel,
@@ -140,10 +141,12 @@ struct GroundPlaneGpu {
     // nothing compares the two.
     uint   shading_mode;
     float3 grid_v;
-    float  pad1;
+    // WAS `float pad1`: the material's index in `patterns` when the ground takes a pattern, else 0xFFFFFFFF. Same slot, same size, same offsets as before (background_pass.hpp's PlaneGpu is unchanged in layout).
+    uint   pattern_slot;
 };
 
 [[vk::binding(1, 1)]] StructuredBuffer<GroundPlaneGpu> ground_planes;
+[[vk::binding(3, 1)]] StructuredBuffer<PatternParams> patterns;  // one record a material (kind 0: none), pattern_albedo()'s
 
 struct BackgroundParams {
     // -- the per-frame camera hoist (see the header) ------------------------
@@ -422,13 +425,19 @@ void raster_background(uint3 tid : SV_DispatchThreadID) {
         // ⭐ A DIVERGENCE GROUNDED IN "SOMETHING UPSTREAM CURRENTLY PREVENTS IT" IS
         // A TASK, NOT A PROPERTY. Mirroring the reference's own test costs one
         // comparison and removes the dependency outright.
+        // What the ray changes by one pixel (right, down): the same terms the ray itself is built from.
+        const float3 step_x = bg.right_world * (2.0f * bg.aspect / (bg.inv_tan_half_fov * (float)bg.width));
+        const float3 step_y = bg.up_world * (-2.0f / (bg.inv_tan_half_fov * (float)bg.height));
         float3 ground = (gp.shading_mode == 1u || gp.shading_mode == 2u)
                             ? gp.base_color
                             : shade_lambert(gp.base_color, gp.normal);
+        if (gp.pattern_slot != 0xFFFFFFFFu) {
+            // realistic-materials slice A: a lambert ground whose material carries a pattern is lit as a WHITE material and takes the pattern's albedo at the hit (no shadow in this kernel), as raster_cpu does;
+            // `ray` has planar depth 1 and best_t is the planar depth, the footprint is the one every path hands to pattern_albedo.
+            ground = shade_lambert(float3(1.0f, 1.0f, 1.0f), gp.normal) *
+                     pattern_albedo(patterns[gp.pattern_slot], hit, pattern_footprint(best_t, ray, step_x, step_y, gp.normal));
+        }
         if (bg.grid_enabled != 0u) {
-            // What the ray changes by one pixel (right, down): the same terms the ray itself is built from.
-            const float3 step_x = bg.right_world * (2.0f * bg.aspect / (bg.inv_tan_half_fov * (float)bg.width));
-            const float3 step_y = bg.up_world * (-2.0f / (bg.inv_tan_half_fov * (float)bg.height));
             const float coverage = grid_coverage(hit, gp.normal, gp.grid_u, gp.grid_v, ray, step_x, step_y, best_t, view_distance);
             if (coverage > 0.0f) {
                 // ⛔ THE RAW grid_color, NEVER A SHADED ONE. raster_cpu.cpp blends

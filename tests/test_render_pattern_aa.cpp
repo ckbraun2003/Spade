@@ -205,18 +205,19 @@ struct Metrics {
 }  // namespace
 
 // The numbers of the gating views, for every kind, on both surfaces, measured once and shared.
-// PA1 -- close to the reference at every gating view: the mean error and the share off by 16 or more. PA2 -- steady under a quarter-pixel yaw. The thresholds are the fixed renderer's measurement plus a margin (set when
-// the fix is measured; Test/Docs sets the literals), the RED is today's renderer failing them on the mesh (and, for the analytic ground, drawing no pattern at all).
-// A threshold of 0 here means "not set yet": the RED measurement prints, it does not pass.
+// PA1 -- close to the reference at every gating view: the mean error and the share off by 16 or more. PA2 -- steady under a quarter-pixel yaw. The thresholds are the fixed renderer's measurement plus a margin
+// (set by Test/Docs); the RED was the old renderer failing them on the mesh (and, for the analytic ground, drawing no pattern at all).
 namespace {
 
 void expect_gating_views_close_and_steady(Surface surface) {
     struct Limit {
         double mae, off16_pct, shimmer;
     };
-    // PROPOSED from the fixed renderer's measurement (exact box filter on the pixel's footprint, slice A), worst gating view: mean error 9.65 (grass, 30 m / 70 deg), share off by 16 21.4% (checker, 10 m / 35 deg), shimmer
-    // 6.8 (checker, 30 m / 35 deg); the limits are those plus about 15%. Today's renderer measured 61, 87% and 26 (checker 0.25 m, mesh). Test/Docs sets the literals.
+    // SET by Test/Docs (2026-12-01) from the fixed renderer's measurement (exact box filter on the pixel's footprint, slice A), worst gating view: mean error 9.65 (grass, 30 m / 70 deg), share off by 16 21.4%
+    // (checker, 10 m / 35 deg), shimmer 6.8 (checker, 30 m / 35 deg); the shared ceiling is those plus 13-19%. Today's renderer measured 61, 87% and 26 (checker 0.25 m, mesh).
     constexpr Limit kLimit{11.0, 25.0, 8.0};
+    // The noise kinds hold still far better than the checker's edges (worst shimmer asphalt 2.3, grass 2.1): their own ceiling, so a regression from 2 to 7 levels cannot hide under the checker's 8.
+    constexpr double kNoiseShimmer = 3.0;
 #if !defined(NDEBUG)
     size_t combination = 0;
 #endif
@@ -231,7 +232,7 @@ void expect_gating_views_close_and_steady(Surface surface) {
                 const std::string name = std::string(name_of(surface)) + " " + name_of(kind) + ", " + std::to_string(v.height_m) + " m, " + std::to_string(v.pitch_deg) + " deg";
                 EXPECT_LE(m.mae, kLimit.mae) << name << ": PA1 mean error in levels";
                 EXPECT_LE(m.off16_pct, kLimit.off16_pct) << name << ": PA1 share off by 16 or more, in percent";
-                EXPECT_LE(m.shimmer, kLimit.shimmer) << name << ": PA2 shimmer in levels at 0.25 px";
+                EXPECT_LE(m.shimmer, kind == PatternKind::checker ? kLimit.shimmer : kNoiseShimmer) << name << ": PA2 shimmer in levels at 0.25 px";
             }
         }
     }

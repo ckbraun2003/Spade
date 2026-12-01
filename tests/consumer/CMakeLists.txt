@@ -105,8 +105,10 @@ target_link_libraries(spade_consumer_smoke PRIVATE
     spade::analysis
     # A model's parts drawn (RND-9); main.cpp binds a posed part through it.
     spade::render_parts
-    # The editor's header-only logic; main.cpp includes it from the installed tree.
+    # The editor's header-only logic; main.cpp includes it from the installed tree. The keymap's text reader is the one compiled piece:
+    # main.cpp reads a keymap through it, which pulls yaml-cpp in by spadeConfig.cmake.in's closure, not by a link line here.
     spade::editing
+    spade::editing_reader
     # The CAD mesh readers (CORE-6, Task B6); main.cpp reads a glTF through it.
     spade::mesh_import
     glm::glm
