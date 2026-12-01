@@ -176,6 +176,9 @@ add_executable(spade_tests
     test_camera_lens.cpp
     test_ray_scene.cpp
     test_render_pick_at.cpp
+    test_render_item_layer.cpp
+    test_render_pick_layer.cpp
+    test_render_world_layer.cpp
     test_render_camera_follow.cpp
     test_camera_shade.cpp
     test_camera_frame.cpp
@@ -792,7 +795,7 @@ endif()
 # <GL/gl.h> beside it. glad is linked here, not through render_gl: the test
 # calls GL itself, and render_gl keeps its own private function table.
 if(SPADE_RENDER_GL AND TARGET glfw)
-    target_sources(spade_tests PRIVATE test_gpu_gl_renderer.cpp test_gpu_csg_upload_cost.cpp test_gpu_blowup_field.cpp)
+    target_sources(spade_tests PRIVATE test_gpu_gl_renderer.cpp test_gpu_csg_upload_cost.cpp test_gpu_blowup_field.cpp test_gpu_item_layer.cpp)
     target_link_libraries(spade_tests PRIVATE spade::render_gl glfw glad)
     target_compile_definitions(spade_tests PRIVATE GLFW_INCLUDE_NONE)
 endif()

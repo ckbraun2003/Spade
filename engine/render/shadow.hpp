@@ -138,13 +138,15 @@ struct FocusFitStats {
 };
 [[nodiscard]] std::optional<ShadowMap> fit_focus_shadow_map(const RenderScene& scene, uint32_t size,
                                                             float filter_texels, const ShadowMap& statics,
-                                                            FocusFitStats* stats = nullptr);
+                                                            FocusFitStats* stats = nullptr, uint32_t layer_mask = 0xFFFFFFFFu);
 // The original fit, every vertex of every item: the reference the skip fit is held to (tests), never faster.
 [[nodiscard]] std::optional<ShadowMap> fit_focus_shadow_map_exhaustive(const RenderScene& scene, uint32_t size,
-                                                                       float filter_texels, const ShadowMap& statics);
+                                                                       float filter_texels, const ShadowMap& statics,
+                                                                       uint32_t layer_mask = 0xFFFFFFFFu);
 [[nodiscard]] std::optional<ShadowMap> build_focus_shadow_map(const RenderScene& scene, uint32_t size,
                                                               float filter_texels, const ShadowMap& statics,
-                                                              std::vector<float>* scratch = nullptr);
+                                                              std::vector<float>* scratch = nullptr,
+                                                              uint32_t layer_mask = 0xFFFFFFFFu);
 
 // What one pixel's sun term is tested against: the world-fitted map and, when the dynamic casters have a map of
 // their own, that one. The occluders are independent, so a point is lit by the product of the two.
@@ -168,7 +170,13 @@ struct ShadowSet {
 // upstream) -- Result<...> is this program's own stable-seam convention
 // (scene.hpp's identical note on scene_from_world()), not a real failure
 // mode yet.
-[[nodiscard]] Result<ShadowMap> build_static_shadow_map(const RenderScene& scene, uint32_t size = 1024);
+//
+// `layer_mask` (the prop layer): a layered static whose layer the mask hides is not rasterised (the default, every bit, rasterises all, as before).
+[[nodiscard]] Result<ShadowMap> build_static_shadow_map(const RenderScene& scene, uint32_t size = 1024, uint32_t layer_mask = 0xFFFFFFFFu);
+
+// A diagnostic for tests (the prop layer slice, PL3c): how many static shadow maps this process has built, by build_static_shadow_map and by render()'s masked-frame rebuild. It
+// changes no output. A frame that hides no static caster must not move it (it reads the cached map); one that hides a layered static caster moves it by one.
+[[nodiscard]] uint64_t static_shadow_build_count() noexcept;
 
 // Depth-only rasterises `items` (each entry's MeshData looked up via
 // `item.mesh_index` into `meshes`, transformed by `item.local_to_world`, the
@@ -181,7 +189,7 @@ struct ShadowSet {
 // wins" comparison build_static_shadow_map's own triangle fill uses) --
 // calling this on a map build_static_shadow_map already populated only ever
 // adds occluders on top, never erases one the static pass found.
-void rasterize_shadow_casters(std::span<const MeshData> meshes, std::span<const DrawItem> items, ShadowMap& map);
+void rasterize_shadow_casters(std::span<const MeshData> meshes, std::span<const DrawItem> items, ShadowMap& map, uint32_t layer_mask = 0xFFFFFFFFu);
 
 // SR-24: the per-pixel occlusion test. `world_pos` MUST already be the
 // perspective-correct-interpolated world position at the point being shaded

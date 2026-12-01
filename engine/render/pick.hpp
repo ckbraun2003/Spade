@@ -15,9 +15,8 @@
 // A pixel outside [0, width) x [0, height), a NaN or infinite pixel, a zero view size, and a camera that cannot be one (fov_y outside (0, pi), near_plane not above 0,
 // far_plane not above near_plane, a non-finite position or orientation) are refused by name ("pick_at <field>: ..."), never a silent miss.
 //
-// `layer_mask` follows the layer rule of layer_gate.hpp for whatever carries a layer. At this slice NOTHING in a RayScene does: mesh draw items have no layer yet (the prop
-// layer slice adds it), so every item is unlayered and always pickable, which is also what the draw does, so you pick what you see. The parameter is here so the call does not change when
-// the layer lands. Deterministic: the same scene, camera, pixel and mask give the same bits; equal-distance hits break by the build's own order (RayScene's `id`).
+// `layer_mask` follows the layer rule of layer_gate.hpp: an item on layer 1..31 whose bit is clear is ABSENT from the pick, as it is from render() (the prop layer), so the ray
+// reaches the next surface, the ground included; an unlayered item is pickable under every mask, 0 included, so you pick what you see. Deterministic: the same scene, camera, pixel and mask give the same bits; equal-distance hits break by the build's own order (RayScene's `id`).
 // ---------------------------------------------------------------------------
 
 #include <cstdint>

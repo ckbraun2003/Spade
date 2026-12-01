@@ -37,9 +37,6 @@ constexpr double kPi = 3.14159265358979323846;
 }  // namespace
 
 Result<RayHit> pick_at(const RayScene& rays, const Camera& camera, uint32_t width, uint32_t height, double x, double y, uint32_t layer_mask) {
-    // No RayScene item carries a layer yet (mesh draw items have none), so the mask has nothing to gate: every item is unlayered and always drawn, hence always pickable.
-    (void)layer_mask;
-
     if (width == 0u) return std::unexpected(refusal("width: must be above 0"));
     if (height == 0u) return std::unexpected(refusal("height: must be above 0"));
     const double w = static_cast<double>(width), h = static_cast<double>(height);
@@ -62,6 +59,7 @@ Result<RayHit> pick_at(const RayScene& rays, const Camera& camera, uint32_t widt
     ray.direction = glm::normalize(q * cam_dir);
     ray.t_min = static_cast<double>(camera.near_plane) * len;  // near and far are PLANE depths, as the raster clips them: a pick agrees with the picture
     ray.t_max = static_cast<double>(camera.far_plane) * len;
+    ray.layer_mask = layer_mask;  // the only place a pick's mask comes from: a masked item is skipped, so the ray reaches the next surface, the ground included
     return rays.trace(ray);
 }
 

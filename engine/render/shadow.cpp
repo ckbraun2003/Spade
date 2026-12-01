@@ -1,6 +1,7 @@
 #include "render/shadow.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <span>
@@ -8,11 +9,15 @@
 #include <glm/geometric.hpp>
 #include <glm/vec4.hpp>
 
+#include "render/layer_gate.hpp"
 #include "render/scene.hpp"  // complete RenderScene/MeshData/DrawItem/Aabb definitions
 
 namespace spade::render {
 
 namespace {
+
+// How many static shadow maps this process has built (static_shadow_build_count, a diagnostic for tests; it changes no output).
+std::atomic<uint64_t> g_static_shadow_builds{0u};
 
 // ---------------------------------------------------------------------------
 // Light basis (SR-14: cross/dot/normalize only, never a trig call).
@@ -266,7 +271,7 @@ struct ReceiverPlane {
 
 }  // namespace
 
-void rasterize_shadow_casters(std::span<const MeshData> meshes, std::span<const DrawItem> items, ShadowMap& map) {
+void rasterize_shadow_casters(std::span<const MeshData> meshes, std::span<const DrawItem> items, ShadowMap& map, uint32_t layer_mask) {
     // Deterministic: `items` and each mesh's own index buffer are iterated in
     // their existing, fixed order -- no RNG, no wall clock, no unordered
     // iteration, matching raster_cpu.cpp's own render()/draw_mesh_item
@@ -274,6 +279,9 @@ void rasterize_shadow_casters(std::span<const MeshData> meshes, std::span<const 
     for (const DrawItem& item : items) {
         if (item.see_through || !item.casts_shadow) {
             continue;  // RND-11: a see-through item receives shadows and never casts one; the terrain the same.
+        }
+        if (!layer_drawn(item.layer, layer_mask)) {
+            continue;  // the prop layer: a hidden item is absent, its shadow too
         }
         if (item.mesh_index >= meshes.size()) {
             continue;  // kNoMesh, or an out-of-range slot -- nothing to cast.
@@ -294,7 +302,8 @@ void rasterize_shadow_casters(std::span<const MeshData> meshes, std::span<const 
     }
 }
 
-Result<ShadowMap> build_static_shadow_map(const RenderScene& scene, uint32_t size) {
+Result<ShadowMap> build_static_shadow_map(const RenderScene& scene, uint32_t size, uint32_t layer_mask) {
+    g_static_shadow_builds.fetch_add(1u, std::memory_order_relaxed);
     ShadowMap map;
     map.size = size;
     map.depth.assign(static_cast<size_t>(size) * static_cast<size_t>(size), kNoOccluder);
@@ -306,9 +315,11 @@ Result<ShadowMap> build_static_shadow_map(const RenderScene& scene, uint32_t siz
     // folded into a per-frame COPY of this result by a separate
     // rasterize_shadow_casters() call (raster_cpu.cpp's render()), never
     // here.
-    rasterize_shadow_casters(scene.meshes, scene.statics, map);
+    rasterize_shadow_casters(scene.meshes, scene.statics, map, layer_mask);
     return map;
 }
+
+uint64_t static_shadow_build_count() noexcept { return g_static_shadow_builds.load(std::memory_order_relaxed); }
 
 float shadow_texel_metres(const ShadowMap& map) {
     const glm::mat4& m = map.light_view_proj;
@@ -349,16 +360,16 @@ void accumulate_item(const DrawItem& item, const std::vector<glm::vec3>& positio
 }
 
 // Whether the fit looks at this item at all: a see-through item casts nothing (RND-11), so it has no footprint to fit.
-[[nodiscard]] bool fits_item(const RenderScene& scene, const DrawItem& item) {
-    return !item.see_through && item.casts_shadow && item.mesh_index < scene.meshes.size();
+[[nodiscard]] bool fits_item(const RenderScene& scene, const DrawItem& item, uint32_t layer_mask) {
+    return !item.see_through && item.casts_shadow && item.mesh_index < scene.meshes.size() && layer_drawn(item.layer, layer_mask);
 }
 
 // The original: every vertex of every item, in the items' fixed order.
-LightBounds exhaustive_bounds(const RenderScene& scene, const LightBasis& basis, FocusFitStats* stats) {
+LightBounds exhaustive_bounds(const RenderScene& scene, const LightBasis& basis, FocusFitStats* stats, uint32_t layer_mask) {
     LightBounds b;
     uint64_t vertices = 0;
     for (const DrawItem& item : scene.dynamics) {
-        if (!fits_item(scene, item)) continue;
+        if (!fits_item(scene, item, layer_mask)) continue;
         accumulate_item(item, scene.meshes[item.mesh_index].positions, basis, b);
         vertices += scene.meshes[item.mesh_index].positions.size();
     }
@@ -384,7 +395,7 @@ struct ItemExtent {
 
 // The skip fit. Returns false (and the caller takes the exhaustive path) on anything not finite: a pose, a vertex or a
 // bound.
-[[nodiscard]] bool skip_bounds(const RenderScene& scene, const LightBasis& basis, LightBounds& out, FocusFitStats* stats) {
+[[nodiscard]] bool skip_bounds(const RenderScene& scene, const LightBasis& basis, LightBounds& out, FocusFitStats* stats, uint32_t layer_mask) {
     std::vector<MeshBall> balls(scene.meshes.size());
     std::vector<ItemExtent> extents;
     extents.reserve(scene.dynamics.size());
@@ -392,7 +403,7 @@ struct ItemExtent {
     uint64_t total = 0;
     for (uint32_t index = 0; index < scene.dynamics.size(); ++index) {
         const DrawItem& item = scene.dynamics[index];
-        if (!fits_item(scene, item)) continue;
+        if (!fits_item(scene, item, layer_mask)) continue;
         const std::vector<glm::vec3>& positions = scene.meshes[item.mesh_index].positions;
         if (positions.empty()) continue;
         total += positions.size();
@@ -482,7 +493,7 @@ struct ItemExtent {
 }
 
 std::optional<ShadowMap> fit_focus(const RenderScene& scene, uint32_t size, float filter_texels, const ShadowMap& statics,
-                                   bool exhaustive, FocusFitStats* stats) {
+                                   bool exhaustive, FocusFitStats* stats, uint32_t layer_mask) {
     if (stats != nullptr) *stats = FocusFitStats{};
     if (size == 0 || scene.dynamics.empty()) {
         return std::nullopt;
@@ -495,9 +506,9 @@ std::optional<ShadowMap> fit_focus(const RenderScene& scene, uint32_t size, floa
     // The dynamic items' light-space bounds, over every vertex of every mesh they draw.
     LightBounds bounds;
     if (exhaustive) {
-        bounds = exhaustive_bounds(scene, basis, stats);
-    } else if (!skip_bounds(scene, basis, bounds, stats)) {
-        bounds = exhaustive_bounds(scene, basis, stats);
+        bounds = exhaustive_bounds(scene, basis, stats, layer_mask);
+    } else if (!skip_bounds(scene, basis, bounds, stats, layer_mask)) {
+        bounds = exhaustive_bounds(scene, basis, stats, layer_mask);
     }
     const float rmin = bounds.rmin, rmax = bounds.rmax, umin = bounds.umin, umax = bounds.umax, zmin = bounds.zmin,
                 zmax = bounds.zmax;
@@ -537,18 +548,18 @@ std::optional<ShadowMap> fit_focus(const RenderScene& scene, uint32_t size, floa
 }  // namespace
 
 std::optional<ShadowMap> fit_focus_shadow_map(const RenderScene& scene, uint32_t size, float filter_texels,
-                                              const ShadowMap& statics, FocusFitStats* stats) {
-    return fit_focus(scene, size, filter_texels, statics, false, stats);
+                                              const ShadowMap& statics, FocusFitStats* stats, uint32_t layer_mask) {
+    return fit_focus(scene, size, filter_texels, statics, false, stats, layer_mask);
 }
 
 std::optional<ShadowMap> fit_focus_shadow_map_exhaustive(const RenderScene& scene, uint32_t size, float filter_texels,
-                                                         const ShadowMap& statics) {
-    return fit_focus(scene, size, filter_texels, statics, true, nullptr);
+                                                         const ShadowMap& statics, uint32_t layer_mask) {
+    return fit_focus(scene, size, filter_texels, statics, true, nullptr, layer_mask);
 }
 
 std::optional<ShadowMap> build_focus_shadow_map(const RenderScene& scene, uint32_t size, float filter_texels,
-                                                const ShadowMap& statics, std::vector<float>* scratch) {
-    std::optional<ShadowMap> fitted = fit_focus_shadow_map(scene, size, filter_texels, statics);
+                                                const ShadowMap& statics, std::vector<float>* scratch, uint32_t layer_mask) {
+    std::optional<ShadowMap> fitted = fit_focus_shadow_map(scene, size, filter_texels, statics, nullptr, layer_mask);
     if (!fitted) {
         return std::nullopt;
     }
@@ -557,7 +568,7 @@ std::optional<ShadowMap> build_focus_shadow_map(const RenderScene& scene, uint32
         map.depth = std::move(*scratch);
     }
     map.depth.assign(static_cast<size_t>(size) * size, kNoOccluder);
-    rasterize_shadow_casters(scene.meshes, scene.dynamics, map);
+    rasterize_shadow_casters(scene.meshes, scene.dynamics, map, layer_mask);
     return fitted;
 }
 

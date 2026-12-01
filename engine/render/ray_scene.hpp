@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <limits>
 #include <vector>
 
@@ -41,6 +42,7 @@ struct Ray {
     glm::dvec3 direction{0.0, 0.0, 1.0};  // unit
     double t_min = 0.0;                   // a hit needs t > t_min
     double t_max = std::numeric_limits<double>::infinity();  // and t <= t_max
+    uint32_t layer_mask = 0xFFFFFFFFu;    // an item on layer n (1..31) is hit only if bit n is set; an unlayered item always is.
 };
 
 struct RayHit {
@@ -98,6 +100,7 @@ private:
     std::vector<Subtree> subtrees_;
     std::vector<Ground> grounds_;
     std::vector<uint32_t> labels_;     // each draw item's object_label, statics then dynamics
+    std::vector<std::optional<uint8_t>> layers_;  // each draw item's layer (the prop layer), the same order; a ray whose layer_mask hides it skips the item
 };
 
 }  // namespace spade::render

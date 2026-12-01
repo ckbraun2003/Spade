@@ -2887,6 +2887,18 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
     return std::unique_ptr<GlRenderer>(new GlRenderer(std::move(impl)));
 }
 
+// The prop layer: a draw item whose layer is 0 or 32 and more is refused by name, with H4's words and the CPU's field names, before anything changes, whatever the mask.
+[[nodiscard]] static Result<void> check_item_layers(const render::RenderScene& scene, const char* who) {
+    for (const std::vector<render::DrawItem>* items : {&scene.statics, &scene.dynamics}) {
+        for (size_t i = 0; i < items->size(); ++i) {
+            if (const std::string why = render::layer_refusal((*items)[i].layer); !why.empty()) {
+                return std::unexpected(Error{Code::invalid_argument, std::string(who) + ": " + (items == &scene.statics ? "statics[" : "dynamics[") + std::to_string(i) + "].layer: " + why});
+            }
+        }
+    }
+    return {};
+}
+
 Result<void> GlRenderer::upload_scene(const render::RenderScene& scene) {
     Impl& s = *impl_;
     set_assumed_state(s.gl);
@@ -2924,6 +2936,9 @@ Result<void> GlRenderer::upload_scene(const render::RenderScene& scene) {
                 }
             }
         }
+    }
+    if (Result<void> layers = check_item_layers(scene, "GlRenderer::upload_scene"); !layers) {
+        return layers;
     }
     if (scene.static_shadow.has_value()) {
         // A map whose depth array is not size x size cannot be sampled (the
@@ -3379,6 +3394,10 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     if (width == 0u || height == 0u) {
         return std::unexpected(Error{Code::invalid_argument, "GlRenderer::draw: zero framebuffer size"});
     }
+    // The prop layer: a bad layer (edited since upload) is refused before any pixel, whatever the mask.
+    if (Result<void> layers = check_item_layers(scene, "GlRenderer::draw"); !layers) {
+        return layers;
+    }
     // A malformed field layer is refused before any state changes (L6).
     for (const render::FieldLayer& layer : scene.field_layers) {
         if (Result<void> valid = render::validate_field_layer(layer); !valid) {
@@ -3406,13 +3425,13 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     s.batch_count.assign(mesh_count, 0u);
     for (size_t i = 0; i < scene.statics.size(); ++i) {
         const render::DrawItem& d = scene.statics[i];
-        if (d.mesh_index < mesh_count && s.static_marched[i] == 0u && !(flagged_out && d.see_through)) {
+        if (d.mesh_index < mesh_count && s.static_marched[i] == 0u && !(flagged_out && d.see_through) && render::layer_drawn(d.layer, options.layer_mask)) {
             ++s.batch_count[d.mesh_index];
         }
     }
     s.batch_static.assign(s.batch_count.begin(), s.batch_count.end());
     for (const render::DrawItem& d : scene.dynamics) {
-        if (d.mesh_index < mesh_count && !(flagged_out && d.see_through)) ++s.batch_count[d.mesh_index];
+        if (d.mesh_index < mesh_count && !(flagged_out && d.see_through) && render::layer_drawn(d.layer, options.layer_mask)) ++s.batch_count[d.mesh_index];
     }
     s.batch_base.assign(mesh_count, 0u);
     uint32_t running = 0;
@@ -3422,7 +3441,14 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     }
     // The tail: the see-through items, farther first (render::see_through_order, shared with raster_cpu).
     std::vector<uint32_t> see_order;
-    if (shaded) see_order = render::see_through_order(scene, camera);
+    if (shaded) {
+        see_order = render::see_through_order(scene, camera);
+        // The prop layer: a masked see-through item is absent from the tail.
+        std::erase_if(see_order, [&](uint32_t at_item) {
+            const render::DrawItem& d = at_item < scene.statics.size() ? scene.statics[at_item] : scene.dynamics[at_item - scene.statics.size()];
+            return !render::layer_drawn(d.layer, options.layer_mask);
+        });
+    }
     const uint32_t total_instances = running + static_cast<uint32_t>(see_order.size());
 
     s.instance_transforms.assign(total_instances, glm::mat4(1.0f));
@@ -3434,7 +3460,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     const bool sensor_segments = options.mode == render::DrawMode::segmentation;
     std::vector<uint32_t> cursor(s.batch_base.begin(), s.batch_base.end());
     const auto place = [&](const render::DrawItem& d) {
-        if (d.mesh_index >= mesh_count || (flagged_out && d.see_through)) return;
+        if (d.mesh_index >= mesh_count || (flagged_out && d.see_through) || !render::layer_drawn(d.layer, options.layer_mask)) return;
         const uint32_t at = cursor[d.mesh_index]++;
         s.instance_transforms[at] = d.local_to_world;
         s.instance_overrides[at] = d.material_override;
@@ -3532,6 +3558,25 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     // the static casters' texels stay the CPU's own.
     const bool shadows = options.shadows && shaded && s.shadow_size > 0u;
     GLuint shadow_tex = s.shadow_static_tex;
+    // The prop layer: a frame whose mask hides a layered static caster cannot read the uploaded map (it holds that caster's shadow). The CPU builds the map without it, as render() does, into the
+    // working texture, which then serves as the static base this frame; the uploaded map is never touched, so the next frame that hides nothing reads it again.
+    bool masked_static = false;
+    if (shadows) {
+        for (const render::DrawItem& d : scene.statics) {
+            if (d.layer.has_value() && d.casts_shadow && !d.see_through && !render::layer_drawn(d.layer, options.layer_mask)) {
+                masked_static = true;
+                break;
+            }
+        }
+    }
+    if (masked_static) {
+        Result<render::ShadowMap> rebuilt = render::build_static_shadow_map(scene, s.shadow_size, options.layer_mask);
+        if (!rebuilt) return std::unexpected(Error{rebuilt.error().code, "GlRenderer::draw: " + rebuilt.error().context});
+        gl.BindTexture(GL_TEXTURE_2D, s.shadow_work_tex);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_R32F, static_cast<GLsizei>(s.shadow_size), static_cast<GLsizei>(s.shadow_size), 0, GL_RED, GL_FLOAT, rebuilt->depth.data());
+        gl.BindTexture(GL_TEXTURE_2D, 0);
+        shadow_tex = s.shadow_work_tex;
+    }
     uint32_t dynamic_instances = 0;
     for (size_t i = 0; i < mesh_count; ++i) {
         dynamic_instances += s.batch_count[i] - s.batch_static[i];
@@ -3542,7 +3587,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
     std::optional<render::ShadowMap> focus;
     if (shadows && dynamic_instances > 0u && options.dynamic_shadow_size > 0u && scene.static_shadow.has_value()) {
         focus = render::fit_focus_shadow_map(scene, options.dynamic_shadow_size, options.shadow_filter_texels,
-                                             *scene.static_shadow);
+                                             *scene.static_shadow, nullptr, options.layer_mask);
     }
     glm::mat4 caster_view_proj = s.shadow_light_view_proj;
     if (shadows && dynamic_instances > 0u) {
@@ -3569,8 +3614,10 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
             gl.ClearBufferfv(GL_COLOR, 0, &no_occluder);
             caster_view_proj = focus->light_view_proj;
         } else {
-            gl.CopyImageSubData(s.shadow_static_tex, GL_TEXTURE_2D, 0, 0, 0, 0, s.shadow_work_tex, GL_TEXTURE_2D, 0, 0,
-                                0, 0, size, size, 1);
+            if (!masked_static) {  // (a masked frame's working texture already holds the rebuilt static map)
+                gl.CopyImageSubData(s.shadow_static_tex, GL_TEXTURE_2D, 0, 0, 0, 0, s.shadow_work_tex, GL_TEXTURE_2D, 0, 0,
+                                    0, 0, size, size, 1);
+            }
             gl.BindFramebuffer(GL_FRAMEBUFFER, s.shadow_fbo);
         }
         gl.Viewport(0, 0, size, size);
@@ -3597,7 +3644,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
         gl.Disable(GL_BLEND);
         gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prev_draw));
         gl.BindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read));
-        shadow_tex = focus ? s.shadow_static_tex : s.shadow_work_tex;
+        shadow_tex = focus ? (masked_static ? s.shadow_work_tex : s.shadow_static_tex) : s.shadow_work_tex;
     }
     gl.ActiveTexture(GL_TEXTURE0);
     gl.BindTexture(GL_TEXTURE_2D, shadows ? shadow_tex : 0u);
@@ -3864,6 +3911,7 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
                 const render::CsgSubtree& sub = scene.csg_subtrees[i];
                 const GpuCsgSubtree& g = s.csg_subtrees[i];
                 const render::DrawItem& item = scene.statics[sub.draw_item];
+                if (!render::layer_drawn(item.layer, options.layer_mask)) continue;  // the prop layer: a masked subtree is not marched
                 // The draw item's material, as draw_csg_subtrees() resolves it.
                 const uint32_t wanted = item.material_override != render::kNoMaterial ? item.material_override : 0u;
                 const uint32_t material = wanted < scene.materials.size() ? wanted : 0u;

@@ -129,10 +129,12 @@ Result<RayScene> RayScene::build(const RenderScene& scene) {
     };
     for (std::size_t i = 0; i < scene.statics.size(); ++i) {
         rs.labels_.push_back(scene.statics[i].object_label);
+        rs.layers_.push_back(scene.statics[i].layer);
         if (skip[i] == 0u) add_item(scene.statics[i], static_cast<uint32_t>(i));
     }
     for (std::size_t i = 0; i < scene.dynamics.size(); ++i) {
         rs.labels_.push_back(scene.dynamics[i].object_label);
+        rs.layers_.push_back(scene.dynamics[i].layer);
         add_item(scene.dynamics[i], static_cast<uint32_t>(scene.statics.size() + i));
     }
 
@@ -187,6 +189,12 @@ RayHit RayScene::trace(const Ray& ray) const {
     uint32_t best_id = kNoId;
     RayHit hit;
     glm::vec3 shading_normal{0.0f};
+    // The prop layer: an item on layer 1..31 whose bit the ray's mask clears is skipped; an unlayered item (and a layer outside 1..31, which render() refuses) is always hit.
+    const auto layer_hidden = [&](uint32_t item) {
+        if (item >= layers_.size() || !layers_[item].has_value()) return false;
+        const uint8_t layer = *layers_[item];
+        return layer >= 1u && layer <= 31u && ((ray.layer_mask >> layer) & 1u) == 0u;
+    };
 
     // --- triangles ---
     if (!nodes_.empty()) {
@@ -200,6 +208,7 @@ RayHit RayScene::trace(const Ray& ray) const {
             if (n.count > 0) {
                 for (uint32_t i = n.first; i < n.first + n.count; ++i) {
                     const Triangle& tr = triangles_[i];
+                    if (layer_hidden(tr.item)) continue;  // the prop layer: a masked item is absent, the ray goes on to the next surface
                     const glm::dvec3 p = glm::cross(d, tr.e2);
                     const double det = glm::dot(tr.e1, p);
                     if (std::abs(det) < kParallel) continue;
@@ -247,6 +256,7 @@ RayHit RayScene::trace(const Ray& ray) const {
     uint16_t sdf_leaf_label = 0;
     glm::vec3 sdf_normal{0.0f};
     for (const Subtree& st : subtrees_) {
+        if (layer_hidden(st.csg.draw_item)) continue;
         const glm::dvec3 lo = glm::dvec3(st.csg.bounds.min) - glm::dvec3(static_cast<double>(kSubtreeBoundsMargin));
         const glm::dvec3 hi = glm::dvec3(st.csg.bounds.max) + glm::dvec3(static_cast<double>(kSubtreeBoundsMargin));
         double t0 = 0.0, t1 = 0.0;

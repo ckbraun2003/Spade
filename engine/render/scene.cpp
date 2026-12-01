@@ -205,10 +205,24 @@ Result<RenderScene> scene_from_world(const WorldDesc& world, std::span<const Nam
     // so scene.materials is never empty either.
     scene.materials.reserve(world.materials.size());
     for (const MaterialDesc& m : world.materials) {
-        scene.materials.push_back(Material{
+        Material rm{
             .base_color = m.base_color,
             .shading = static_cast<uint32_t>(m.shading),
-        });
+        };
+        if (m.pattern.has_value()) {
+            // O168 / PL9: the world material's pattern reaches the renderer, field for field. The world's kinds are checker, stripes, asphalt, grass (0..3); the render's add `none` first.
+            const SurfacePatternDesc& pd = *m.pattern;
+            rm.pattern = SurfacePattern{
+                .kind = static_cast<PatternKind>(static_cast<uint8_t>(pd.kind) + 1u),
+                .colour_a = pd.colour_a,
+                .colour_b = pd.colour_b,
+                .scale_m = pd.scale_m,
+                .contrast = pd.contrast,
+                .seed = pd.seed,
+                .axis = static_cast<uint8_t>(pd.axis),
+            };
+        }
+        scene.materials.push_back(std::move(rm));
     }
 
     // A resolved mesh that carries its OWN palette (MeshData::source_materials
@@ -296,6 +310,28 @@ Result<RenderScene> scene_from_world(const WorldDesc& world, std::span<const Nam
         return world.sdf.node_materials.empty() ? kNoMaterial : world.sdf.node_materials[node_index];
     };
 
+    // The prop layer (world file v5, node_layers): a layered node puts its WHOLE subtree on that layer (a leaf is its own subtree), so a leaf under a layered union takes the union's layer; a node
+    // carrying its own layer keeps it (the innermost wins). 0 is unset, drawn whatever the mask says. The program is postfix, so a node's subtree is the run of nodes ending at it, found by
+    // counting the operands still owed (an operator owes two, a leaf none).
+    std::vector<uint8_t> effective_layer;
+    if (!world.sdf.node_layers.empty()) {
+        effective_layer.assign(world.sdf.nodes.size(), 0u);
+        for (size_t j = 0; j < world.sdf.nodes.size(); ++j) {  // children come before parents, so the innermost layer is assigned first
+            const uint8_t layer = world.sdf.node_layers[j];
+            if (layer == 0u) continue;
+            size_t owed = 1u, k = j + 1u;
+            while (owed > 0u && k > 0u) {
+                --k;
+                owed = owed - 1u + (world.sdf.nodes[k].op != static_cast<uint32_t>(SdfOp::none) ? 2u : 0u);
+                if (effective_layer[k] == 0u) effective_layer[k] = layer;
+            }
+        }
+    }
+    const auto node_layer = [&](uint32_t node_index) -> std::optional<uint8_t> {
+        if (effective_layer.empty() || effective_layer[node_index] == 0u) return std::nullopt;
+        return effective_layer[node_index];
+    };
+
     size_t next_primitive = 0, next_csg_root = 0;
     while (next_primitive < union_primitives.size() || next_csg_root < csg_roots.size()) {
         const bool take_primitive =
@@ -319,6 +355,7 @@ Result<RenderScene> scene_from_world(const WorldDesc& world, std::span<const Nam
                 .local_to_world = local_to_world,
                 .material_override = material_override,
                 .object_label = label,
+                .layer = node_layer(node_index),
             });
 
             // SR-17 (S7a Task R6): a standalone plane primitive -- this
@@ -427,6 +464,7 @@ Result<RenderScene> scene_from_world(const WorldDesc& world, std::span<const Nam
                 // single-material) should use.
                 .material_override = node_material_override(root_node),
                 .object_label = node_label(root_node),  // a CSG root's item: its root node's name
+                .layer = node_layer(root_node),         // the prop layer: the root's own, or a plain union's above it
             });
             // Shaded and velocity modes ray-march the subtree within the box
             // its mesh was sampled over (RS3); the mesh above stays for
@@ -492,6 +530,7 @@ Result<RenderScene> scene_from_world(const WorldDesc& world, std::span<const Nam
             .object_label = labels.props.empty()
                                 ? intern_label(scene, "prop " + std::to_string(p) + ": " + prop.mesh_ref)
                                 : intern_label(scene, labels.props[p]),
+            .layer = prop.layer == 0u ? std::nullopt : std::optional<uint8_t>(prop.layer),  // the prop layer: 0 is unset, drawn under every mask
         });
     }
 
