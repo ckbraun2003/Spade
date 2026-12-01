@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <functional>
 #include <set>
 #include <sstream>
@@ -116,23 +117,29 @@ TEST(FormatDoc, TheSceneExampleSitsBesideItsWorldAndLoadsWithIt) {
 
 // The version table: rows of "| kind | `kName` | N |".
 struct Constant {
-    const char* name;
+    std::string name;
     uint32_t value;
 };
 
+// Every `k...Version = N;` the engine's headers declare (the source-scan way: a constant added anywhere under engine/ is found, so it cannot go
+// unnoticed). Not document versions, so not in the doc: the oldest-readable and base constants (a reader's range, not a file's version), and two
+// that version an internal layout rather than a file a person or program is handed.
 std::vector<Constant> constants() {
-    return {
-        {"kWorldFileVersion", spade::kWorldFileVersion},
-        {"kSceneFileVersion", sc::kSceneFileVersion},
-        {"kObjectFileVersion", sc::kObjectFileVersion},
-        {"kGroupFileVersion", sc::kGroupFileVersion},
-        {"kModelFileVersion", sc::kModelFileVersion},
-        {"kPartVersion", sc::kPartVersion},
-        {"kMeshFileVersion", spade::kMeshFileVersion},
-        {"kLibraryVersion", sc::kLibraryVersion},
-        {"kLibrarySetVersion", sc::kLibrarySetVersion},
-        {"kSourcesVersion", sc::kSourcesVersion},
-    };
+    static const std::set<std::string> kNotDocuments = {"kAssetKeySetVersion", "kMapCacheLayoutVersion", "kModelFileOldestVersion", "kSceneFileOldestVersion", "kWorldFileBaseVersion",
+                                                       "kWorldFileMinReadVersion"};
+    static const std::regex pattern(R"(constexpr\s+\w+\s+(k\w*Version)\s*=\s*(\d+)\s*;)");
+    std::vector<Constant> out;
+    for (const auto& entry : fs::recursive_directory_iterator(fs::path(SPADE_REPO_DIR) / "engine")) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".hpp") continue;
+        const std::string text = read_lf(entry.path());
+        for (std::sregex_iterator it(text.begin(), text.end(), pattern), end; it != end; ++it) {
+            const std::string name = (*it)[1];
+            if (kNotDocuments.count(name) != 0) continue;
+            out.push_back({name, static_cast<uint32_t>(std::stoul((*it)[2]))});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Constant& a, const Constant& b) { return a.name < b.name; });
+    return out;
 }
 
 TEST(FormatDoc, TheVersionTableMatchesTheConstants) {
@@ -155,12 +162,12 @@ TEST(FormatDoc, TheVersionTableMatchesTheConstants) {
         const std::string value = line.substr(bar + 1, bar2 == std::string::npos ? std::string::npos : bar2 - bar - 1);
         const auto all = constants();
         const auto known = std::find_if(all.begin(), all.end(), [&](const Constant& c) { return name == c.name; });
-        ASSERT_NE(known, all.end()) << "the doc's table names '" << name << "', a constant this test does not know";
+        ASSERT_NE(known, all.end()) << "the doc's table names '" << name << "', a constant the engine headers do not declare (or one this test lists as not a document)";
         EXPECT_EQ(std::stoul(value), known->value) << name << ": the doc's value is not the constant's";
         seen.insert(name);
     }
     for (const Constant& c : constants()) {
-        EXPECT_TRUE(seen.count(c.name) != 0) << "the doc's version table does not list " << c.name;
+        EXPECT_TRUE(seen.count(c.name) != 0) << "the doc's version tables do not list " << c.name << " (declared in engine/, value " << c.value << ")";
     }
 }
 

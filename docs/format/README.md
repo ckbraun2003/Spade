@@ -11,21 +11,34 @@ A **scene** names one **world** (path + hash), carries **assets** (placed object
 index lists them, and placing one copies it into the scene (a scene never needs a library to be understood). A **mesh** sidecar holds a triangle
 mesh named by its content hash.
 
-| Kind | Extension | Constant | Version | Reads from | Reader and writer (one validator each) | Example |
-|---|---|---|---|---|---|---|
-| world | `*.world.yaml` | `kWorldFileVersion` | 5 | 1 | `engine/world/world_file.hpp` | [bounce_lane.world.yaml](examples/bounce_lane.world.yaml) |
-| scene | `*.scene.yaml` | `kSceneFileVersion` | 7 | 1 | `engine/scene/scene_file.hpp` | [bounce_lane.scene.yaml](examples/bounce_lane.scene.yaml) |
-| object | `*.object.yaml` | `kObjectFileVersion` | 1 | 1 | `engine/scene/object_file.hpp` | [box.object.yaml](examples/box.object.yaml) |
-| group | `*.group.yaml` | `kGroupFileVersion` | 1 | 1 | `engine/scene/group_file.hpp` | [slalom.group.yaml](examples/slalom.group.yaml) |
-| model | `*.model.yaml` | `kModelFileVersion` | 2 | 1 | `engine/scene/model_file.hpp` | [crate.model.yaml](examples/crate.model.yaml) |
-| part | `*.motor/prop/esc/battery.yaml` | `kPartVersion` | 1 | 1 | `engine/scene/part_file.hpp` | (generated; see `assets/library/parts/`) |
-| mesh sidecar | `*.spmesh` | `kMeshFileVersion` | 1 | 1 | `engine/world/mesh_file.hpp` | (binary) |
-| library index (one folder) | `index.yaml` | `kLibraryVersion` | 2 | 1 | `engine/scene/library.hpp` | [index.yaml](examples/index.yaml) (hand-written) |
-| library root | `library.yaml` + per-kind `index.yaml` (`index_version` 1) | `kLibrarySetVersion` | 3 | 1 | `engine/scene/library_set.hpp` | (see `assets/library/library.yaml`) |
-| sources | `sources.yaml` | `kSourcesVersion` | 1 | 1 | `engine/scene/library_sources.hpp` | (see `assets/library/SOURCES.md`) |
+| Kind | Extension | Constant | Version | Reader and writer (one validator each) | Example |
+|---|---|---|---|---|---|
+| world | `*.world.yaml` | `kWorldFileVersion` | 5 | `engine/world/world_file.hpp` | [bounce_lane.world.yaml](examples/bounce_lane.world.yaml) |
+| scene | `*.scene.yaml` | `kSceneFileVersion` | 7 | `engine/scene/scene_file.hpp` | [bounce_lane.scene.yaml](examples/bounce_lane.scene.yaml) |
+| object | `*.object.yaml` | `kObjectFileVersion` | 1 | `engine/scene/object_file.hpp` | [box.object.yaml](examples/box.object.yaml) |
+| group | `*.group.yaml` | `kGroupFileVersion` | 1 | `engine/scene/group_file.hpp` | [slalom.group.yaml](examples/slalom.group.yaml) |
+| model | `*.model.yaml` | `kModelFileVersion` | 2 | `engine/scene/model_file.hpp` | [crate.model.yaml](examples/crate.model.yaml) |
+| part | `*.motor/prop/esc/battery.yaml` | `kPartVersion` | 1 | `engine/scene/part_file.hpp` | (generated; see `assets/library/parts/`) |
+| mesh sidecar | `*.spmesh` | `kMeshFileVersion` | 1 | `engine/world/mesh_file.hpp` | (binary) |
+| library index (one folder) | `index.yaml` | `kLibraryVersion` | 2 | `engine/scene/library.hpp` | [index.yaml](examples/index.yaml) (hand-written) |
+| library root | `library.yaml` + per-kind `index.yaml` (`index_version` 1) | `kLibrarySetVersion` | 3 | `engine/scene/library_set.hpp` | (see `assets/library/library.yaml`) |
+| sources | `sources.yaml` | `kSourcesVersion` | 1 | `engine/scene/library_sources.hpp` | (see `assets/library/SOURCES.md`) |
 
-"Reads from" is the oldest version the reader accepts; the writer only ever writes the version in the table or an older one (rule 3).
-This table is the version table the test checks: change a constant and this table in the same commit.
+The writer only ever writes the version in the table or an older one (rule 3); a reader reads back to its kind's oldest version named in its header.
+
+Other versioned files, each read and written by its own module (no example here yet):
+
+| Kind | Constant | Version | Header |
+|---|---|---|---|
+| analysis case | `kCaseFileVersion` | 2 | `engine/analysis/case.hpp` |
+| controls | `kControlsFileVersion` | 1 | `engine/analysis/controls.hpp` |
+| live-run save | `kLiveRunSaveVersion` | 3 | `engine/analysis/live_run.hpp` |
+| airflow grid blob | `kGridBlobVersion` | 1 | `engine/physics/airflow/grid_io.hpp` |
+| model sources | `kModelSourcesVersion` | 1 | `engine/scene/model_sources.hpp` |
+| state snapshot | `kSnapshotVersion` | 3 | `engine/state/snapshot.hpp` |
+| scenario | `kScenarioFileVersion` | 1 | `engine/testing/scenario_file.hpp` |
+
+The two tables are the version tables the test checks: it scans the `engine/` headers for every `k...Version` constant, so a constant added anywhere must be added here in the same commit (the test names it). A kind's oldest readable version, the world's base version and two internal layout versions are not file versions and are not listed.
 
 **Each kind's keys, types, ranges and defaults are in its example file**, in the order the writer emits them, with the writer's own comment
 blocks. Those comments are part of the canonical text: they are not stripped on re-save.
@@ -33,10 +46,10 @@ blocks. Those comments are part of the canonical text: they are not stripped on 
 ## 2. Conventions
 
 - **Units** SI: metres, kilograms, seconds, radians (volts, amperes, ohms, henries where a model has a propulsion chain).
-- **Frame** right-handed, Y-up. Quaternions are `[w, x, y, z]`. A model's design frame is +X forward, +Y left, +Z up and is converted at spawn.
+- **Frame** right-handed, Y-up. Quaternions are `[w, x, y, z]`. A library model file is written in the library's design frame, +X forward, +Y left, +Z up; compile (`engine/scene/library_compile.cpp`) converts it to the engine's AirframeSpec frame, +X forward, +Y up, +Z right.
 - **Floats** are written with 9 significant digits, doubles with the fewest that read back; a value survives load and save bit for bit (-0 included).
 - **Text** UTF-8 with LF line ends; CRLF is read as LF.
-- **Paths** inside a file are relative to that file, with forward slashes, no `..` and no `:`; names that differ only in case are one name (Windows).
+- **Paths** a library index, a group or a project file names are relative to that file's folder, with forward slashes, no `..` and no `:`. A scene's `world.file` is relative to the scene's folder and may go up (`..`) inside the library root at compose (the A3 root rule). Names that differ only in case are one name (Windows).
 
 ## 3. Rules every file follows
 
@@ -57,7 +70,7 @@ A version is retired only by raising the oldest version a reader accepts, never 
 ## 5. Determinism and hashing
 
 Render-only content (props, node labels and layers, appearance sets, an asset's `layer`) is out of `config_hash` and every physics digest and snapshot.
-A scene pins its world by the world hash (`world.hash`), the hash of the world's canonical text.
+The world hash (`world_hash`) covers the world's canonical text, a layer included, by design: two worlds that differ only in a layer hash differently and step identically. A scene pins its world by that hash (`world.hash`).
 
 ## 6. Compatibility with other programs
 

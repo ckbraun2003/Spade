@@ -13,5 +13,6 @@
 | know what exists today in a realm | that realm's `07-status.md` |
 | know whether a decision is in force | that realm's `00-decisions.md` |
 | see what's not built yet across realms | `backlog.md` |
+| read or write a file format (world, scene, object, model, group, library) | `../format/README.md` |
 | work with or for KAT | `consumers.md` |
 | read the history behind a ruling | `superseded/` |
