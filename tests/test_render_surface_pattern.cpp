@@ -175,10 +175,12 @@ TEST(RenderSurfacePattern, TheAsphaltAndGrassMatchTheReferenceAndAreAFunctionOfT
 
 TEST(RenderSurfacePattern, TheFootprintFilterFadesAFeatureSmallerThanAPixelToTheMeanAndNoFurther) {
     EXPECT_FLOAT_EQ(pattern_filter_weight(1.0f, 0.0f), 1.0f) << "no footprint, no filtering";
-    EXPECT_FLOAT_EQ(pattern_filter_weight(1.0f, 1.0f), 1.0f) << "a feature as big as the pixel is whole";
-    EXPECT_FLOAT_EQ(pattern_filter_weight(1.0f, 2.0f), 0.0f) << "half the pixel is the mean";
+    // Realistic-materials slice A moved the band from [half the footprint, the footprint] to [the footprint, twice the footprint]: a feature is whole at two pixels or more (the sampling limit).
+    // Old values: (1, 1) was 1, (1, 2) was 0, (1, 1.5) was 1/3. New values below.
+    EXPECT_FLOAT_EQ(pattern_filter_weight(1.0f, 0.5f), 1.0f) << "a feature of two pixels is whole";
+    EXPECT_FLOAT_EQ(pattern_filter_weight(1.0f, 1.0f), 0.0f) << "a feature as big as the pixel is the mean (was whole before slice A)";
     EXPECT_FLOAT_EQ(pattern_filter_weight(1.0f, 10.0f), 0.0f);
-    EXPECT_FLOAT_EQ(pattern_filter_weight(1.0f, 1.5f), 1.0f / 3.0f) << "linear between: 2 x 1 / 1.5 - 1";
+    EXPECT_FLOAT_EQ(pattern_filter_weight(3.0f, 2.0f), 0.5f) << "linear between: 3 / 2 - 1 (was 2 x 3 / 2 - 1 = 2, clamped to 1)";
     float last = 1.0f;
     for (int i = 0; i <= 300; ++i) {
         const float w = pattern_filter_weight(0.5f, 0.01f * static_cast<float>(i));
@@ -192,8 +194,13 @@ TEST(RenderSurfacePattern, TheFootprintFilterFadesAFeatureSmallerThanAPixelToThe
     expect_colour(pattern_albedo(make(PatternKind::asphalt, 0.2f), p, 100.0f), kA + (kB - kA) * 0.4f, "asphalt far: contrast 0.8 x a half");
     expect_colour(pattern_albedo(make(PatternKind::grass, 0.3f), p, 100.0f), kA + (kB - kA) * 0.4f, "grass far");
     // part way
-    expect_colour(pattern_albedo(make(PatternKind::checker, 1.0f), p, 1.5f), glm::vec3(0.15f, 0.146667f, 0.15f), "checker at 1.5 squares: a third whole", 2.0e-6f);
-    expect_colour(pattern_albedo(make(PatternKind::asphalt, 0.2f), p, 0.3f), glm::vec3(0.180366f, 0.176020f, 0.177329f), "asphalt at 1.5 cells");
+    // a checker is box-filtered exactly (slice A): at (0.3, 0.25, 0.7) under a 1.5 square box each axis' filtered wave is 1/3, 0.25 (a 1.5 window about 0.25 holds 1.25 + 0.25 of the part period) and 1/3; their product 1/27 of the way from the mean to colour_a
+    // (the three hand values come from the wave's antiderivative, in double, outside the code). Before slice A this point read (0.15, 0.146667, 0.15), the old linear fade.
+    expect_colour(pattern_albedo(make(PatternKind::checker, 1.0f), glm::vec3(0.3f, 0.25f, 0.7f), 1.5f), glm::vec3(0.194444f, 0.189630f, 0.19f), "checker at 1.5 squares, exact box average", 1.0e-5f);
+    // an asphalt whose cell is under a pixel is its mean (the first octave is whole at two pixels): at 0.3 over a 0.2 cell it is the mean, where before slice A it was (0.180366, 0.176020, 0.177329)
+    expect_colour(pattern_albedo(make(PatternKind::asphalt, 0.2f), p, 0.3f), kA + (kB - kA) * 0.4f, "asphalt at 1.5 cells: the mean");
+    // part way: a footprint of 0.15 over a 0.2 cell leaves the first octave a third whole (0.2 / 0.15 - 1); the same weight the old band gave a footprint of 0.3 (2 x 0.2 / 0.3 - 1), so the old literal stands at the new footprint
+    expect_colour(pattern_albedo(make(PatternKind::asphalt, 0.2f), p, 0.15f), glm::vec3(0.180366f, 0.176020f, 0.177329f), "asphalt at 0.75 cells: the first octave a third whole");
     // a footprint under the smallest feature (the 1 mm grain) changes nothing
     EXPECT_EQ(pattern_albedo(make(PatternKind::asphalt, 0.2f), p, 0.0005f), pattern_albedo(make(PatternKind::asphalt, 0.2f), p, 0.0f));
     // and the spread of an asphalt over a patch only shrinks as the footprint grows

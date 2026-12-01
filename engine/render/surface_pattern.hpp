@@ -16,6 +16,7 @@
 #include <string>
 #include <utility>
 
+#include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 
 #include "core/error.hpp"
@@ -79,11 +80,42 @@ inline constexpr float kPatternEdge = 1.0e-3f;  // a position this far out is no
     return pattern_lerp16(pattern_lerp16(l00, l10, sy), pattern_lerp16(l01, l11, sy), sz);
 }
 
-// How much of a feature of size `feature_m` a pixel of world size `footprint_m` keeps: 1 when the feature is at least the footprint, 0 when it is half of it or less, linear between;
-// a footprint of 0 or less means no filtering (1). The analytic version of a mip chain: a function of the footprint alone, no storage.
+// How much of a feature of size `feature_m` a pixel of world size `footprint_m` keeps: 1 when the feature is at least TWICE the footprint (two pixels to a feature: the sampling limit, below which a point sample of it aliases),
+// 0 when it is the footprint or less, linear between; a footprint of 0 or less means no filtering (1). The analytic version of a mip chain: a function of the footprint alone, no storage.
+// (Before the realistic-materials slice A the band was [half the footprint, the footprint], which left a feature of one to two pixels unfiltered: a 0.25 m checker seen from 30 m showed a mean error of 61 levels.)
 [[nodiscard]] inline float pattern_filter_weight(float feature_m, float footprint_m) {
     if (!(footprint_m > 0.0f)) return 1.0f;
-    return std::min(1.0f, std::max(0.0f, 2.0f * feature_m / footprint_m - 1.0f));
+    return std::min(1.0f, std::max(0.0f, feature_m / footprint_m - 1.0f));
+}
+
+// The pixel's FOOTPRINT on a surface, the one every path that draws a pattern hands to pattern_albedo: the extent, along each world axis, of the box that holds the pixel's diamond on the plane (the differential of the
+// ray-plane hit, as the ground grid's own filter takes it). `ray` is the pixel's ray scaled so its planar depth is 1 (the hit is eye + ray * depth), `step_x` and `step_y` what that ray changes by one pixel right and one pixel
+// down, `normal` the surface's (any non-zero length): d hit = depth (d ray - ray (n . d ray) / (n . ray)), and the extent is |d hit_x| + |d hit_y| per axis. A surface seen nearly edge-on would have an unbounded extent: the
+// cosine of the angle between the normal and the ray is floored at 1 / 16 (an extent at most 16 times the square-on one). Square-on, the extent is the pixel's size at that depth along each in-plane axis and 0 along the normal.
+inline constexpr float kPatternObliqueFloor = 0.0625f;
+[[nodiscard]] inline glm::vec3 pattern_footprint(float depth, const glm::vec3& ray, const glm::vec3& step_x, const glm::vec3& step_y, const glm::vec3& normal) {
+    const float nn = glm::dot(normal, normal), rr = glm::dot(ray, ray);
+    if (!(nn > 0.0f) || !(rr > 0.0f)) return glm::vec3(0.0f);
+    const float nr = glm::dot(normal, ray);
+    const float limit = kPatternObliqueFloor * std::sqrt(nn * rr);  // |n . r| is never taken below this
+    const float denom = std::abs(nr) < limit ? (nr < 0.0f ? -limit : limit) : nr;
+    const glm::vec3 dx = (step_x - ray * (glm::dot(normal, step_x) / denom)) * depth;
+    const glm::vec3 dy = (step_y - ray * (glm::dot(normal, step_y) / denom)) * depth;
+    return glm::abs(dx) + glm::abs(dy);
+}
+
+// A one-dimensional square wave (+1 on [0, 1), -1 on [1, 2), period 2) BOX-FILTERED over a width of `a` cells centred at `u` (cells): the exact average, from the wave's antiderivative (a triangle wave). With `a` 0 it is the
+// wave itself (the lattice cell taken as floor(u + kPatternEdge), as the hard checker does); at a whole number of periods (`a` = 2, 4, ...) it is exactly 0, the mean, and in between it is the leftover of the part
+// period (at most 1 / a): the true value of a box that wide, which is what a supersampled reference converges to. Beyond 10000 cells it is 0 (the float antiderivative has no digits left there).
+[[nodiscard]] inline float pattern_square_filtered(float u, float a) {
+    u = std::min(kPatternLimit, std::max(-kPatternLimit, u)) + kPatternEdge;
+    if (!(a > 1.0e-5f)) return (static_cast<int32_t>(std::floor(u)) & 1) != 0 ? -1.0f : 1.0f;
+    if (a >= 1.0e4f) return 0.0f;
+    const auto tri = [](float t) {
+        const float m = t - 2.0f * std::floor(0.5f * t);
+        return m <= 1.0f ? m : 2.0f - m;
+    };
+    return (tri(u + 0.5f * a) - tri(u - 0.5f * a)) / a;
 }
 
 // Refused by name before anything is drawn: a kind out of range, a colour outside 0..1 or not finite, scale_m not finite and > 0, contrast outside 0..1, an axis above 2.
@@ -101,20 +133,26 @@ inline constexpr float kPatternEdge = 1.0e-3f;  // a position this far out is no
     return {};
 }
 
-// The albedo of a surface point: `position` in world metres, `footprint_m` the world size of one pixel there (0: no filtering). PatternKind::none gives colour_a. The two-colour kinds
-// (checker, stripes) fade to the mean of the two colours as the feature drops under the footprint; asphalt and grass are value noise at three octaves (the cell, half, a quarter; weights
-// 1/2, 1/4, 1/8) plus a 1 mm grain (1/8), each fading to its own mean as its feature drops under the footprint, then mixed from colour_a toward colour_b by contrast x the noise.
-[[nodiscard]] inline glm::vec3 pattern_albedo(const SurfacePattern& p, const glm::vec3& position, float footprint_m) {
+// The albedo of a surface point: `position` in world metres, `footprint` the extent of one pixel along each world axis there (pattern_footprint; a zero vector: no filtering). PatternKind::none gives colour_a. The two-colour
+// kinds (checker, stripes) are BOX-FILTERED exactly: a checker is the product of three square waves, one per axis, and the average of a product of separable functions over a box is the product of the averages, so each
+// wave is filtered over its own axis' extent (pattern_square_filtered) and the colour is the mean plus that filtered wave times the half difference: hard edges become smooth over the pixel, and a cell under the pixel fades
+// to the mean. Asphalt and grass are value noise at three octaves (the cell, half, a quarter; weights 1/2, 1/4, 1/8) plus a 1 mm grain (1/8), each fading to its own mean as its feature drops under the footprint's longest
+// extent, then mixed from colour_a toward colour_b by contrast x the noise.
+[[nodiscard]] inline glm::vec3 pattern_albedo(const SurfacePattern& p, const glm::vec3& position, const glm::vec3& footprint) {
     if (p.kind == PatternKind::none) return p.colour_a;
     const float inv = 1.0f / p.scale_m;
     if (p.kind == PatternKind::checker || p.kind == PatternKind::stripes) {
-        const float u[3] = {position.x * inv, position.y * inv, position.z * inv};
-        const auto cell = [](float v) { return static_cast<int32_t>(std::floor(std::min(kPatternLimit, std::max(-kPatternLimit, v)) + kPatternEdge)); };
-        const int32_t parity = p.kind == PatternKind::checker ? ((cell(u[0]) + cell(u[1]) + cell(u[2])) & 1) : (cell(u[p.axis > 2u ? 0u : p.axis]) & 1);
-        const float w = pattern_filter_weight(p.scale_m, footprint_m);
+        float wave;
+        if (p.kind == PatternKind::checker) {
+            wave = pattern_square_filtered(position.x * inv, footprint.x * inv) * pattern_square_filtered(position.y * inv, footprint.y * inv) * pattern_square_filtered(position.z * inv, footprint.z * inv);
+        } else {
+            const uint32_t axis = p.axis > 2u ? 0u : p.axis;
+            wave = pattern_square_filtered(position[static_cast<int>(axis)] * inv, footprint[static_cast<int>(axis)] * inv);
+        }
         const glm::vec3 mean = 0.5f * (p.colour_a + p.colour_b);
-        return mean + w * ((parity != 0 ? p.colour_b : p.colour_a) - mean);
+        return mean + std::abs(wave) * ((wave >= 0.0f ? p.colour_a : p.colour_b) - mean);
     }
+    const float footprint_m = std::max(footprint.x, std::max(footprint.y, footprint.z));
     constexpr float kWeight[3] = {0.5f, 0.25f, 0.125f};
     float v = 0.0f;
     for (uint32_t k = 0; k < 3u; ++k) {
@@ -135,5 +173,8 @@ inline constexpr float kPatternEdge = 1.0e-3f;  // a position this far out is no
     const float m = std::min(1.0f, std::max(0.0f, p.contrast * v));
     return p.colour_a + (p.colour_b - p.colour_a) * m;
 }
+
+// A footprint of the same size along every axis (a pixel of `footprint_m` metres: the isotropic case, and 0 for no filtering).
+[[nodiscard]] inline glm::vec3 pattern_albedo(const SurfacePattern& p, const glm::vec3& position, float footprint_m) { return pattern_albedo(p, position, glm::vec3(footprint_m)); }
 
 }  // namespace spade::render
