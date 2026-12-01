@@ -123,13 +123,6 @@ float outward_up(double v) {
     return static_cast<double>(f) < v ? std::nextafter(f, std::numeric_limits<float>::infinity()) : f;
 }
 
-const sc::LibraryRefusal* warning_with(const std::vector<sc::LibraryRefusal>& warnings, const std::string& code) {
-    for (const sc::LibraryRefusal& w : warnings) {
-        if (w.code == code) return &w;
-    }
-    return nullptr;
-}
-
 constexpr int kCells = 44;
 
 }  // namespace
