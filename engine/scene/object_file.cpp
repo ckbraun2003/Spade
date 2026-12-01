@@ -45,9 +45,10 @@ constexpr uint32_t kObjectBlockSceneVersion = 3;
 static_assert(kObjectFileVersion == 1, "one mapping per object version: map the new version's key set here");
 static_assert(kObjectBlockSceneVersion <= kSceneFileVersion,
               "this build reads the scene key set object_version 1 borrows");
-static_assert(detail::kAssetKeySetVersion <= kObjectBlockSceneVersion,
-              "parse_asset reads an asset key set newer than object_version 1 borrows: gate the new keys by "
-              "version, as ModelBlockFormat does, and read object_version 1 with kObjectBlockSceneVersion's");
+// Scene version 7 added keys to the asset block (layer, source, source_hash, source_pose), gated by version: parse_asset and validate_asset
+// are given kObjectBlockSceneVersion here, so an object file reads and writes the key set it always had.
+static_assert(detail::kAssetKeySetVersion > kObjectBlockSceneVersion,
+              "the asset block's newer keys are gated by key_version: read object_version 1 with kObjectBlockSceneVersion's");
 
 // Every diagnostic blames the file's own schema (property 3), never the scene
 // schema whose key set the object block borrows.
@@ -153,7 +154,7 @@ constexpr std::string_view kMaterialsComment = R"YAML(
     ObjectFile out{};
     const Result<YAML::Node> object_node = field(root, "object", kTop);
     if (!object_node) return std::unexpected(object_node.error());
-    Result<SceneAsset> object = detail::parse_asset(*object_node, "object", kSchema);
+    Result<SceneAsset> object = detail::parse_asset(*object_node, "object", kSchema, kObjectBlockSceneVersion);
     if (!object) return std::unexpected(object.error());
     out.object = std::move(*object);
 
@@ -253,7 +254,7 @@ constexpr std::string_view kMaterialsComment = R"YAML(
 Result<void> validate_object_file(const ObjectFile& file) {
     // The scene's per-asset rules and its material list's, the same functions
     // (TD-9).
-    if (Result<void> r = detail::validate_asset(file.object, kUnnamed, kSchema); !r) {
+    if (Result<void> r = detail::validate_asset(file.object, kUnnamed, kSchema, kObjectBlockSceneVersion); !r) {
         return r;
     }
     if (Result<void> r = detail::validate_materials(file.materials, kMaterialLabel); !r) {

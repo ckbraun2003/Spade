@@ -34,7 +34,7 @@ namespace spade::scene::detail {
 // version that changes the set gates its keys by version, as
 // ModelBlockFormat::key_version gates a model's, and raises this; a file that
 // borrows the block asserts its own mapping against it (object_file.cpp).
-inline constexpr uint32_t kAssetKeySetVersion = 1;
+inline constexpr uint32_t kAssetKeySetVersion = 7;
 
 // One asset's keys, in SceneAsset's text order. The first line (`name`)
 // starts with `lead` and every other key with `indent`, both the same width,
@@ -47,7 +47,7 @@ void emit_asset(std::string& out, const SceneAsset& a, std::string_view lead, st
 // duplicate keys at every level, blamed on `schema`, with the dotted path from
 // `what` and the line. The asset's rules are validate_asset()'s.
 [[nodiscard]] Result<SceneAsset> parse_asset(const YAML::Node& node, const std::string& what,
-                                             std::string_view schema);
+                                             std::string_view schema, uint32_t key_version = kAssetKeySetVersion);
 
 // The one set of per-asset rules (scene_file.hpp's validate_scene() lists them
 // under "assets"): a name, refused as "<unnamed> has no name"; a finite pose
@@ -61,7 +61,8 @@ void emit_asset(std::string& out, const SceneAsset& a, std::string_view lead, st
 // naming the asset ("asset '<name>': ..."); capacity_exceeded passes through
 // from a collider deeper than kMaxSdfDepth. Whether the name is unique is the
 // scene's to decide, not the asset's.
-[[nodiscard]] Result<void> validate_asset(const SceneAsset& a, std::string_view unnamed, std::string_view schema);
+[[nodiscard]] Result<void> validate_asset(const SceneAsset& a, std::string_view unnamed, std::string_view schema,
+                                          uint32_t key_version = kAssetKeySetVersion);
 
 // The rules a material list passes (a scene's `materials:`, an object file's):
 // each material passes validate_material() (world/builder.hpp, the palette's

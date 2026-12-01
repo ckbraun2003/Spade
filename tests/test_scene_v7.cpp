@@ -33,13 +33,6 @@ namespace {
 namespace sc = spade::scene;
 using spade::Code;
 
-std::string slurp(const std::filesystem::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    std::ostringstream out;
-    out << in.rdbuf();
-    return out.str();
-}
-
 bool contains(const std::string& hay, const std::string& needle) { return hay.find(needle) != std::string::npos; }
 
 std::string replace_once(std::string text, const std::string& from, const std::string& to) {
@@ -296,7 +289,7 @@ TEST(SceneV7, AGroupRoundTripsByteForByte) {
     // a plain group writes no `generator:` and no source keys
     const std::string plain = text_of(grouped_scene());
     EXPECT_FALSE(contains(plain, "generator:"));
-    EXPECT_FALSE(contains(plain, "source"));
+    for (const char* key : {"source:", "source_hash:", "source_pose:", "layer:"}) EXPECT_FALSE(contains(plain, key)) << key;
 }
 
 TEST(SceneV7, ViewsRoundTripAndAreRefusedByPath) {
