@@ -157,14 +157,14 @@ TEST(Keymap, TheShippedDefaultLoadsAsLayoutA) {
     EXPECT_EQ(bound(Context::scene, "roll_left"), "Left");
     EXPECT_EQ(bound(Context::scene, "roll_right"), "Right");
     EXPECT_EQ(bound(Context::scene, "level"), "R") << "R is scale in World and level in Scene: different contexts";
-    EXPECT_EQ(bound(Context::scene, "arm"), "xinput a") << "the shared arm is a pad button, no keyboard key";
-    EXPECT_EQ(bound(Context::scene, "disarm"), "xinput b");
-    EXPECT_EQ(bound(Context::scene, "flight_mode_toggle"), "xinput y");
+    for (const char* not_spades : {"arm", "disarm", "flight_mode_toggle"}) {
+        EXPECT_EQ(d.find(Context::scene, not_spades), nullptr) << not_spades << ": Spade's editor does not perform it";
+    }
     EXPECT_EQ(bound(Context::scene, "throttle"), "xinput left_stick_y");
     EXPECT_EQ(bound(Context::scene, "yaw"), "xinput left_stick_x");
     EXPECT_EQ(bound(Context::scene, "pitch"), "xinput right_stick_y");
     EXPECT_EQ(bound(Context::scene, "roll"), "xinput right_stick_x");
-    // Space is Spade's own: the editor's arm key, in Spade's namespace, with no keyboard key on the shared `arm`.
+    // Space is Spade's own: the editor's one arm key, in Spade's namespace.
     EXPECT_EQ(bound(Context::scene, "spade.arm"), "Space");
     EXPECT_FALSE(d.find(Context::scene, "spade.arm")->foreign);
 }
@@ -207,6 +207,28 @@ TEST(Keymap, AHostLayersItsOwnNamespaceOverTheDefault) {
     const Result<km::Keymap> spade = km::merge(default_map(), *spade_layer);
     ASSERT_TRUE(spade.has_value()) << spade.error().context;
     EXPECT_EQ(km::action_for(*spade, Context::scene, key("Space")), "spade.arm");
+    // KAT's pad buttons are KAT's own actions in its own file, not Spade's catalogue's: carried by Spade, answering in KAT.
+    const Value kat_pad = Value::make_map(
+        {{"keymap_version", Value::make_number(1)},
+         {"contexts", Value::make_map({{"scene", Value::make_map({{"kat.arm", Value::make_list({Value::make_map({{"xinput", str("a")}})})},
+                                                                    {"kat.flight_mode_toggle", Value::make_list({Value::make_map({{"xinput", str("y")}})})}})}})}});
+    Input pad_a;
+    pad_a.kind = Input::Kind::xinput;
+    pad_a.name = "a";
+    const Result<km::Keymap> kat_pad_layer = km::load(kat_pad, km::LoadMode::partial, "kat");
+    ASSERT_TRUE(kat_pad_layer.has_value()) << kat_pad_layer.error().context;
+    const Result<km::Keymap> kat_with_pad = km::merge(*kat_default, *kat_pad_layer);
+    ASSERT_TRUE(kat_with_pad.has_value()) << kat_with_pad.error().context;
+    EXPECT_EQ(km::action_for(*kat_with_pad, Context::scene, pad_a), "kat.arm");
+    const Result<km::Keymap> spade_pad_layer = km::load(kat_pad, km::LoadMode::partial, "spade");
+    ASSERT_TRUE(spade_pad_layer.has_value()) << spade_pad_layer.error().context;
+    EXPECT_TRUE(spade_pad_layer->find(Context::scene, "kat.arm")->foreign);
+    const Result<km::Keymap> spade_with_pad = km::merge(default_map(), *spade_pad_layer);
+    ASSERT_TRUE(spade_with_pad.has_value()) << spade_with_pad.error().context;
+    EXPECT_FALSE(km::action_for(*spade_with_pad, Context::scene, pad_a).has_value()) << "KAT's pad button never answers in Spade";
+    // The unprefixed names KAT's file does not use are refused, not carried: they are not in Spade's catalogue.
+    EXPECT_EQ(refusal_of(km::load(user_file("scene", "arm", {Value::make_map({{"xinput", str("a")}})}), km::LoadMode::partial)),
+              "keymap: scene: arm: unknown action");
     // Any namespace: a third host's.
     const Result<km::Keymap> acme = km::load(user_file("world", "acme.zoom_all", {str("Home")}), km::LoadMode::partial, "acme");
     ASSERT_TRUE(acme.has_value()) << acme.error().context;
@@ -325,13 +347,13 @@ TEST(Keymap, EveryRefusalNamesItsPath) {
         {"unknown key name", "{" + head + R"("contexts": {"scene": {"level": ["w"]}}})", "keymap: scene: level: input 1: unknown key 'w'"},
         {"unknown modifier", "{" + head + R"("contexts": {"scene": {"level": ["Super+W"]}}})", "keymap: scene: level: input 1: unknown key 'Super+W'"},
         {"repeated modifier", "{" + head + R"("contexts": {"scene": {"level": ["Ctrl+Ctrl+W"]}}})", "keymap: scene: level: input 1: key 'Ctrl+Ctrl+W' repeats Ctrl"},
-        {"unknown xinput control", "{" + head + R"("contexts": {"scene": {"arm": [{"xinput": "turbo"}]}}})", "keymap: scene: arm: input 1: unknown xinput control 'turbo'"},
+        {"unknown xinput control", "{" + head + R"("contexts": {"scene": {"level": [{"xinput": "turbo"}]}}})", "keymap: scene: level: input 1: unknown xinput control 'turbo'"},
         {"hid axis out of range", "{" + head + R"("contexts": {"scene": {"yaw": [{"hid_axis": 16}]}}})", "keymap: scene: yaw: input 1: hid_axis must be a whole number 0 to 15"},
-        {"hid button not whole", "{" + head + R"("contexts": {"scene": {"arm": [{"hid_button": 1.5}]}}})", "keymap: scene: arm: input 1: hid_button must be a whole number 0 to 127"},
-        {"two device fields", "{" + head + R"("contexts": {"scene": {"arm": [{"xinput": "a", "hid_button": 1}]}}})", "keymap: scene: arm: input 1: a device input has exactly one of xinput, hid_axis, hid_button"},
-        {"no device field", "{" + head + R"("contexts": {"scene": {"arm": [{"invert": true}]}}})", "keymap: scene: arm: input 1: a device input has exactly one of xinput, hid_axis, hid_button"},
-        {"unknown input field", "{" + head + R"("contexts": {"scene": {"arm": [{"xinput": "a", "turbo": 1}]}}})", "keymap: scene: arm: input 1: unknown field 'turbo'"},
-        {"invert on a button", "{" + head + R"("contexts": {"scene": {"arm": [{"xinput": "a", "invert": true}]}}})", "keymap: scene: arm: input 1: invert is only for an axis"},
+        {"hid button not whole", "{" + head + R"("contexts": {"scene": {"level": [{"hid_button": 1.5}]}}})", "keymap: scene: level: input 1: hid_button must be a whole number 0 to 127"},
+        {"two device fields", "{" + head + R"("contexts": {"scene": {"level": [{"xinput": "a", "hid_button": 1}]}}})", "keymap: scene: level: input 1: a device input has exactly one of xinput, hid_axis, hid_button"},
+        {"no device field", "{" + head + R"("contexts": {"scene": {"level": [{"invert": true}]}}})", "keymap: scene: level: input 1: a device input has exactly one of xinput, hid_axis, hid_button"},
+        {"unknown input field", "{" + head + R"("contexts": {"scene": {"level": [{"xinput": "a", "turbo": 1}]}}})", "keymap: scene: level: input 1: unknown field 'turbo'"},
+        {"invert on a button", "{" + head + R"("contexts": {"scene": {"level": [{"xinput": "a", "invert": true}]}}})", "keymap: scene: level: input 1: invert is only for an axis"},
         {"a ramp field (the throttle is always a rate)", "{" + head + R"("contexts": {"scene": {"throttle": [{"xinput": "left_stick_y", "ramp": true}]}}})", "keymap: scene: throttle: input 1: unknown field 'ramp'"},
         {"input twice", "{" + head + R"("contexts": {"scene": {"level": ["R", "R"]}}})", "keymap: scene: level: R listed twice"},
         {"a clash in one context", "{" + head + R"("contexts": {"scene": {"yaw_left": ["A"], "yaw_right": ["A"]}}})", "keymap: scene: A is bound to both yaw_left and yaw_right"},
@@ -380,12 +402,12 @@ TEST(Keymap, AnotherEditorsPrefixedActionsAreCarriedNotChecked) {
     ASSERT_TRUE(kat.has_value()) << kat.error().context;
     EXPECT_TRUE(kat->find(Context::scene, "spade.arm")->foreign);
     EXPECT_EQ(km::action_for(*kat, Context::scene, key("Space")), "kat.other") << "spade.arm is carried, never answers in kat";
-    // A user who binds the unprefixed arm to the key spade.arm uses is refused, both actions named.
-    const Result<km::Keymap> user = km::load(user_file("scene", "arm", {str("Space")}), km::LoadMode::partial);
+    // A user who binds a catalogue action to the key spade.arm uses is refused, both actions named.
+    const Result<km::Keymap> user = km::load(user_file("scene", "yaw_left", {str("Space")}), km::LoadMode::partial);
     ASSERT_TRUE(user.has_value());
     const Result<km::Keymap> merged = km::merge(default_map(), *user);
     ASSERT_FALSE(merged.has_value());
-    EXPECT_EQ(merged.error().context, "keymap: scene: Space is bound to both arm and spade.arm");
+    EXPECT_EQ(merged.error().context, "keymap: scene: Space is bound to both spade.arm and yaw_left");
     // A malformed prefix is not a prefixed action.
     EXPECT_EQ(refusal_of(km::load(parse_json(R"({"keymap_version": 1, "name": "x", "contexts": {"scene": {"Kat.play": ["F5"]}}})"))),
               "keymap: scene: Kat.play: unknown action");
@@ -410,13 +432,13 @@ TEST(Keymap, AKeyDoesTheActionOfTheModeItIsPressedInThenGlobals) {
 TEST(Keymap, ADevicePadInputIsKeptAndAKeyboardOnlyEditorNamesWhatItSkips) {
     const km::Keymap d = default_map();
     const std::vector<std::string> skipped = km::unsupported_inputs(d);
-    ASSERT_EQ(skipped.size(), 7u) << "arm, disarm, flight_mode_toggle and the four axes";
-    EXPECT_NE(std::find(skipped.begin(), skipped.end(), "keymap: scene: arm: xinput a is not supported by this editor (keyboard only), skipped"), skipped.end());
+    ASSERT_EQ(skipped.size(), 4u) << "the four axes";
+    EXPECT_NE(std::find(skipped.begin(), skipped.end(), "keymap: scene: throttle: xinput left_stick_y is not supported by this editor (keyboard only), skipped"), skipped.end());
     // The pad inputs the default carries never answer a key press.
     Input pad;
     pad.kind = Input::Kind::xinput;
-    pad.name = "a";
-    EXPECT_EQ(km::action_for(d, Context::scene, pad), "arm") << "a pad press still finds its action (a pad editor)";
+    pad.name = "left_stick_y";
+    EXPECT_EQ(km::action_for(d, Context::scene, pad), "throttle") << "a pad input still finds its action (a pad editor)";
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -658,7 +680,7 @@ TEST(Keymap, TheSchemaAndTheValidatorAcceptAndRefuseTheSameExampleFiles) {
         {"every named key", file(R"({"world": {"tool_move": ["F12", "PageUp", "Backspace", "0"]}})"), true, true},
         {"a prefixed action of any editor", file(R"({"scene": {"acme.fire": ["F5"], "kat.play_pause": ["Space"]}})"), true, true},
         {"a hid axis, inverted", file(R"({"scene": {"pitch": [{"hid_axis": 3, "invert": true}]}})"), true, true},
-        {"a hid button", file(R"({"scene": {"arm": [{"hid_button": 127}]}})"), true, true},
+        {"a hid button", file(R"({"scene": {"level": [{"hid_button": 127}]}})"), true, true},
         {"a pad trigger, inverted", file(R"({"scene": {"yaw": [{"xinput": "right_trigger", "invert": true}]}})"), true, true},
         // refused by both
         {"a wrong version", R"({"keymap_version": 2, "name": "x", "contexts": {}})", false, false},
@@ -678,14 +700,14 @@ TEST(Keymap, TheSchemaAndTheValidatorAcceptAndRefuseTheSameExampleFiles) {
         {"a modifier alone", file(R"({"scene": {"level": ["Ctrl"]}})"), false, false},
         {"inputs not a list", file(R"({"scene": {"level": "R"}})"), false, false},
         {"an input twice", file(R"({"scene": {"level": ["R", "R"]}})"), false, false},
-        {"an unknown xinput control", file(R"({"scene": {"arm": [{"xinput": "turbo"}]}})"), false, false},
+        {"an unknown xinput control", file(R"({"scene": {"level": [{"xinput": "turbo"}]}})"), false, false},
         {"hid_axis 16", file(R"({"scene": {"yaw": [{"hid_axis": 16}]}})"), false, false},
-        {"hid_button 128", file(R"({"scene": {"arm": [{"hid_button": 128}]}})"), false, false},
-        {"hid_button 1.5", file(R"({"scene": {"arm": [{"hid_button": 1.5}]}})"), false, false},
-        {"two device fields", file(R"({"scene": {"arm": [{"xinput": "a", "hid_button": 1}]}})"), false, false},
-        {"no device field", file(R"({"scene": {"arm": [{"invert": true}]}})"), false, false},
-        {"an unknown input field", file(R"({"scene": {"arm": [{"xinput": "a", "turbo": 1}]}})"), false, false},
-        {"invert on a button", file(R"({"scene": {"arm": [{"xinput": "a", "invert": false}]}})"), false, false},
+        {"hid_button 128", file(R"({"scene": {"level": [{"hid_button": 128}]}})"), false, false},
+        {"hid_button 1.5", file(R"({"scene": {"level": [{"hid_button": 1.5}]}})"), false, false},
+        {"two device fields", file(R"({"scene": {"level": [{"xinput": "a", "hid_button": 1}]}})"), false, false},
+        {"no device field", file(R"({"scene": {"level": [{"invert": true}]}})"), false, false},
+        {"an unknown input field", file(R"({"scene": {"level": [{"xinput": "a", "turbo": 1}]}})"), false, false},
+        {"invert on a button", file(R"({"scene": {"level": [{"xinput": "a", "invert": false}]}})"), false, false},
         {"a ramp field", file(R"({"scene": {"throttle": [{"xinput": "left_stick_y", "ramp": true}]}})"), false, false},
         {"a mode field (not built)", file(R"({"scene": {"throttle": [{"xinput": "left_stick_y", "mode": "absolute"}]}})"), false, false},
         // what a schema cannot say: it accepts, the validator refuses
