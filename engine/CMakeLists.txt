@@ -1131,6 +1131,25 @@ install(TARGETS spade_render_parts
 )
 install(DIRECTORY render_parts/ DESTINATION include/render_parts FILES_MATCHING PATTERN "*.hpp")
 
+# spade::editing -- the editor's logic as header-only code a host links without Spade's renderer or sandbox: the gizmo (editing/gizmo.hpp), the
+# keymap (editing/keymap.hpp and keymap.schema.json). Owned by Core (the stanza) and Interface (what is in it). Everything under editing/ is installed:
+# *.hpp and *.json. It needs only spade::core (glm), never spade::render, so KAT's editor and Spade's sandbox share one copy.
+add_library(spade_editing INTERFACE)
+add_library(spade::editing ALIAS spade_editing)
+set_target_properties(spade_editing PROPERTIES EXPORT_NAME editing)
+target_include_directories(spade_editing INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(spade_editing INTERFACE spade::core)
+target_compile_features(spade_editing INTERFACE cxx_std_23)
+
+install(TARGETS spade_editing
+    EXPORT spadeTargets
+    INCLUDES DESTINATION include
+)
+install(DIRECTORY editing/ DESTINATION include/editing FILES_MATCHING PATTERN "*.hpp" PATTERN "*.json")
+
 # spade::analysis -- the drone CFD analysis: its case (.case.yaml), resolving
 # a case against the model it pins, and later its runs and results (INT-5,
 # INT-6; docs/design/interface/plans/2026-10-12-drone-builder-cfd-design.md).

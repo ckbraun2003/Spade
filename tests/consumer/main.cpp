@@ -48,6 +48,7 @@
 #include "analysis/launch.hpp"
 #include "analysis/run.hpp"
 #include "core/build_identity.hpp"
+#include "editing/placeholder.hpp"
 #include "render/scene.hpp"
 #include "render_parts/render_parts.hpp"
 #include "scene/compose.hpp"
@@ -350,6 +351,13 @@ int main() {
         }
     }
     std::printf("spade::render_parts OK: a posed part bound into a render scene\n");
+
+    // spade::editing, installed: the header root is reachable through the target (header-only, so there is nothing to link).
+    if (spade::editing::kPlaceholder != 1) {
+        std::fprintf(stderr, "spade::editing did not resolve\n");
+        return 1;
+    }
+    std::printf("spade::editing OK: editing/ headers are installed\n");
 
     // spade::mesh_import, installed. Reading a glTF pulls the reader's objects
     // out of the installed spade_mesh_import archive (linking alone pulls
