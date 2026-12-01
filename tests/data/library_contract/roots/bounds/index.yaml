@@ -39,7 +39,7 @@ entries:
   - id: mesh.body
     name: Body
     category: Meshes
-    store: {sha256: "0000000000000000000000000000000000000000000000000000000000000000", file: body.glb}
+    file: meshes/body.glb
   - id: gateset.gates
     name: Sets
     category: Sets
