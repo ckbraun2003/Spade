@@ -438,3 +438,126 @@ TEST(RenderPickAt, WhatYouClickIsWhatTheInstanceIdChannelSees) {
     }
     EXPECT_EQ(checked, 20u) << "found 20 interior pixels";
 }
+
+// ---- the follow-up (Test/Docs' check of P1-P10, small gaps) -------------------------------------------------------------------------------------------------------
+
+// A scaled framebuffer: KAT's high-DPI window hands FRAMEBUFFER pixels, so the same view at twice the width and height with every pixel doubled picks the same bits (the
+// ndc maths is exact for a power of two). Checked on the gate's centre, a pixel just inside its edge, a pixel just outside it, and the ground below the horizon.
+TEST(RenderPickAt, ADoubledFramebufferWithDoubledPixelsPicksTheSameThing) {
+    rd::RenderScene scene = empty_scene();
+    add_rect(scene, 0.0f, 2.0f, -5.0f, 1.0f, 1.0f, "gate");  // level with the camera (2 m up), the ground at y = 0 below it
+    rd::GroundPlane g;
+    g.normal = {0.0f, 1.0f, 0.0f};
+    g.offset = 0.0f;
+    g.material = 1;
+    g.label = rd::intern_label(scene, "ground");
+    scene.ground_planes.push_back(g);
+    scene.has_ground = true;
+    const rd::RayScene rs = built(scene);
+    const rd::Camera cam = camera_at({0.0f, 2.0f, 0.0f});
+    for (const std::pair<double, double>& p : {std::pair{32.0, 24.0}, {35.0, 24.0}, {45.0, 24.0}, {8.5, 40.25}, {0.0, 0.0}, {63.999, 47.999}}) {
+        const spade::Result<rd::RayHit> small = rd::pick_at(rs, cam, kW, kH, p.first, p.second, 0xFFFFFFFFu);
+        const spade::Result<rd::RayHit> big = rd::pick_at(rs, cam, 2 * kW, 2 * kH, 2.0 * p.first, 2.0 * p.second, 0xFFFFFFFFu);
+        ASSERT_TRUE(small.has_value() && big.has_value()) << p.first << ", " << p.second;
+        EXPECT_TRUE(same_hit(*small, *big)) << "pixel (" << p.first << ", " << p.second << ") and its doubled twin give different hits";
+    }
+    EXPECT_EQ(pick_ok(rs, cam, 32.0, 24.0).kind, rd::RayHitKind::triangle) << "the gate";
+    EXPECT_EQ(pick_ok(rs, cam, 8.5, 40.25).kind, rd::RayHitKind::ground) << "the ground";
+    EXPECT_EQ(pick_ok(rs, cam, 45.0, 24.0).kind, rd::RayHitKind::none) << "beside the gate: sky";
+    // the doubled view's own edge: (127.999, 95.999) is inside, (128, 96) is refused for the doubled size.
+    EXPECT_TRUE(rd::pick_at(rs, cam, 2 * kW, 2 * kH, 127.999, 95.999, 0xFFFFFFFFu).has_value());
+    EXPECT_FALSE(rd::pick_at(rs, cam, 2 * kW, 2 * kH, 128.0, 96.0, 0xFFFFFFFFu).has_value());
+}
+
+// Near and far are PLANE depths (as the raster clips them), not ray distances. At the view's corner the ray is longer than the plane depth by |cam_dir| = sqrt(34) / 3
+// (1.9437). A wall 0.5 deep is nearer than near_plane 0.6 on the axis AND at the corner (a ray-distance rule would find the corner at t = 0.97 and hit it); a wall 9.9 deep is
+// inside far_plane 10 on the axis AND at the corner, where its ray distance is 19.2, beyond 10 (a ray-distance rule would drop it). A wall 10.1 deep is out everywhere.
+TEST(RenderPickAt, NearAndFarArePlaneDepthsSoAnOffAxisPixelAgreesWithTheCentre) {
+    const double len = std::sqrt(34.0) / 3.0;  // |(-4/3, 1, -1)|, the corner pixel's unnormalised direction at fov 90 degrees, aspect 4/3
+    rd::Camera cam = camera_at({0.0f, 0.0f, 0.0f});
+    cam.near_plane = 0.6f;
+    cam.far_plane = 10.0f;
+
+    rd::RenderScene near_scene = empty_scene();
+    add_rect(near_scene, 0.0f, 0.0f, -0.5f, 20.0f, 20.0f, "too-near-wall");
+    const rd::RayScene near_rs = built(near_scene);
+    EXPECT_EQ(pick_ok(near_rs, cam, 32.0, 24.0).kind, rd::RayHitKind::none) << "depth 0.5 is before the near plane on the axis";
+    EXPECT_EQ(pick_ok(near_rs, cam, 0.0, 0.0).kind, rd::RayHitKind::none) << "and at the corner, where the ray distance (0.97) is past 0.6 but the plane depth is not";
+
+    rd::RenderScene in_scene = empty_scene();
+    add_rect(in_scene, 0.0f, 0.0f, -9.9f, 20.0f, 20.0f, "inside-wall");
+    const rd::RayScene in_rs = built(in_scene);
+    const rd::RayHit axis = pick_ok(in_rs, cam, 32.0, 24.0);
+    ASSERT_EQ(axis.kind, rd::RayHitKind::triangle);
+    EXPECT_NEAR(axis.t, 9.9, 1e-5);
+    const rd::RayHit corner = pick_ok(in_rs, cam, 0.0, 0.0);
+    ASSERT_EQ(corner.kind, rd::RayHitKind::triangle) << "depth 9.9 is inside the far plane at the corner too, though the ray distance is past 10";
+    EXPECT_NEAR(corner.t, 9.9 * len, 1e-4) << "t stays the RAY distance";
+    EXPECT_GT(corner.t, 10.0);
+
+    rd::RenderScene out_scene = empty_scene();
+    add_rect(out_scene, 0.0f, 0.0f, -10.1f, 20.0f, 20.0f, "beyond-wall");
+    const rd::RayScene out_rs = built(out_scene);
+    EXPECT_EQ(pick_ok(out_rs, cam, 32.0, 24.0).kind, rd::RayHitKind::none);
+    EXPECT_EQ(pick_ok(out_rs, cam, 0.0, 0.0).kind, rd::RayHitKind::none);
+}
+
+// The ground under a pixel, exactly. Camera 2 m up at fov 90 degrees, no turn: pixel (8, 40) has the direction (-1, -2/3, -1), which meets y = 0 after 3 of its y-steps,
+// at the point (-3, 0, -3), a ray distance of sqrt(22). Pins the number, not only t > 0.1.
+TEST(RenderPickAt, TheGroundUnderAPixelIsHitAtItsExactDistanceAndPoint) {
+    rd::RenderScene scene = empty_scene();
+    rd::GroundPlane g;
+    g.normal = {0.0f, 1.0f, 0.0f};
+    g.offset = 0.0f;
+    g.material = 1;
+    g.label = rd::intern_label(scene, "ground");
+    scene.ground_planes.push_back(g);
+    scene.has_ground = true;
+    const rd::RayHit h = pick_ok(built(scene), camera_at({0.0f, 2.0f, 0.0f}), 8.0, 40.0);
+    ASSERT_EQ(h.kind, rd::RayHitKind::ground);
+    // 1e-6, not 1e-9: the camera's fov is a float, float(pi / 2) is 4.4e-8 above pi / 2, so tan(fov / 2) is 1 + 4.4e-8 and every number here moves by about 1e-7 (the picture does the same).
+    EXPECT_NEAR(h.t, std::sqrt(22.0), 1e-6);
+    EXPECT_NEAR(h.point.x, -3.0, 1e-6);
+    EXPECT_NEAR(h.point.y, 0.0, 1e-9);
+    EXPECT_NEAR(h.point.z, -3.0, 1e-6);
+}
+
+// A prop the host gave no name (empty SceneLabels): it still has a name, never an empty one -- scene_from_world's default "prop <i>: <mesh_ref>".
+TEST(RenderPickAt, APropTheHostDidNotNameIsPickedByTheDefaultNameNeverAnEmptyOne) {
+    spade::WorldBuilder b;
+    b.name("pick-at-unnamed").capacities(spade::Capacities{.bodies = 1, .force_elements = 1, .sensors = 1, .contacts = 1});
+    b.material(spade::MaterialDesc{.name = "default"});
+    b.prop("props/crate", spade::SdfPose{.position = glm::vec3(0.0f, 0.0f, -5.0f)}, 0);
+    const spade::Result<spade::WorldDesc> world = b.build();
+    ASSERT_TRUE(world.has_value()) << (world ? "" : world.error().context);
+    std::vector<rd::NamedMesh> resolved(1);
+    resolved[0].ref = "props/crate";
+    resolved[0].mesh = rect_mesh(1.0f, 1.0f);
+    spade::Result<rd::RenderScene> scene = rd::scene_from_world(*world, resolved);
+    ASSERT_TRUE(scene.has_value()) << (scene ? "" : scene.error().context);
+    const rd::RayHit h = pick_ok(built(*scene), camera_at({0.0f, 0.0f, 0.0f}), 32.0, 24.0);
+    ASSERT_EQ(h.kind, rd::RayHitKind::triangle);
+    ASSERT_NE(h.label, rd::kNoLabel);
+    ASSERT_LT(h.label, scene->labels.size());
+    EXPECT_FALSE(scene->labels[h.label].empty());
+    EXPECT_EQ(scene->labels[h.label], "prop 0: props/crate");
+}
+
+// Infinities are refused in either sign on either axis (the earlier test pins x = +inf and the NaNs; y = +inf was missing).
+TEST(RenderPickAt, InfinityOnEitherAxisInEitherSignIsRefusedByName) {
+    rd::RenderScene scene = empty_scene();
+    add_rect(scene, 0.0f, 0.0f, -4.0f, 20.0f, 20.0f, "wall");
+    const rd::RayScene rs = built(scene);
+    const rd::Camera cam = camera_at({0.0f, 0.0f, 0.0f});
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    const auto refused = [&](double x, double y, const std::string& field) {
+        const spade::Result<rd::RayHit> r = rd::pick_at(rs, cam, kW, kH, x, y, 0xFFFFFFFFu);
+        ASSERT_FALSE(r.has_value()) << "accepted (" << x << ", " << y << ")";
+        EXPECT_EQ(r.error().code, spade::Code::invalid_argument);
+        EXPECT_NE(r.error().context.find("pick_at " + field), std::string::npos) << r.error().context;
+    };
+    refused(10.0, kInf, "y");
+    refused(10.0, -kInf, "y");
+    refused(kInf, 10.0, "x");
+    refused(-kInf, 10.0, "x");
+}
