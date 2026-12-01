@@ -13,6 +13,9 @@
       no stop    no docker call in any case but `info` (it never stops anything)
       leg        scripts\docker-leg.ps1 -Stop on a down daemon starts it first, then goes on (no leg to stop: exit 0)
       gcc-check  scripts\gcc-check.sh on a down daemon starts it first (the fake has no image, so it then exits 2 naming that)
+      reset      Reset's removal of the fake's files is VERIFIED: a file the fake still holds open (cmd keeps a redirection's handle until its command ends, and a
+                 delete is then a sharing violation) is retried for a while, then named; a file held for good is named, never skipped silently (gate 55's
+                 'never' case saw the daemon 'up' from the marker an earlier case left behind)
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tests\docker_up_test.ps1 <repo root> [<bash.exe>]
@@ -65,6 +68,13 @@ if defined FAKE_DOCKER_COMES_UP (
     $env:SPADE_DOCKER_DESKTOP = Join-Path $fake 'Docker Desktop.cmd'
     $env:SPADE_DOCKER_POLL_S = '1'
 
+    # RED: what Reset did, a silent Remove-Item (the stub the reset case below is written against)
+    function Remove-Verified([string[]] $Paths, [double] $BudgetS = 10) {
+        Remove-Item -LiteralPath $Paths -Force -ErrorAction SilentlyContinue
+        $null
+    }
+    function Wait-FakeDesktopGone([double] $BudgetS = 10) { $true }
+
     function Reset([bool] $DaemonUp, [bool] $ComesUp) {
         Remove-Item -LiteralPath $marker, $started, $calls -ErrorAction SilentlyContinue
         if ($DaemonUp) { Set-Content -LiteralPath $marker 'up' }
@@ -73,6 +83,26 @@ if defined FAKE_DOCKER_COMES_UP (
     function Started { if (Test-Path -LiteralPath $started) { @(Get-Content -LiteralPath $started).Count } else { 0 } }
     function Calls { if (Test-Path -LiteralPath $calls) { @(Get-Content -LiteralPath $calls) } else { @() } }
     $allCalls = New-Object System.Collections.Generic.List[string]
+
+    # reset: Reset's removal is verified, not silent. The held file is what cmd leaves behind a redirection that has not ended: a delete is a sharing violation.
+    $held = Join-Path $work 'held.txt'
+    $holder = Start-Process -FilePath $env:ComSpec -ArgumentList '/c', "(ping -n 4 127.0.0.1)>`"$held`"" -WindowStyle Hidden -PassThru
+    for ($i = 0; $i -lt 50 -and -not (Test-Path -LiteralPath $held); $i++) { Start-Sleep -Milliseconds 100 }
+    Remove-Item -LiteralPath $held -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $held)) {
+        Expect 'reset' $false 'the held file could be deleted at once: this box cannot show the problem the case is about'
+    } else {
+        # (a) held for about 3 s: the removal waits it out and the file is gone
+        $stuck = Remove-Verified @($held) 15
+        Expect 'reset' ($null -eq $stuck) "a file held for 3 s was reported stuck: $stuck"
+        Expect 'reset' (-not (Test-Path -LiteralPath $held)) 'the removal returned with the held file still there'
+    }
+    $null = $holder.WaitForExit(15000)
+    # (b) held for the whole budget: named, not skipped
+    $stream = [IO.File]::Open($held, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)
+    try { $stuck = Remove-Verified @($held) 0.5 } finally { $stream.Dispose() }
+    Expect 'reset' ($stuck -eq $held) "a file held for good was not named: '$stuck'"
+    Remove-Item -LiteralPath $held -Force -ErrorAction SilentlyContinue
 
     # up
     Reset $true $false
@@ -143,6 +173,8 @@ if defined FAKE_DOCKER_COMES_UP (
         Expect 'no stop' ($c -notmatch '^(stop|kill|desktop|quit|rm|system)\b') "a docker call that stops or removes: $c"
     }
     Write-Host ("docker_up_test: the fake daemon came up in {0:N1} s of wall time through docker-up.ps1 (it comes up 2 s after the start)" -f $took)
+} catch {
+    $problems.Add("aborted: $($_.Exception.Message)") | Out-Null
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
