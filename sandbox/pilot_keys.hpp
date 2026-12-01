@@ -17,6 +17,7 @@
 #include <cmath>
 
 #include "analysis/case.hpp"  // Controls
+#include "editing/keymap.hpp"  // throttle_step: the throttle's one rate and clamp, shared with KAT's editor
 
 namespace spade::sandbox::flight {
 
@@ -30,7 +31,6 @@ struct PilotKeys {
     bool level_pressed = false;  // R, edge
 };
 
-inline constexpr float kThrottlePerSecond = 0.5f;
 inline constexpr float kTiltDegPerSecond = 60.0f;
 inline constexpr float kTiltMaxDeg = 30.0f;
 inline constexpr float kYawDegPerSecond = 90.0f;
@@ -53,13 +53,17 @@ namespace detail {
 
 }  // namespace detail
 
-inline void apply_pilot_keys(const PilotKeys& keys, float dt, analysis::Controls& c) {
+// `dt` is the frame's wall seconds (the tilt and heading are setpoints that follow the keys at any time); `sim_dt` is the
+// SIMULATED seconds the frame advanced (0 while paused): the throttle level moves by editing::keymap::throttle_step, the rate
+// both editors share (0.6 a second at full axis), on simulation time.
+inline void apply_pilot_keys(const PilotKeys& keys, float dt, analysis::Controls& c, float sim_dt) {
     if (!(dt >= 0.0f) || !std::isfinite(dt)) dt = 0.0f;
+    if (!(sim_dt >= 0.0f) || !std::isfinite(sim_dt)) sim_dt = 0.0f;
     if (keys.arm_pressed) {
         c.armed = !c.armed;
         if (!c.armed) c.throttle = 0.0f;
     }
-    c.throttle = std::clamp(c.throttle + std::clamp(keys.throttle, -1.0f, 1.0f) * kThrottlePerSecond * dt, 0.0f, 1.0f);
+    c.throttle = editing::keymap::throttle_step(c.throttle, std::clamp(keys.throttle, -1.0f, 1.0f), sim_dt);
     c.pitch_deg = detail::tilt_toward(c.pitch_deg, keys.pitch, dt);
     c.roll_deg = detail::tilt_toward(c.roll_deg, keys.roll, dt);
     float yaw = c.yaw_deg + std::clamp(keys.yaw, -1.0f, 1.0f) * kYawDegPerSecond * dt;
@@ -71,5 +75,8 @@ inline void apply_pilot_keys(const PilotKeys& keys, float dt, analysis::Controls
         c.roll_deg = 0.0f;
     }
 }
+
+// A frame whose simulated time is its wall time (the keys outside a Run, a test).
+inline void apply_pilot_keys(const PilotKeys& keys, float dt, analysis::Controls& c) { apply_pilot_keys(keys, dt, c, dt); }
 
 }  // namespace spade::sandbox::flight
