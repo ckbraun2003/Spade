@@ -57,6 +57,8 @@ target_link_libraries(spade_sandbox PRIVATE
     spade::analysis
     # The editor's gizmo and keymap, header-only and shared with KAT's editor (engine/editing/).
     spade::editing
+    # The keymap's text reader, the one compiled piece (engine/editing/keymap_reader.cpp): the default and the user's file are read through it.
+    spade::editing_reader
     # The editor imports glTF (N15, editor_import.hpp): Core's readers, installed
     # and exported, so the standalone build finds them too. Never the step's:
     # MeshImport.TheStepNeverLinksTheReaders pins spade_sim.

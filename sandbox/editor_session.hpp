@@ -19,6 +19,7 @@
 #include "core/error.hpp"
 #include "editor_airflow.hpp"
 #include "editor_files.hpp"
+#include "editor_input.hpp"
 #include "editor_views.hpp"
 #include "editor_workspace.hpp"
 #include "orbit_camera.hpp"
@@ -48,6 +49,11 @@ class EditorSession {
 
     // One frame, `dt` seconds after the last.
     [[nodiscard]] Result<void> frame(const FrameInput& in, float dt);
+
+    // The keymap the editor's keys follow (editor_input.hpp). Without one (a test, the tour) the frame's fields are used as the caller
+    // filled them. Its warnings (a user file not used, a pad input skipped) show on the status line.
+    void set_keymap(keys::Loaded loaded);
+    [[nodiscard]] const keys::EditorInput* input() const noexcept { return input_ ? &*input_ : nullptr; }
 
     [[nodiscard]] editor::EditorWorkspace& workspace() noexcept { return *workspace_; }
     [[nodiscard]] OrbitCamera& camera() noexcept { return camera_; }
@@ -114,6 +120,7 @@ class EditorSession {
     OrbitCamera camera_;
     std::optional<editor::GizmoDrag> drag_;  // the gizmo's drag, from press to release
     editor::GizmoHandle hot_;                // the handle under the cursor, or dragged
+    std::optional<keys::EditorInput> input_;  // the keymap, the input mode and Play's rule (set_keymap)
     std::vector<uint8_t> pixels_;
     // Run air's last frame (INT-15, §9), taken once per displayed frame and
     // held until the next, so its volume outlives apply_to() and the draw

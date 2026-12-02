@@ -112,10 +112,3 @@ TEST(PilotKeys, RLevelsPitchAndRollAndKeepsTheHeading) {
     EXPECT_EQ(c.yaw_deg, 40.0f);
 }
 
-// The Pilot section lists the keys, so nobody has to remember them (the lead).
-TEST(PilotKeys, TheirHelpLineNamesEveryKey) {
-    const std::string help = fl::kPilotKeysHelp;
-    for (const char* key : {"Space", "PgUp", "PgDn", "arrows", "Z", "X", "R"}) {
-        EXPECT_NE(help.find(key), std::string::npos) << key << " in: " << help;
-    }
-}

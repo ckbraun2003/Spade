@@ -195,6 +195,12 @@ struct EditorPanels {
     GizmoTool tool = GizmoTool::move;         // the gizmo's (W, E)
     std::optional<render::ViewBase> mode_request;  // chosen from the View menu; the session applies it
     bool snap = false;                        // the gizmo snaps; Ctrl held flips it for a drag
+    // The editor's input mode (World or Scene; editor_input.hpp), named on the toolbar's button, whose click sets `mode_toggle` for the
+    // session to take; `mode_key` is the key the keymap gives it, and `pilot_help` the Pilot section's line of keys (the keymap's).
+    std::string input_mode = "World";
+    std::string mode_key;
+    bool mode_toggle = false;
+    std::string pilot_help;
 
     // ---- Both: the last refusal, verbatim (INT-2); empty when none.
     std::string status;

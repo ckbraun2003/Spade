@@ -34,11 +34,13 @@
 #include "gl_target_sink.hpp"
 
 #include "app_paths.hpp"      // where the fonts are (beside the exe, else the assets folder's)
+#include "key_table.hpp"      // the keys the editor reads, by the names a keymap file uses
 #include "drone_view.hpp"     // the drone sim box's panel model -- pure, no UI in it
 #include "editor_panels.hpp"     // the editor's panel model: its library's thumbnails become textures here
 #include "editor_panels_ui.hpp"  // the editor's panels, drawn; the workspace decides
 
 #include <algorithm>
+#include <array>
 #include <cfloat>   // FLT_MAX, ImFont::CalcTextSizeA's "no wrap"
 #include <chrono>
 #include <cstddef>
@@ -114,6 +116,15 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "ui_theme.hpp"  // the one theme, the fonts, the panels' building blocks (§13)
+
+// key_table.hpp holds GLFW's key codes as numbers so a test can check it without a window: these hold its ends and a few between
+// to the macros, so a GLFW that renumbered them would not build.
+static_assert(GLFW_KEY_SPACE == 32 && GLFW_KEY_0 == 48 && GLFW_KEY_9 == 57 && GLFW_KEY_A == 65 && GLFW_KEY_Z == 90 &&
+                  GLFW_KEY_ESCAPE == 256 && GLFW_KEY_ENTER == 257 && GLFW_KEY_TAB == 258 && GLFW_KEY_BACKSPACE == 259 &&
+                  GLFW_KEY_DELETE == 261 && GLFW_KEY_RIGHT == 262 && GLFW_KEY_UP == 265 && GLFW_KEY_PAGE_UP == 266 &&
+                  GLFW_KEY_PAGE_DOWN == 267 && GLFW_KEY_HOME == 268 && GLFW_KEY_END == 269 && GLFW_KEY_F1 == 290 &&
+                  GLFW_KEY_F12 == 301,
+              "key_table.hpp's GLFW key codes");
 #endif  // SPADE_SANDBOX_HAS_GL
 
 namespace spade::sandbox {
@@ -346,6 +357,7 @@ struct GlTargetSink::Impl {
     bool e_was_down = false;      // E, its rotate tool
     bool level_was_down = false;  // R
     bool arm_was_down = false;    // Space
+    std::array<bool, keys::kKeyTable.size()> key_was_down{};  // the editor's keys, last frame (key_table.hpp)
     // Non-owning. The application owns the model and outlives the sink;
     // the sink only reads and writes it while drawing a panel.
     DronePanelModel* drone = nullptr;
@@ -665,12 +677,16 @@ FrameInput GlTargetSink::poll() {
         in.move_forward = fly ? held(GLFW_KEY_W) - held(GLFW_KEY_S) : 0.0f;
         in.move_right = fly ? (ctrl ? 0.0f : held(GLFW_KEY_D)) - held(GLFW_KEY_A) : 0.0f;
         in.move_up = fly ? held(GLFW_KEY_E) - held(GLFW_KEY_Q) : 0.0f;
-        const bool w_key = !fly && held(GLFW_KEY_W) > 0.0f;
-        in.tool_move_pressed = w_key && !impl_->w_was_down;
-        impl_->w_was_down = w_key;
-        const bool e_key = !fly && held(GLFW_KEY_E) > 0.0f;
-        in.tool_rotate_pressed = e_key && !impl_->e_was_down;
-        impl_->e_was_down = e_key;
+        // The editor's tool keys, delete, duplicate, frame and the pilot's keys are the KEYMAP's (the keyboard block below); only the
+        // drone box, which has no keymap, keeps its fixed ones.
+        if (impl_->editor == nullptr) {
+            const bool w_key = !fly && held(GLFW_KEY_W) > 0.0f;
+            in.tool_move_pressed = w_key && !impl_->w_was_down;
+            impl_->w_was_down = w_key;
+            const bool e_key = !fly && held(GLFW_KEY_E) > 0.0f;
+            in.tool_rotate_pressed = e_key && !impl_->e_was_down;
+            impl_->e_was_down = e_key;
+        }
         in.snap_held = ctrl;
         // EDGE-TRIGGERED, not level. glfwGetKey reports the key as HELD for
         // every frame it is down, so a level test would fire ~60 times per
@@ -690,6 +706,7 @@ FrameInput GlTargetSink::poll() {
         }
         impl_->f2_was_down = f2;
 
+        if (impl_->editor == nullptr) {
         // Delete removes the selection; Ctrl+D duplicates it. Both edges, for
         // the reason stated above -- a level-triggered delete empties the
         // scene in one keypress because it fires every frame the key is down.
@@ -720,6 +737,28 @@ FrameInput GlTargetSink::poll() {
         in.arm_pressed = arm && !impl_->arm_was_down;
         impl_->arm_was_down = arm;
         in.throttle = held(GLFW_KEY_PAGE_UP) - held(GLFW_KEY_PAGE_DOWN);
+        }
+    }
+    // THE EDITOR'S KEYS, by the names a keymap file uses (key_table.hpp), for editor_input.hpp to resolve through the keymap: the keys held
+    // and the ones that went down this frame, the modifiers and the right button. The state is read every frame, even while a panel has
+    // the keyboard, so a key held through a text field is not a fresh press when the field lets go; nothing is reported while one has it.
+    if (impl_->editor != nullptr) {
+        const auto state = [this](int key) { return glfwGetKey(impl_->window, key) == GLFW_PRESS; };
+        const bool report = !io.WantCaptureKeyboard;
+        for (std::size_t i = 0; i < keys::kKeyTable.size(); ++i) {
+            const bool down = state(keys::kKeyTable[i].glfw);
+            if (report && down) {
+                in.keyboard.down.emplace_back(keys::kKeyTable[i].name);
+                if (!impl_->key_was_down[i]) in.keyboard.pressed.emplace_back(keys::kKeyTable[i].name);
+            }
+            impl_->key_was_down[i] = down;
+        }
+        if (report) {
+            in.keyboard.ctrl = state(GLFW_KEY_LEFT_CONTROL) || state(GLFW_KEY_RIGHT_CONTROL);
+            in.keyboard.shift = state(GLFW_KEY_LEFT_SHIFT) || state(GLFW_KEY_RIGHT_SHIFT);
+            in.keyboard.alt = state(GLFW_KEY_LEFT_ALT) || state(GLFW_KEY_RIGHT_ALT);
+            in.keyboard.right_button = rdown;
+        }
     }
     // Esc closes, because a tool you cannot leave with the key everyone
     // reaches for reads as hung.

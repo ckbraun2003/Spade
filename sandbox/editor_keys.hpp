@@ -32,6 +32,7 @@
 #include "core/error.hpp"
 #include "editing/keymap.hpp"
 #include "editing/keymap_reader.hpp"
+#include "keyboard_frame.hpp"
 #include "pilot_keys.hpp"
 
 namespace spade::sandbox::keys {
@@ -47,23 +48,6 @@ enum class InputMode { world, scene };
     return m == InputMode::world ? InputMode::scene : InputMode::world;
 }
 [[nodiscard]] constexpr std::string_view mode_name(InputMode m) noexcept { return m == InputMode::world ? "World" : "Scene"; }
-
-// One frame of the keyboard, by the keymap's key names ("W", "Space", "PageUp", "F3"), with the modifiers as they stand.
-struct KeyboardFrame {
-    std::vector<std::string> down;     // the keys held
-    std::vector<std::string> pressed;  // the keys that went down this frame (an edge; each is also in `down`)
-    bool ctrl = false;
-    bool shift = false;
-    bool alt = false;
-    bool right_button = false;  // the right mouse button is held
-
-    [[nodiscard]] bool is_down(std::string_view name) const {
-        return std::find(down.begin(), down.end(), name) != down.end();
-    }
-    [[nodiscard]] bool went_down(std::string_view name) const {
-        return std::find(pressed.begin(), pressed.end(), name) != pressed.end();
-    }
-};
 
 // What a frame does: the actions whose input is held, and those whose input went down this frame.
 struct ActionFrame {
@@ -129,6 +113,16 @@ namespace detail {
                                           const ActionFrame& actions) {
     const bool f3 = frame.went_down("F3") && !frame.ctrl && !frame.shift && !frame.alt && f3_is_free(map);
     return actions.presses("view_mode_next") || f3 ? next_mode(mode) : mode;
+}
+
+// The key that switches the mode, as the keymap names it ("Tab" by default), for the toolbar's button; empty when it is unbound.
+[[nodiscard]] inline std::string mode_key_name(const km::Keymap& map) {
+    if (const km::Binding* b = map.find(km::Context::global, "view_mode_next")) {
+        for (const km::Input& in : b->inputs) {
+            if (in.kind == km::Input::Kind::key) return km::describe(in);
+        }
+    }
+    return {};
 }
 
 // The pilot's keys for the frame's scene actions (none in World: resolve gives no scene action there).
