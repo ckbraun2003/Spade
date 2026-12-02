@@ -35,7 +35,7 @@ inline constexpr int kIdleSettleFrames = 3;
     return in.orbit_dx != 0.0f || in.orbit_dy != 0.0f || in.dolly != 0.0f || in.move_forward != 0.0f ||
            in.move_right != 0.0f || in.move_up != 0.0f || in.want_close || in.left_click || in.left_down ||
            in.left_release || in.keyboard.any() || in.delete_pressed || in.duplicate_pressed || in.frame_pressed ||
-           in.tool_move_pressed || in.tool_rotate_pressed || in.attitude_pitch != 0.0f ||
+           in.tool_move_pressed || in.tool_rotate_pressed || in.tool_scale_pressed || in.attitude_pitch != 0.0f ||
            in.attitude_roll != 0.0f || in.attitude_yaw != 0.0f || in.level_pressed || in.arm_pressed ||
            in.throttle != 0.0f;
 }

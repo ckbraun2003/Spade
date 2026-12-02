@@ -25,6 +25,7 @@ using editing::Snap;
 using editing::kEdgeOn;
 using editing::kGizmoViewFraction;
 using editing::kHandleTolerance;
+using editing::kMinGizmoScale;
 
 [[nodiscard]] inline GizmoCamera gizmo_camera(const render::Camera& cam) noexcept {
     return GizmoCamera{cam.position, cam.orientation, cam.fov_y_radians, cam.near_plane};

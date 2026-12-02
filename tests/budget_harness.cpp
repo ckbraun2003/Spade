@@ -145,11 +145,16 @@ double watchdog_s(const Row* row, double floor_s) {
     return std::max(floor_s, kWallFactor * *row->quiet_wall_s);
 }
 
-double floor_from_env() {
+double floor_from_env(double base_s) {
     const char* env = std::getenv("SPADE_BUDGET_FLOOR_S");
     double v = 0;
-    if (env != nullptr && parse_positive(env, v) && v < kFloorS) return v;
-    return kFloorS;
+    if (env != nullptr && parse_positive(env, v) && v < base_s) return v;
+    return base_s;
+}
+
+std::string& table_load_error() {
+    static std::string error;
+    return error;
 }
 
 std::optional<double> cpu_limit_s(const Row* row) {

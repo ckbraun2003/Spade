@@ -97,10 +97,11 @@ std::optional<editor::GizmoPose> EditorSession::gizmo_target() const {
     if (selected.kind != editor::Selection::Kind::object) return std::nullopt;
     const scene::SceneDesc& s = w.documents().scene.desc();
     if (const scene::SceneAsset* a = editor::EditorWorkspace::find_asset(s, selected.name)) {
-        return editor::GizmoPose{a->pose.position, a->pose.rotation};
+        return editor::GizmoPose{a->pose.position, a->pose.rotation, a->pose.scale};
     }
     const scene::SceneVehicle* v = editor::EditorWorkspace::find_vehicle(s, selected.name);
     if (v == nullptr || w.run() != nullptr) return std::nullopt;  // a running vehicle is where its run has it
+    if (w.panels().tool == editor::GizmoTool::scale) return std::nullopt;  // a drone is not scaled: assets only
     return editor::GizmoPose{v->start.pos, v->start.orient};
 }
 
@@ -112,6 +113,7 @@ std::optional<editor::SceneEdit> EditorSession::pose_edit(const editor::GizmoPos
         SdfPose next = a->pose;
         next.position = pose.position;
         next.rotation = pose.rotation;
+        next.scale = pose.scale;
         return editor::SetAssetPose{name, next};
     }
     if (const scene::SceneVehicle* v = editor::EditorWorkspace::find_vehicle(s, name)) {
@@ -285,6 +287,7 @@ Result<void> EditorSession::frame(const FrameInput& raw, float dt) {
 
     if (in.tool_move_pressed) w.panels().tool = editor::GizmoTool::move;
     if (in.tool_rotate_pressed) w.panels().tool = editor::GizmoTool::rotate;
+    if (in.tool_scale_pressed) w.panels().tool = editor::GizmoTool::scale;
 
     // The ray under the cursor (measured from the view's corner, at the
     // view's size). A press on a gizmo handle starts a drag; any other press
@@ -435,6 +438,13 @@ Result<void> EditorSession::frame(const FrameInput& raw, float dt) {
         const std::vector<editor::GizmoLine> boxes =
             editor::region_box_lines(*w.panels().scene, rc, view.width, view.height);
         lines.insert(lines.begin(), boxes.begin(), boxes.end());
+    }
+    // BLD-308: the selected asset's wire box, under the gizmo. On the OpenGL path only: the CPU path draws the scene's bounds, the same
+    // selection, as its own overlay (so there the box would be drawn twice).
+    if (gpu_ && w.panels().scene != nullptr) {
+        last_view_.selection_box =
+            editor::selection_box_lines(*w.panels().scene, w.panels().selection, rc, view.width, view.height);
+        lines.insert(lines.begin(), last_view_.selection_box.begin(), last_view_.selection_box.end());
     }
     // L82: the selected vehicle's contact shape, where its body is (the run's state while it runs).
     if (const std::optional<editor::EditorWorkspace::ShapeView> shape = w.selected_shape()) {

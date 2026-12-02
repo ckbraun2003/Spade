@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -29,7 +30,7 @@ using Sock = SOCKET;
 constexpr Sock kInvalid = INVALID_SOCKET;
 int last_error() { return WSAGetLastError(); }
 void close_socket(Sock s) { closesocket(s); }
-int poll_one(Sock s, short events, int timeout_ms) {
+int poll_once(Sock s, short events, int timeout_ms) {
     WSAPOLLFD p{};
     p.fd = s;
     p.events = events;
@@ -61,7 +62,7 @@ using Sock = int;
 constexpr Sock kInvalid = -1;
 int last_error() { return errno; }
 void close_socket(Sock s) { ::close(s); }
-int poll_one(Sock s, short events, int timeout_ms) {
+int poll_once(Sock s, short events, int timeout_ms) {
     pollfd p{};
     p.fd = s;
     p.events = events;
@@ -78,6 +79,22 @@ void set_nonblocking(Sock s, bool on) {
 }
 bool winsock_ready() { return true; }
 #endif
+
+// A poll that waits the FULL timeout. WSAPoll can return up to a timer tick (15.6 ms on Windows) early with nothing ready, and the error text
+// then states a wait that did not happen. "Nothing ready" is reported only once the steady_clock deadline has passed; until then it polls again
+// with what is left, rounded UP to a whole millisecond. Something ready returns at once, so a read that gets its bytes does not wait. A timeout
+// of 0 is one look. Late by at most the last poll's own timer slack (one tick, 15.6 ms on Windows) and the scheduler's.
+int poll_one(Sock s, short events, int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    int wait_ms = timeout_ms;
+    for (;;) {
+        const int r = poll_once(s, events, wait_ms);
+        if (r != 0) return r;
+        const auto left = deadline - std::chrono::steady_clock::now();
+        if (left <= std::chrono::steady_clock::duration::zero()) return 0;
+        wait_ms = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(left).count());
+    }
+}
 
 Error io_error(const std::string& what) { return Error{Code::io_error, what + " (os error " + std::to_string(last_error()) + ")"}; }
 

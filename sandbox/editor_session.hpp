@@ -20,6 +20,7 @@
 #include "editor_airflow.hpp"
 #include "editor_files.hpp"
 #include "editor_input.hpp"
+#include "editor_selection_box.hpp"
 #include "editor_views.hpp"
 #include "editor_workspace.hpp"
 #include "orbit_camera.hpp"
@@ -71,6 +72,9 @@ class EditorSession {
         render::ViewBase base = render::ViewBase::shaded;  // what the frame drew: the chosen base, or shaded in its stead
         bool drawn = false;
         std::string unhonoured;  // GpuRenderer::unhonoured()'s names, ", "-joined; empty when all is honoured
+        // The selection's wire box this frame (editor_selection_box.hpp), in the view's pixels: what the tour's editor.move and
+        // editor.scale steps read. Drawn on the OpenGL path only (the CPU path's own overlay box is the scene's bounds).
+        std::vector<editor::GizmoLine> selection_box;
     };
     [[nodiscard]] const ViewDrawn& last_view() const noexcept { return last_view_; }
     // The last frame's render scene, its vehicles bound: what the tour's

@@ -667,6 +667,20 @@ void editor_tour(Tour& t, const fs::path& assets) {
     const DrawFn draw = [&session, &t](const FrameInput& in) { return session->frame(in, t.sink().delta_seconds()); };
     const auto idle = InputFn{};
     const auto open = [&]() -> bool { return s.check(session != nullptr, "open", "the editor is open"); };
+    // The selection's wire box the last frame drew (BLD-308): its width on the screen in pixels, or nothing when it is not the 12 edges
+    // of one box in the selection colour.
+    const auto box_width = [&]() -> std::optional<float> {
+        const std::vector<editor::GizmoLine>& lines = session->last_view().selection_box;
+        if (lines.size() != 12u) return std::nullopt;
+        float lo = lines[0].a.x;
+        float hi = lo;
+        for (const editor::GizmoLine& l : lines) {
+            if (l.axis != editor::kSelectionLine) return std::nullopt;
+            lo = std::min({lo, l.a.x, l.b.x});
+            hi = std::max({hi, l.a.x, l.b.x});
+        }
+        return hi - lo;
+    };
     const auto w = [&]() -> editor::EditorWorkspace& { return session->workspace(); };
     const auto scene_now = [&]() -> const scene::SceneDesc& { return session->workspace().documents().scene.desc(); };
     const auto text_of = [](const scene::SceneDesc& d) {
@@ -806,11 +820,23 @@ void editor_tour(Tour& t, const fs::path& assets) {
     // The gizmo: the box's x arm dragged as a hand drags it (over the arm,
     // press, move, release), one undo step.
     t.step("editor", "move", [&] {
-        if (!open() || scene_now().assets.empty()) return;
+        if (!open()) return;
+        // A short run (--only) has not run editor.place: the step places its own box and takes it back, so it never passes on nothing.
+        const bool placed_here = scene_now().assets.empty();
+        if (placed_here) {
+            const glm::vec3 at = scene_now().vehicles.at(0).start.pos;
+            arm("Box");
+            click_towards(glm::vec3(at.x + 1.0f, 0.0f, at.z));
+            w().panels().armed.reset();
+        }
+        if (!s.check(!scene_now().assets.empty(), "has-asset", placed_here ? w().panels().status : "the scene has a box")) return;
         const scene::SceneAsset box = scene_now().assets[0];
         w().panels().selection = editor::Selection{editor::Selection::Kind::object, box.name};
         w().panels().tool = editor::GizmoTool::move;
         then(10);
+        const std::optional<float> shown_width = box_width();
+        s.check(shown_width.has_value() && *shown_width > 4.0f, "selection-box",
+                shown_width ? "the selection's wire box is drawn, " + fmt(*shown_width) + " px wide" : "no 12-edge box in the selection colour");
         const ViewportRect v = t.sink().viewport();
         const render::Camera cam = session->camera().to_render_camera();
         const glm::vec3 x(1.0f, 0.0f, 0.0f);
@@ -819,6 +845,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
         const std::optional<glm::vec2> to =
             editor::project(cam, box.pose.position + (0.6f * arm + 1.0f) * x, v.width, v.height);
         if (!s.check(from.has_value() && to.has_value(), "handle-in-view", "the x arm and 1 m past it are in view")) {
+            if (placed_here) command(editor::Command::undo);  // the box placed for this step goes
             return;
         }
         const auto mouse = [](glm::vec2 at, bool click, bool down, bool release) {
@@ -850,7 +877,84 @@ void editor_tour(Tour& t, const fs::path& assets) {
         s.check(back != nullptr && back->pose.position == box.pose.position, "one-undo",
                 "one undo puts the whole drag back");
         command(editor::Command::redo);
+        if (placed_here) {
+            // The drag and then the box placed for this step go, so a short run leaves the scene as it found it.
+            command(editor::Command::undo);
+            command(editor::Command::undo);
+            s.check(scene_now().assets.empty(), "box-removed", std::to_string(scene_now().assets.size()) + " assets");
+        }
         then(20);
+    });
+
+    // The scale tool (BLD-304): the box's x arm dragged out to twice the distance it was pressed at doubles the box's scale and moves and
+    // turns nothing, in one undo step.
+    t.step("editor", "scale", [&] {
+        if (!open()) return;
+        // A short run (--only) has not run editor.place: the step places its own box and takes it back, so it never passes on nothing.
+        const bool placed_here = scene_now().assets.empty();
+        if (placed_here) {
+            const glm::vec3 at = scene_now().vehicles.at(0).start.pos;
+            arm("Box");
+            click_towards(glm::vec3(at.x + 1.0f, 0.0f, at.z));
+            w().panels().armed.reset();
+        }
+        if (!s.check(!scene_now().assets.empty(), "has-asset", placed_here ? w().panels().status : "the scene has a box")) return;
+        const auto leave = [&] {
+            w().panels().tool = editor::GizmoTool::move;
+            if (placed_here) command(editor::Command::undo);
+        };
+        const scene::SceneAsset box = scene_now().assets[0];
+        w().panels().selection = editor::Selection{editor::Selection::Kind::object, box.name};
+        w().panels().tool = editor::GizmoTool::scale;
+        then(10);
+        const std::optional<float> width_before = box_width();
+        const ViewportRect v = t.sink().viewport();
+        const render::Camera cam = session->camera().to_render_camera();
+        const glm::vec3 x(1.0f, 0.0f, 0.0f);
+        const float arm = editor::gizmo_size(cam, box.pose.position);
+        const std::optional<glm::vec2> from = editor::project(cam, box.pose.position + 0.5f * arm * x, v.width, v.height);
+        const std::optional<glm::vec2> to = editor::project(cam, box.pose.position + 1.0f * arm * x, v.width, v.height);
+        if (!s.check(from.has_value() && to.has_value(), "handle-in-view", "the x arm at half and at its end is in view")) {
+            leave();
+            return;
+        }
+        const auto mouse = [](glm::vec2 at, bool click, bool down, bool release) {
+            return [=](int) {
+                FrameInput in;
+                in.mouse_x = at.x;
+                in.mouse_y = at.y;
+                in.left_click = click;
+                in.left_down = down;
+                in.left_release = release;
+                return in;
+            };
+        };
+        t.pump(5, mouse(*from, false, false, false), draw);  // over the arm: it lights
+        t.pump(1, mouse(*from, true, true, false), draw);    // press
+        constexpr int kSteps = 30;
+        for (int i = 1; i <= kSteps; ++i) {
+            const float f = static_cast<float>(i) / static_cast<float>(kSteps);
+            t.pump(1, mouse(*from + (*to - *from) * f, false, true, false), draw);
+        }
+        t.pump(1, mouse(*to, false, false, true), draw);  // release
+        then(3);  // the frame that draws the scaled asset and its box
+        const std::optional<float> width_after = box_width();
+        s.check(width_before.has_value() && width_after.has_value() && *width_after > 1.5f * *width_before, "box-follows-scale",
+                width_before && width_after ? "the wire box " + fmt(*width_before) + " -> " + fmt(*width_after) + " px wide at twice the scale"
+                                            : "no 12-edge box in the selection colour");
+        const scene::SceneAsset* now = editor::EditorWorkspace::find_asset(scene_now(), box.name);
+        s.check(now != nullptr && std::abs(now->pose.scale - 2.0f * box.pose.scale) < 0.05f * box.pose.scale &&
+                    now->pose.position == box.pose.position && now->pose.rotation == box.pose.rotation,
+                "scales-twice-in-place",
+                "scale " + fmt(box.pose.scale) + " -> " + fmt(now != nullptr ? now->pose.scale : 0.0f) + ", position and rotation " +
+                    std::string(now != nullptr && now->pose.position == box.pose.position && now->pose.rotation == box.pose.rotation
+                                    ? "unchanged"
+                                    : "CHANGED"));
+        command(editor::Command::undo);
+        const scene::SceneAsset* back = editor::EditorWorkspace::find_asset(scene_now(), box.name);
+        s.check(back != nullptr && back->pose.scale == box.pose.scale, "one-undo", "one undo puts the whole drag back");
+        leave();
+        then(10);
     });
 
     // A parameter edit reaches its vehicle alone (copy on edit, Task 3).

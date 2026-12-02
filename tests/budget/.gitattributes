@@ -1,0 +1,6 @@
+# The budget tables are DATA the test runner reads, and its reader refuses a carriage return (budget_harness.hpp parse_table:
+# "the file has a carriage return; it is LF only"). The root .gitattributes sets `* text=auto`, and a Windows checkout (the main
+# checkout and a user's clone have core.autocrlf=true) would rewrite them with CRLF, so with no line below the reader refuses
+# the table on every such checkout (gate 57). eol=lf, not -text: the tables are read and reviewed. Same reason as assets/ and
+# tests/golden/.
+*.tsv text eol=lf

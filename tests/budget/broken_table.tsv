@@ -1,0 +1,3 @@
+# Fixture for the BudgetRun.* entries that run with a table this run cannot use (tests/CMakeLists.txt): the header is wrong on purpose.
+test	config	median
+BudgetProbe.BurnsCpu	debug	0.200

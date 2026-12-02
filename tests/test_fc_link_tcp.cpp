@@ -2,8 +2,10 @@
 // system-picked port, and the whole lockstep (Px4Link) over it against a PX4-like peer thread.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -84,6 +86,76 @@ TEST(FcLinkTcp, ReadingWithNothingSentReturnsEmptyAfterTheTimeout) {
     EXPECT_TRUE(r->empty());
     EXPECT_GE(waited, 50ms);
     EXPECT_LT(waited, 2s);
+}
+
+// The other side of the contract: the full wait is only for a read that gets nothing. Bytes arriving mid-wait end it at once, so a lockstep
+// read that is answered pays nothing for the loop in poll_one.
+TEST(FcLinkTcp, BytesArrivingDuringTheWaitEndItAtOnce) {
+    auto l = TcpListener::listen(0);
+    ASSERT_TRUE(l.has_value());
+    auto client = tcp_connect("127.0.0.1", l->port(), 2s);
+    ASSERT_TRUE(client.has_value());
+    auto server = l->accept(2s);
+    ASSERT_TRUE(server.has_value());
+    std::thread writer([&] {
+        std::this_thread::sleep_for(30ms);
+        EXPECT_TRUE((*client)->write(std::vector<uint8_t>{9}).has_value());
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = (*server)->read_some(5s);
+    const auto waited = std::chrono::steady_clock::now() - t0;
+    writer.join();
+    ASSERT_TRUE(r.has_value()) << r.error().context;
+    ASSERT_EQ(r->size(), 1u);
+    EXPECT_LT(waited, 1s) << "the bytes came after about 30 ms; the read must not wait out its 5 s";
+}
+
+// THE TIMEOUT CONTRACT: a timeout is reported only after the full time. WSAPoll can return up to a timer tick (15.6 ms on Windows) early with
+// nothing ready, and the error text states a wait ("within 80 ms") that then did not happen (TD's whole-suite run: 67.69 ms for an 80 ms accept).
+// Many short timeouts show it reliably: every one must have waited its full time, whichever call it is.
+TEST(FcLinkTcp, EveryTimeoutWaitsItsFullTime) {
+    auto l = TcpListener::listen(0);
+    ASSERT_TRUE(l.has_value());
+    auto client = tcp_connect("127.0.0.1", l->port(), 2s);
+    ASSERT_TRUE(client.has_value());
+    auto server = l->accept(2s);
+    ASSERT_TRUE(server.has_value());
+
+    constexpr std::chrono::milliseconds kTimeouts[] = {1ms, 5ms, 16ms, 25ms, 40ms, 80ms};
+    constexpr int kRounds = 12;
+    int early = 0;
+    int runs = 0;
+    std::chrono::nanoseconds shortest_by{0};
+    std::chrono::nanoseconds latest_by{0};
+    for (const std::chrono::milliseconds timeout : kTimeouts) {
+        for (int i = 0; i < kRounds; ++i) {
+            // a read with nothing sent, then an accept with nobody connecting: the two calls that wait on a timeout
+            for (const bool is_accept : {false, true}) {
+                const auto t0 = std::chrono::steady_clock::now();
+                if (is_accept) {
+                    auto c = l->accept(timeout);
+                    EXPECT_FALSE(c.has_value());
+                } else {
+                    auto r = (*server)->read_some(timeout);
+                    ASSERT_TRUE(r.has_value()) << r.error().context;
+                    EXPECT_TRUE(r->empty());
+                }
+                const std::chrono::nanoseconds waited = std::chrono::steady_clock::now() - t0;
+                const std::chrono::nanoseconds by = waited - timeout;  // negative: it came back early
+                ++runs;
+                if (by < std::chrono::nanoseconds::zero()) {
+                    ++early;
+                    shortest_by = std::min(shortest_by, by);
+                }
+                latest_by = std::max(latest_by, by);
+            }
+        }
+    }
+    EXPECT_EQ(early, 0) << early << " of " << runs << " timeouts came back early, the worst by "
+                        << std::chrono::duration<double, std::milli>(-shortest_by).count() << " ms";
+    std::cout << "[ TIMEOUT ] " << runs << " timeouts of 1 to 80 ms; the latest came back "
+              << std::chrono::duration<double, std::milli>(latest_by).count() << " ms after its time\n";
+    EXPECT_LT(latest_by, 500ms) << "a timeout that is a long time late is a different fault";
 }
 
 TEST(FcLinkTcp, ThePeerClosingIsAnErrorOnTheNextRead) {

@@ -770,6 +770,7 @@ if(SPADE_BUILD_SANDBOX)
         test_editor_workspace.cpp
         test_editor_display.cpp
         test_editor_gizmo.cpp
+        test_editor_selection_box.cpp
         test_keymap.cpp
         test_keymap_reader.cpp
         test_png_reader.cpp
@@ -1331,6 +1332,32 @@ spade_budget_run(WaitingPastTheWatchdogIsHungNotOverBudget BudgetProbe.Sleeps "S
 # A test that blocks forever, with no row, gets the floor alone (1 s here) and is named hung.
 spade_budget_run(ABlockedTestIsStoppedAndNamedHung BudgetProbe.BlocksForever "SPADE_BUDGET_PROBE_BLOCK=1"
     "hung     \\] BudgetProbe.BlocksForever: no finish in 1 s .* unbudgeted")
+
+# A table this run cannot use (refused, or not there) is not a build failure and not a stop: the run goes on with every test unbudgeted
+# (watchdog only), and the one named test BudgetTable.TheTableThisRunLoadedHasNoFault fails with the fault. Gate 57 found the other way:
+# main() returned 2 before RUN_ALL_TESTS, so gtest_discover_tests failed and one data file took down the whole build.
+function(spade_budget_run_with_table name table filter env regex)
+    add_test(NAME BudgetRun.${name} COMMAND $<TARGET_FILE:spade_tests> --gtest_filter=${filter})
+    set(envs "SPADE_BUDGET_TABLE=${table}")
+    if(NOT "${env}" STREQUAL "")
+        list(APPEND envs "${env}")
+    endif()
+    set_tests_properties(BudgetRun.${name} PROPERTIES
+        LABELS spade
+        ENVIRONMENT "${envs}"
+        PASS_REGULAR_EXPRESSION "${regex}"
+        TIMEOUT 120)
+endfunction()
+set(SPADE_BUDGET_BROKEN_TABLE "${CMAKE_CURRENT_SOURCE_DIR}/budget/broken_table.tsv")
+spade_budget_run_with_table(ARefusedTableFailsOneNamedTestAndNamesTheFault "${SPADE_BUDGET_BROKEN_TABLE}"
+    "BudgetTable.TheTableThisRunLoadedHasNoFault" ""
+    "the budget table .*broken_table[.]tsv: line 2: the header is not exactly")
+spade_budget_run_with_table(ARefusedTableLeavesEveryOtherTestRunningUnbudgeted "${SPADE_BUDGET_BROKEN_TABLE}"
+    "BudgetProbe.BurnsCpu" "SPADE_BUDGET_PROBE_CPU_S=0.15"
+    "BudgetProbe.BurnsCpu cpu=[0-9.]+ s .*cpu_budget=none watchdog=1380 s verdict=unbudgeted")
+spade_budget_run_with_table(AMissingTableFailsOneNamedTestAndNamesIt "${CMAKE_CURRENT_SOURCE_DIR}/budget/no_such_table.tsv"
+    "BudgetTable.TheTableThisRunLoadedHasNoFault" ""
+    "the budget table .*no_such_table[.]tsv cannot be opened")
 
 # ------------------------------------------------------------------------------
 # spade_bench: manual google-benchmark harness (bench/bench_core.cpp,
