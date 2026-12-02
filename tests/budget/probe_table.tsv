@@ -1,0 +1,7 @@
+# Per-test budgets for spade_tests (tests/budget_harness.hpp, O322 part B). Tab-separated, LF.
+# Probe table: only for the BudgetRun.* ctest entries (tests/CMakeLists.txt), which point SPADE_BUDGET_TABLE here.
+test	config	cpu_median_s	runs	quiet_wall_s	note
+BudgetProbe.BurnsCpu	debug	0.200	3	-	probe: a spin that stops at a CPU target, so its median is the 0.2 s the entries ask for
+BudgetProbe.BurnsCpu	release	0.200	3	-	probe: as the debug row
+BudgetProbe.Sleeps	debug	0.200	3	0.2	probe: a sleep, quiet wall 0.2 s, so with a floor of 1 s its watchdog is 4 s
+BudgetProbe.Sleeps	release	0.200	3	0.2	probe: as the debug row

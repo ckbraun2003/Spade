@@ -51,6 +51,12 @@
 # device, and to say in the commit that you did. Nothing downstream will.
 # ==============================================================================
 
+# ctest's own TIMEOUT for every discovered test. The test that has not finished is stopped by the in-process watchdog
+# (budget_harness.hpp: max(60 s, 20 x the test's quiet wall), "hung"); this is the backstop behind it, which also bounds a process
+# that never reaches main(). budget_harness.hpp refuses a table row whose watchdog plus 120 s passes it, and holds the same number
+# (kBackstopS); a test reads this line and fails if the two differ.
+set(SPADE_BUDGET_BACKSTOP_S 1500)
+
 add_executable(spade_tests
     test_core.cpp
     test_math.cpp
@@ -67,6 +73,11 @@ add_executable(spade_tests
     test_fpv_trim.cpp
     test_unique_temp.cpp
     test_fatal_report.cpp
+    # The per-test budget pair (O322 part B): main() with its listener, in place of GTest::gtest_main.
+    budget_main.cpp
+    budget_harness.cpp
+    test_budget_harness.cpp
+    test_budget_probe.cpp
     test_sdf.cpp
     test_mesh.cpp
     test_mesh_diagnosed.cpp
@@ -871,7 +882,7 @@ target_link_libraries(spade_tests PRIVATE
     spade_fp_strict
     yaml-cpp::yaml-cpp
     nlohmann_json::nlohmann_json
-    GTest::gtest_main
+    GTest::gtest
     # The viewer's scenes and setup, for test_viewer_trajectories.cpp. Built in
     # every configuration and v1-free (engine/CMakeLists.txt).
     spade_viewer_scenes
@@ -1248,7 +1259,7 @@ gtest_discover_tests(spade_tests
     # box enumerates faster than the shared runner.
     DISCOVERY_TIMEOUT 180
     PROPERTIES
-        TIMEOUT 60
+        TIMEOUT ${SPADE_BUDGET_BACKSTOP_S}
 )
 
 # SECOND ROOT CAUSE, and why LABELS is set here instead of above (S5 T9
@@ -1292,6 +1303,34 @@ gtest_discover_tests(spade_tests
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/AppendSpadeLabels.cmake"
 )
+
+# The budget pair end to end (budget_harness.hpp, test_budget_probe.cpp): each entry runs one probe test in its own spade_tests
+# process, with the probe table and a watchdog floor lowered to 1 s, and passes when the process's output matches. The probes
+# do nothing in the plain suite (they skip), so these are the only runs that exercise them. LABELS spade, as above.
+set(SPADE_BUDGET_PROBE_TABLE "${CMAKE_CURRENT_SOURCE_DIR}/budget/probe_table.tsv")
+function(spade_budget_run name filter env regex)
+    add_test(NAME BudgetRun.${name} COMMAND $<TARGET_FILE:spade_tests> --gtest_filter=${filter})
+    set_tests_properties(BudgetRun.${name} PROPERTIES
+        LABELS spade
+        ENVIRONMENT "SPADE_BUDGET_TABLE=${SPADE_BUDGET_PROBE_TABLE};SPADE_BUDGET_FLOOR_S=1;${env}"
+        PASS_REGULAR_EXPRESSION "${regex}"
+        TIMEOUT 120)
+endfunction()
+# A test that uses 0.30 s of CPU against a 0.2 s median (limit 0.2 s x the factor, 0.25 s today) is failed, naming used and allowed.
+spade_budget_run(OverBudgetIsFailedWithTheBudgetLine BudgetProbe.BurnsCpu "SPADE_BUDGET_PROBE_CPU_S=0.30"
+    "CPU budget exceeded: used [0-9.]+ s of [0-9.]+ s \\(median 0[.]200 s x [0-9.]+\\)")
+# 0.15 s is within it, and its log line says so: the same CPU gives the same verdict whatever else the box is doing.
+spade_budget_run(WithinBudgetPasses BudgetProbe.BurnsCpu "SPADE_BUDGET_PROBE_CPU_S=0.15"
+    "BudgetProbe.BurnsCpu cpu=[0-9.]+ s .* verdict=within")
+# A test that only waits (2 s = 10 x its quiet wall of 0.2 s, inside its 4 s watchdog) passes both.
+spade_budget_run(SlowButNotHungPasses BudgetProbe.Sleeps "SPADE_BUDGET_PROBE_SLEEP_S=2"
+    "BudgetProbe.Sleeps cpu=[0-9.]+ s wall=2[.][0-9]+ s .* verdict=within")
+# The same wait past its watchdog (5 s against 4 s) passes the CPU budget and is caught only by the watchdog.
+spade_budget_run(WaitingPastTheWatchdogIsHungNotOverBudget BudgetProbe.Sleeps "SPADE_BUDGET_PROBE_SLEEP_S=5"
+    "hung     \\] BudgetProbe.Sleeps: no finish in 4 s .* within its CPU budget")
+# A test that blocks forever, with no row, gets the floor alone (1 s here) and is named hung.
+spade_budget_run(ABlockedTestIsStoppedAndNamedHung BudgetProbe.BlocksForever "SPADE_BUDGET_PROBE_BLOCK=1"
+    "hung     \\] BudgetProbe.BlocksForever: no finish in 1 s .* unbudgeted")
 
 # ------------------------------------------------------------------------------
 # spade_bench: manual google-benchmark harness (bench/bench_core.cpp,
