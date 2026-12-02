@@ -439,6 +439,13 @@ Result<void> EditorSession::frame(const FrameInput& raw, float dt) {
             editor::region_box_lines(*w.panels().scene, rc, view.width, view.height);
         lines.insert(lines.begin(), boxes.begin(), boxes.end());
     }
+    // BLD-308: the selected asset's wire box, under the gizmo. On the OpenGL path only: the CPU path draws the scene's bounds, the same
+    // selection, as its own overlay (so there the box would be drawn twice).
+    if (gpu_ && w.panels().scene != nullptr) {
+        last_view_.selection_box =
+            editor::selection_box_lines(*w.panels().scene, w.panels().selection, rc, view.width, view.height);
+        lines.insert(lines.begin(), last_view_.selection_box.begin(), last_view_.selection_box.end());
+    }
     // L82: the selected vehicle's contact shape, where its body is (the run's state while it runs).
     if (const std::optional<editor::EditorWorkspace::ShapeView> shape = w.selected_shape()) {
         const std::vector<editor::GizmoLine> wire =
