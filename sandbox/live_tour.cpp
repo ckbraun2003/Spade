@@ -667,6 +667,20 @@ void editor_tour(Tour& t, const fs::path& assets) {
     const DrawFn draw = [&session, &t](const FrameInput& in) { return session->frame(in, t.sink().delta_seconds()); };
     const auto idle = InputFn{};
     const auto open = [&]() -> bool { return s.check(session != nullptr, "open", "the editor is open"); };
+    // The selection's wire box the last frame drew (BLD-308): its width on the screen in pixels, or nothing when it is not the 12 edges
+    // of one box in the selection colour.
+    const auto box_width = [&]() -> std::optional<float> {
+        const std::vector<editor::GizmoLine>& lines = session->last_view().selection_box;
+        if (lines.size() != 12u) return std::nullopt;
+        float lo = lines[0].a.x;
+        float hi = lo;
+        for (const editor::GizmoLine& l : lines) {
+            if (l.axis != editor::kSelectionLine) return std::nullopt;
+            lo = std::min({lo, l.a.x, l.b.x});
+            hi = std::max({hi, l.a.x, l.b.x});
+        }
+        return hi - lo;
+    };
     const auto w = [&]() -> editor::EditorWorkspace& { return session->workspace(); };
     const auto scene_now = [&]() -> const scene::SceneDesc& { return session->workspace().documents().scene.desc(); };
     const auto text_of = [](const scene::SceneDesc& d) {
@@ -820,6 +834,9 @@ void editor_tour(Tour& t, const fs::path& assets) {
         w().panels().selection = editor::Selection{editor::Selection::Kind::object, box.name};
         w().panels().tool = editor::GizmoTool::move;
         then(10);
+        const std::optional<float> shown_width = box_width();
+        s.check(shown_width.has_value() && *shown_width > 4.0f, "selection-box",
+                shown_width ? "the selection's wire box is drawn, " + fmt(*shown_width) + " px wide" : "no 12-edge box in the selection colour");
         const ViewportRect v = t.sink().viewport();
         const render::Camera cam = session->camera().to_render_camera();
         const glm::vec3 x(1.0f, 0.0f, 0.0f);
@@ -890,6 +907,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
         w().panels().selection = editor::Selection{editor::Selection::Kind::object, box.name};
         w().panels().tool = editor::GizmoTool::scale;
         then(10);
+        const std::optional<float> width_before = box_width();
         const ViewportRect v = t.sink().viewport();
         const render::Camera cam = session->camera().to_render_camera();
         const glm::vec3 x(1.0f, 0.0f, 0.0f);
@@ -919,6 +937,11 @@ void editor_tour(Tour& t, const fs::path& assets) {
             t.pump(1, mouse(*from + (*to - *from) * f, false, true, false), draw);
         }
         t.pump(1, mouse(*to, false, false, true), draw);  // release
+        then(3);  // the frame that draws the scaled asset and its box
+        const std::optional<float> width_after = box_width();
+        s.check(width_before.has_value() && width_after.has_value() && *width_after > 1.5f * *width_before, "box-follows-scale",
+                width_before && width_after ? "the wire box " + fmt(*width_before) + " -> " + fmt(*width_after) + " px wide at twice the scale"
+                                            : "no 12-edge box in the selection colour");
         const scene::SceneAsset* now = editor::EditorWorkspace::find_asset(scene_now(), box.name);
         s.check(now != nullptr && std::abs(now->pose.scale - 2.0f * box.pose.scale) < 0.05f * box.pose.scale &&
                     now->pose.position == box.pose.position && now->pose.rotation == box.pose.rotation,
