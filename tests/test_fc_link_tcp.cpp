@@ -88,6 +88,28 @@ TEST(FcLinkTcp, ReadingWithNothingSentReturnsEmptyAfterTheTimeout) {
     EXPECT_LT(waited, 2s);
 }
 
+// The other side of the contract: the full wait is only for a read that gets nothing. Bytes arriving mid-wait end it at once, so a lockstep
+// read that is answered pays nothing for the loop in poll_one.
+TEST(FcLinkTcp, BytesArrivingDuringTheWaitEndItAtOnce) {
+    auto l = TcpListener::listen(0);
+    ASSERT_TRUE(l.has_value());
+    auto client = tcp_connect("127.0.0.1", l->port(), 2s);
+    ASSERT_TRUE(client.has_value());
+    auto server = l->accept(2s);
+    ASSERT_TRUE(server.has_value());
+    std::thread writer([&] {
+        std::this_thread::sleep_for(30ms);
+        EXPECT_TRUE((*client)->write(std::vector<uint8_t>{9}).has_value());
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = (*server)->read_some(5s);
+    const auto waited = std::chrono::steady_clock::now() - t0;
+    writer.join();
+    ASSERT_TRUE(r.has_value()) << r.error().context;
+    ASSERT_EQ(r->size(), 1u);
+    EXPECT_LT(waited, 1s) << "the bytes came after about 30 ms; the read must not wait out its 5 s";
+}
+
 // THE TIMEOUT CONTRACT: a timeout is reported only after the full time. WSAPoll can return up to a timer tick (15.6 ms on Windows) early with
 // nothing ready, and the error text states a wait ("within 80 ms") that then did not happen (TD's whole-suite run: 67.69 ms for an 80 ms accept).
 // Many short timeouts show it reliably: every one must have waited its full time, whichever call it is.
