@@ -5,9 +5,11 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 
 #include "../sandbox/app_paths.hpp"
+#include "../sandbox/editor_keys.hpp"
 #include "unique_temp.hpp"
 
 namespace {
@@ -128,6 +130,43 @@ TEST(AppPaths, ABareLaunchOpensTheEditorAndTheDroneBoxIsAskedFor) {
     EXPECT_EQ(app::default_mode(true, false, false, false), Mode::headless) << "--headless";
     EXPECT_EQ(app::default_mode(true, false, true, false), Mode::headless) << "--headless --scene drone";
     EXPECT_EQ(app::default_mode(false, false, false, true), Mode::live_smoke) << "--live-smoke";
+}
+
+// The editor's per-user folder (builder spec 4a): the logs and the user's keymap live in ONE folder, found by ONE function, so a
+// Linux build has a place and the launcher and the editor cannot disagree. The decision is display-free and takes the three
+// environment values; reading them is the one OS call (app_paths.cpp).
+TEST(AppPaths, TheUserDataFolderIsLocalAppDataThenXdgThenHomeAndNothingWhenNoneIsGiven) {
+    EXPECT_EQ(app::user_data_dir_from("L", "X", "H"), fs::path("L") / "Spade") << "Windows: %LOCALAPPDATA%";
+    EXPECT_EQ(app::user_data_dir_from("", "X", "H"), fs::path("X") / "Spade") << "Linux: $XDG_DATA_HOME";
+    EXPECT_EQ(app::user_data_dir_from("", "", "H"), fs::path("H") / ".local" / "share" / "Spade") << "Linux: no XDG_DATA_HOME";
+    EXPECT_TRUE(app::user_data_dir_from("", "", "").empty()) << "no place at all: the editor runs with no user file and no log";
+}
+
+TEST(AppPaths, TheLogsAndTheUsersKeymapAreInTheUserDataFolderAndNowhereWithoutOne) {
+    const fs::path data = app::user_data_dir_from("L", "", "");
+    EXPECT_EQ(app::logs_dir_in(data), data / "logs");
+    EXPECT_EQ(app::user_keymap_file(data), data / "keymap.user.json");
+    EXPECT_TRUE(app::logs_dir_in({}).empty());
+    EXPECT_TRUE(app::user_keymap_file({}).empty());
+}
+
+TEST(AppPaths, TheDefaultKeymapShipsBesideTheExeInAKeymapsFolder) {
+    EXPECT_EQ(app::default_keymap_file(fs::path("install")), fs::path("install") / "keymaps" / "default.keymap.json");
+    // The editor's own names for the two files are the ones the paths use.
+    EXPECT_EQ(std::string(app::kDefaultKeymapName), std::string(spade::sandbox::keys::kDefaultKeymapFile));
+    EXPECT_EQ(std::string(app::kUserKeymapName), std::string(spade::sandbox::keys::kUserKeymapFile));
+}
+
+// The launcher's logs folder comes from the same function (a source scan, as the launcher is a Win32 program the tests do not run).
+TEST(AppPaths, TheLauncherFindsItsLogsFolderWithTheSameFunctionTheEditorFindsItsKeymapWith) {
+    std::ifstream in(fs::path(SPADE_REPO_DIR) / "sandbox" / "launcher" / "main.cpp", std::ios::binary);
+    ASSERT_TRUE(in.good());
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string text = ss.str();
+    EXPECT_NE(text.find("user_data_dir_from"), std::string::npos) << "the launcher decides the folder through app_paths.hpp";
+    EXPECT_NE(text.find("logs_dir_in"), std::string::npos);
+    EXPECT_EQ(text.find("\"Spade\" / \"logs\""), std::string::npos) << "no second copy of the folder's name";
 }
 
 }  // namespace

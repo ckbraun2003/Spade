@@ -136,6 +136,22 @@ TEST(InstalledLayout, NoEditorSourceReadsAPathTheInstallerDoesNotCarry) {
     EXPECT_GE(count, 2);
 }
 
+// The default keymap (builder spec 4a) is read from <exe dir>/keymaps/default.keymap.json: the build puts it there beside the
+// editor and the installer carries it there, and a missing one is a named refusal at start, never a silent empty keymap.
+TEST(InstalledLayout, TheDefaultKeymapIsCopiedBesideTheEditorAndCarriedByTheInstaller) {
+    const std::string packaging = read_all(repo("packaging/Packaging.cmake"));
+    const std::size_t at = packaging.find("engine/editing/default.keymap.json");
+    ASSERT_NE(at, std::string::npos) << "the installer does not carry engine/editing/default.keymap.json";
+    const std::size_t destination = packaging.find("DESTINATION keymaps", at);
+    const std::size_t next_rule = packaging.find("install(", at);
+    ASSERT_NE(destination, std::string::npos) << "the installer does not put it in keymaps/";
+    EXPECT_LT(destination, next_rule) << "its DESTINATION is another rule's";
+
+    const std::string sandbox = read_all(repo("sandbox/CMakeLists.txt"));
+    EXPECT_NE(sandbox.find("default.keymap.json"), std::string::npos) << "the build does not copy it beside spade_sandbox";
+    EXPECT_NE(sandbox.find("/keymaps"), std::string::npos);
+}
+
 TEST(InstalledLayout, TheX500ContactModelHasOneCopyUnderAssetsModels) {
     EXPECT_TRUE(fs::is_regular_file(repo("assets/models/x500_contact.model.yaml"))) << "assets/models/x500_contact.model.yaml is missing";
     EXPECT_FALSE(fs::exists(repo("tools/flow_movie/data/x500/x500_contact.model.yaml"))) << "a second copy of the contact model is left under tools/flow_movie";

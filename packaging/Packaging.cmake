@@ -63,6 +63,9 @@ install(DIRECTORY
     DESTINATION assets ${_editor_install}
     PATTERN "README.md" EXCLUDE)
 
+# The default keymap, where the editor reads it from: <install>/keymaps/default.keymap.json (sandbox/app_paths.hpp default_keymap_file()).
+install(FILES "${PROJECT_SOURCE_DIR}/engine/editing/default.keymap.json" DESTINATION keymaps ${_editor_install})
+
 install(FILES
     "${PROJECT_SOURCE_DIR}/LICENSE"
     "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
