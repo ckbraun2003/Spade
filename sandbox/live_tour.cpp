@@ -856,7 +856,20 @@ void editor_tour(Tour& t, const fs::path& assets) {
     // The scale tool (BLD-304): the box's x arm dragged out to twice the distance it was pressed at doubles the box's scale and moves and
     // turns nothing, in one undo step.
     t.step("editor", "scale", [&] {
-        if (!open() || scene_now().assets.empty()) return;
+        if (!open()) return;
+        // A short run (--only) has not run editor.place: the step places its own box and takes it back, so it never passes on nothing.
+        const bool placed_here = scene_now().assets.empty();
+        if (placed_here) {
+            const glm::vec3 at = scene_now().vehicles.at(0).start.pos;
+            arm("Box");
+            click_towards(glm::vec3(at.x + 1.0f, 0.0f, at.z));
+            w().panels().armed.reset();
+        }
+        if (!s.check(!scene_now().assets.empty(), "has-asset", placed_here ? w().panels().status : "the scene has a box")) return;
+        const auto leave = [&] {
+            w().panels().tool = editor::GizmoTool::move;
+            if (placed_here) command(editor::Command::undo);
+        };
         const scene::SceneAsset box = scene_now().assets[0];
         w().panels().selection = editor::Selection{editor::Selection::Kind::object, box.name};
         w().panels().tool = editor::GizmoTool::scale;
@@ -868,7 +881,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
         const std::optional<glm::vec2> from = editor::project(cam, box.pose.position + 0.5f * arm * x, v.width, v.height);
         const std::optional<glm::vec2> to = editor::project(cam, box.pose.position + 1.0f * arm * x, v.width, v.height);
         if (!s.check(from.has_value() && to.has_value(), "handle-in-view", "the x arm at half and at its end is in view")) {
-            w().panels().tool = editor::GizmoTool::move;
+            leave();
             return;
         }
         const auto mouse = [](glm::vec2 at, bool click, bool down, bool release) {
@@ -901,7 +914,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
         command(editor::Command::undo);
         const scene::SceneAsset* back = editor::EditorWorkspace::find_asset(scene_now(), box.name);
         s.check(back != nullptr && back->pose.scale == box.pose.scale, "one-undo", "one undo puts the whole drag back");
-        w().panels().tool = editor::GizmoTool::move;
+        leave();
         then(10);
     });
 
