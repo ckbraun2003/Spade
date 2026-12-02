@@ -167,6 +167,16 @@ TEST(EditorKeys, ThePilotHelpLineNamesTheKeysTheKeymapHas) {
         << "a rebound key is the one named; an unbound action is left out";
 }
 
+// The toolbar's mode button names the key that switches the mode, from the keymap in use.
+TEST(EditorKeys, TheModeKeyIsNamedFromTheKeymap) {
+    const ek::Loaded d = shipped();
+    EXPECT_EQ(ek::mode_key_name(d.map), "Tab");
+    const std::string user = R"({"keymap_version": 1, "contexts": {"global": {"view_mode_next": ["F4"]}}})";
+    const spade::Result<ek::Loaded> mine = ek::load_keymap(slurp(kDefaultFile), std::string_view(user));
+    ASSERT_TRUE(mine.has_value()) << (mine ? "" : mine.error().context);
+    EXPECT_EQ(ek::mode_key_name(mine->map), "F4");
+}
+
 TEST(EditorKeys, NoPilotKeyActsInWorld) {
     const ek::Loaded d = shipped();
     const fl::PilotKeys k = ek::pilot_keys_of(ek::resolve(d.map, InputMode::world, held({"W", "A", "Up", "Space", "R"}, true)));
