@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "../sandbox/editor_input.hpp"
 #include "../sandbox/key_table.hpp"
@@ -233,6 +234,37 @@ TEST(EditorInput, TheLiveTourLoadsTheDefaultKeymapOnlyAndNeverShowsABox) {
     EXPECT_NE(text.find("kKeyTable"), std::string::npos);
     EXPECT_NE(text.find("\"throttle-start\""), std::string::npos);
     EXPECT_NE(text.find("kThrottleRatePerSecond"), std::string::npos);
+}
+
+// A tour step that finds its precondition missing (no box in the scene because a short run did not run editor.place) must FAIL a named
+// check, or place what it needs itself: ending the step with a bare `return;` leaves the run green with nothing proved (editor.move
+// and editor.scale both passed on only their "open" check). So a one-line `if (...) return;` in the tour is allowed only when its
+// condition is the open() check (itself a named check), or holds a s.check(...) or fly(...) call that records the failure, or is one of
+// the two lines of the x500 settle loop whose result the "still" and "settled-on-feet" checks that follow report, or one of three
+// harness lines that are not a step's precondition (named below).
+TEST(EditorInput, ATourStepNeverEndsOnAMissingPreconditionWithoutACheck) {
+    std::ifstream in(std::filesystem::path(SPADE_REPO_DIR) / "sandbox" / "live_tour.cpp", std::ios::binary);
+    ASSERT_TRUE(in.good());
+    const std::string tail = ") return;";
+    std::string line;
+    int number = 0;
+    std::string bare;
+    while (std::getline(in, line)) {
+        ++number;
+        const std::size_t start = line.find_first_not_of(" \t");
+        if (start == std::string::npos) continue;
+        const std::string text = line.substr(start);
+        const std::size_t end = text.rfind(tail);
+        if (text.rfind("if (", 0) != 0 || end == std::string::npos) continue;
+        const std::string cond = text.substr(4, end - 4);
+        const bool named = cond == "!open()" || cond.find("s.check(") != std::string::npos || cond.find("fly(") != std::string::npos;
+        const bool settle_loop = cond == "run == nullptr" || cond == "!st";  // drop(): "still" and "settled-on-feet" report what it left
+        // The harness, not a step's precondition: a screen-text read with no source, and a tour that was stopped (the window closed), which
+        // the ledger already fails as a step that began and never finished.
+        const bool harness = cond == "!screen_texts_" || cond == "t.stopped()" || cond == "!t.pump(1, {}, draw)";
+        if (!named && !settle_loop && !harness) bare += "  line " + std::to_string(number) + ": " + text + "\n";
+    }
+    EXPECT_TRUE(bare.empty()) << "a tour step ends silently on a missing precondition:\n" << bare;
 }
 
 // The window polls exactly the keys a keymap file can name: A-Z, 0-9, F1-F12 and the 14 named keys, each once.
