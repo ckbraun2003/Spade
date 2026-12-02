@@ -11,7 +11,7 @@ The window has five parts:
 
 | Part | Where | What it is for |
 |---|---|---|
-| **Toolbar** | top | Run, Run air, Pause, Step, Undo, Redo, the Move and Rotate tools, Snap, the View list, Save, File and Help. The name of the scene is on the right. A star after the name (for example `hover.scene.yaml *`) means you have changes you have not saved. |
+| **Toolbar** | top | Run, Run air, Pause, Step, Undo, Redo, the Move, Rotate and Scale tools, Snap, the View list, Save, File and Help. The name of the scene is on the right. A star after the name (for example `hover.scene.yaml *`) means you have changes you have not saved. |
 | **Hierarchy** | left | The list of what is in the scene. Click a name to select it. |
 | **3D view** | middle | The scene itself. |
 | **Inspector** | right | The details of whatever is selected, and messages from the editor. |
@@ -43,9 +43,9 @@ You can also type the path of a scene file into **Scene file** and click **Open*
 | Key | What it does |
 |---|---|
 | <kbd>F</kbd> | Frame the selected object |
-| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Remove the selected object |
+| <kbd>Delete</kbd> | Remove the selected object |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Duplicate the selected object |
-| <kbd>W</kbd>, <kbd>E</kbd> | Choose the Move tool, the Rotate tool (when the right mouse button is not held) |
+| <kbd>W</kbd>, <kbd>E</kbd>, <kbd>R</kbd> | Choose the Move tool, the Rotate tool, the Scale tool (when the right mouse button is not held; in Scene mode <kbd>R</kbd> levels the drone) |
 | <kbd>F1</kbd> | Hide or show the small status box in the 3D view's bottom-left corner. Click **Controls** in it to see the key list. |
 | <kbd>F2</kbd> | Put the panels back where they started |
 | <kbd>Esc</kbd> | Close the window. It does not ask about unsaved changes. |

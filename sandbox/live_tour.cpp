@@ -853,6 +853,58 @@ void editor_tour(Tour& t, const fs::path& assets) {
         then(20);
     });
 
+    // The scale tool (BLD-304): the box's x arm dragged out to twice the distance it was pressed at doubles the box's scale and moves and
+    // turns nothing, in one undo step.
+    t.step("editor", "scale", [&] {
+        if (!open() || scene_now().assets.empty()) return;
+        const scene::SceneAsset box = scene_now().assets[0];
+        w().panels().selection = editor::Selection{editor::Selection::Kind::object, box.name};
+        w().panels().tool = editor::GizmoTool::scale;
+        then(10);
+        const ViewportRect v = t.sink().viewport();
+        const render::Camera cam = session->camera().to_render_camera();
+        const glm::vec3 x(1.0f, 0.0f, 0.0f);
+        const float arm = editor::gizmo_size(cam, box.pose.position);
+        const std::optional<glm::vec2> from = editor::project(cam, box.pose.position + 0.5f * arm * x, v.width, v.height);
+        const std::optional<glm::vec2> to = editor::project(cam, box.pose.position + 1.0f * arm * x, v.width, v.height);
+        if (!s.check(from.has_value() && to.has_value(), "handle-in-view", "the x arm at half and at its end is in view")) {
+            w().panels().tool = editor::GizmoTool::move;
+            return;
+        }
+        const auto mouse = [](glm::vec2 at, bool click, bool down, bool release) {
+            return [=](int) {
+                FrameInput in;
+                in.mouse_x = at.x;
+                in.mouse_y = at.y;
+                in.left_click = click;
+                in.left_down = down;
+                in.left_release = release;
+                return in;
+            };
+        };
+        t.pump(5, mouse(*from, false, false, false), draw);  // over the arm: it lights
+        t.pump(1, mouse(*from, true, true, false), draw);    // press
+        constexpr int kSteps = 30;
+        for (int i = 1; i <= kSteps; ++i) {
+            const float f = static_cast<float>(i) / static_cast<float>(kSteps);
+            t.pump(1, mouse(*from + (*to - *from) * f, false, true, false), draw);
+        }
+        t.pump(1, mouse(*to, false, false, true), draw);  // release
+        const scene::SceneAsset* now = editor::EditorWorkspace::find_asset(scene_now(), box.name);
+        s.check(now != nullptr && std::abs(now->pose.scale - 2.0f * box.pose.scale) < 0.05f * box.pose.scale &&
+                    now->pose.position == box.pose.position && now->pose.rotation == box.pose.rotation,
+                "scales-twice-in-place",
+                "scale " + fmt(box.pose.scale) + " -> " + fmt(now != nullptr ? now->pose.scale : 0.0f) + ", position and rotation " +
+                    std::string(now != nullptr && now->pose.position == box.pose.position && now->pose.rotation == box.pose.rotation
+                                    ? "unchanged"
+                                    : "CHANGED"));
+        command(editor::Command::undo);
+        const scene::SceneAsset* back = editor::EditorWorkspace::find_asset(scene_now(), box.name);
+        s.check(back != nullptr && back->pose.scale == box.pose.scale, "one-undo", "one undo puts the whole drag back");
+        w().panels().tool = editor::GizmoTool::move;
+        then(10);
+    });
+
     // A parameter edit reaches its vehicle alone (copy on edit, Task 3).
     t.step("editor", "inspect", [&] {
         if (!open()) return;

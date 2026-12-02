@@ -1,5 +1,5 @@
-// editing/gizmo.hpp -- the transform gizmo: move along an axis or in a plane, or turn about an
-// axis, with snapping (Unity's and Unreal's basic; the lead's ask after editor
+// editing/gizmo.hpp -- the transform gizmo: move along an axis or in a plane, turn about an
+// axis, or scale uniformly, with snapping (Unity's and Unreal's basic; the lead's ask after editor
 // Task 12). Display-free: the session gives it the camera and the view's rays,
 // applies the poses it returns through EditorWorkspace::drag() (one undo per
 // drag), and draws the lines gizmo_lines() returns.
@@ -11,7 +11,9 @@
 // The gizmo is world-aligned and keeps one size on screen. Its handles:
 //   move:   three arms (an axis each) and three small squares (a plane each,
 //           named by its normal), from the object's centre;
-//   rotate: three rings (an axis each) of the arms' length.
+//   rotate: three rings (an axis each) of the arms' length;
+//   scale:  three arms (an axis each) ending in a box. An object has ONE scale, so every arm scales the whole object: a drag
+//           is the ratio of where the ray now meets the arm to where it first did (twice as far out, twice the size).
 // A handle seen edge-on is neither drawn nor hit.
 
 #pragma once
@@ -39,28 +41,30 @@ struct GizmoCamera {
     float near_plane = 0.1f;
 };
 
-enum class GizmoTool { move, rotate };
+enum class GizmoTool { move, rotate, scale };
 
 struct GizmoHandle {
-    enum class Kind { none, axis, plane, ring };
+    enum class Kind { none, axis, plane, ring, scale };
     Kind kind = Kind::none;
-    int axis = 0;  // 0 x, 1 y, 2 z: an arm's or a ring's axis, a plane's normal
+    int axis = 0;  // 0 x, 1 y, 2 z: an arm's or a ring's axis, a plane's normal; a scale arm's axis (which only names its colour)
 
     friend bool operator==(const GizmoHandle&, const GizmoHandle&) = default;
 };
 
 // Snapping: a move puts the moved axes on a grid of `move` metres; a turn is
-// rounded to `rotate_deg` degrees.
+// rounded to `rotate_deg` degrees; a scale to a multiple of `scale` (never below it).
 struct Snap {
     bool on = false;
     float move = 0.25f;
     float rotate_deg = 15.0f;
+    float scale = 0.1f;
 };
 
-// What a drag changes: an asset's pose, or a vehicle's start, without its scale.
+// What a drag changes: an asset's pose and scale, or a vehicle's start (which has no scale: the scale tool is for assets).
 struct GizmoPose {
     glm::vec3 position{0.0f};
     glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    float scale = 1.0f;  // uniform, above 0
 };
 
 // A segment the view draws, in the view's pixels (+y down), with its axis for
@@ -75,6 +79,7 @@ struct GizmoLine {
 inline constexpr float kGizmoViewFraction = 0.12f;  // an arm's length on screen, of the view's height
 inline constexpr float kHandleTolerance = 0.08f;    // how near a ray must pass, of an arm's length
 inline constexpr float kEdgeOn = 0.1f;              // |cos| between the view and a plane below which it is edge-on
+inline constexpr float kMinGizmoScale = 0.01f;      // a scale drag never goes below this (a scale is above 0)
 
 namespace detail {
 
@@ -196,7 +201,11 @@ struct Closest {
     };
     for (int a = 0; a < 3; ++a) {
         const glm::vec3 e = detail::unit(a);
-        if (tool == GizmoTool::move) {
+        if (tool == GizmoTool::scale) {
+            if (const std::optional<detail::Closest> c = detail::ray_line(origin, direction, centre, e)) {
+                if (c->distance < tol && c->s > 0.15f * l && c->s < 1.1f * l) offer({GizmoHandle::Kind::scale, a}, c->t);
+            }
+        } else if (tool == GizmoTool::move) {
             if (const std::optional<detail::Closest> c = detail::ray_line(origin, direction, centre, e)) {
                 if (c->distance < tol && c->s > 0.15f * l && c->s < 1.1f * l) offer({GizmoHandle::Kind::axis, a}, c->t);
             }
@@ -232,6 +241,8 @@ class GizmoDrag {
         d.start_ = start;
         const std::optional<float> at = d.measure(origin, direction);
         if (!at && handle.kind != GizmoHandle::Kind::plane) return std::nullopt;
+        // A scale is a ratio to where the ray first met the arm: at the centre there is no ratio.
+        if (handle.kind == GizmoHandle::Kind::scale && !(*at > kMinPressAlongArm)) return std::nullopt;
         if (handle.kind == GizmoHandle::Kind::plane) {
             const std::optional<glm::vec3> p = d.on_plane(origin, direction);
             if (!p) return std::nullopt;
@@ -275,6 +286,14 @@ class GizmoDrag {
                 pose.rotation = glm::normalize(detail::turn_about(a, turn) * start_.rotation);
                 return pose;
             }
+            case GizmoHandle::Kind::scale: {
+                const std::optional<float> s = measure(origin, direction);
+                if (!s) return pose;
+                float scale = std::max(start_.scale * (*s / from_), kMinGizmoScale);
+                if (snap.on) scale = std::max(detail::snapped(scale, snap.scale), snap.scale > 0.0f ? snap.scale : kMinGizmoScale);
+                pose.scale = scale;
+                return pose;
+            }
             case GizmoHandle::Kind::none: break;
         }
         return pose;
@@ -286,11 +305,14 @@ class GizmoDrag {
   private:
     GizmoDrag() = default;
 
+    // A scale press this near the centre (metres along the arm) holds no ratio.
+    static constexpr float kMinPressAlongArm = 1e-3f;
+
     // An axis's: how far along it the ray passes nearest. A ring's: the
     // ray's angle about it, where it meets the ring's plane.
     [[nodiscard]] std::optional<float> measure(glm::vec3 o, glm::vec3 d) const noexcept {
         const int a = handle_.axis;
-        if (handle_.kind == GizmoHandle::Kind::axis) {
+        if (handle_.kind == GizmoHandle::Kind::axis || handle_.kind == GizmoHandle::Kind::scale) {
             const std::optional<detail::Closest> c = detail::ray_line(o, d, start_.position, detail::unit(a));
             if (!c) return std::nullopt;
             return c->s;
@@ -337,7 +359,26 @@ class GizmoDrag {
     };
     for (int a = 0; a < 3; ++a) {
         const glm::vec3 e = detail::unit(a);
-        if (tool == GizmoTool::move) {
+        if (tool == GizmoTool::scale) {
+            const bool arm_hot = hot == GizmoHandle{GizmoHandle::Kind::scale, a};
+            add(centre + 0.15f * l * e, centre + l * e, a, arm_hot);
+            // The box at the arm's end, drawn on screen about it: the size of the move arrow's head.
+            const std::optional<glm::vec2> tip = project(cam, centre + l * e, width, height);
+            const std::optional<glm::vec2> back = project(cam, centre + 0.85f * l * e, width, height);
+            if (tip && back && glm::length(*tip - *back) > 1e-3f) {
+                const glm::vec2 along = glm::normalize(*tip - *back);
+                const glm::vec2 across(-along.y, along.x);
+                const float half = 0.5f * glm::length(*tip - *back);
+                const glm::vec2 c0 = *tip - along * half - across * half;
+                const glm::vec2 c1 = *tip + along * half - across * half;
+                const glm::vec2 c2 = *tip + along * half + across * half;
+                const glm::vec2 c3 = *tip - along * half + across * half;
+                add2(c0, c1, a, arm_hot);
+                add2(c1, c2, a, arm_hot);
+                add2(c2, c3, a, arm_hot);
+                add2(c3, c0, a, arm_hot);
+            }
+        } else if (tool == GizmoTool::move) {
             const bool arm_hot = hot == GizmoHandle{GizmoHandle::Kind::axis, a};
             add(centre + 0.15f * l * e, centre + l * e, a, arm_hot);
             // The arrowhead, drawn on screen across the arm's end.
