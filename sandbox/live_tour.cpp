@@ -731,7 +731,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
         session->attach(t.sink());
         // THE KEYS FOLLOW THE KEYMAP as the real editor starts (BLD-312): the DEFAULT beside the program, never the developer's own file, so a
         // tour is the same on every machine. A missing default is this failed check naming the file: the run goes red and exits non-zero. The
-        // tour never opens a message box (only the interactive editor's tell() does), because nobody is there to press OK.
+        // tour never opens a message box (only the interactive editor's own start-up does), because nobody is there to press OK.
         Result<keys::Loaded> keymap = keys::load_keymap_files(app::default_keymap_file(app::executable_dir()), {});
         if (!s.check(keymap.has_value(), "keymap",
                      keymap ? std::string("default.keymap.json, beside the program") : keymap.error().context)) {
@@ -1021,16 +1021,22 @@ void editor_tour(Tour& t, const fs::path& assets) {
                     camera.distance == before.distance && camera.target == before.target,
                 "stop-restores", mode_text() + ", camera yaw " + std::to_string(camera.yaw) + " distance " + std::to_string(camera.distance));
 
-        // Delete, in World, on a selection: one asset goes, and Undo brings it back.
+        // Delete, in World, on a selection: a box is placed (a short run has not run editor.place), Delete removes it, and Undo brings it back.
+        const std::size_t assets_before = scene_now().assets.size();
+        arm("Box");
+        click_towards(glm::vec3(at.x + 1.0f, 0.0f, at.z));
+        w().panels().armed.reset();
         const std::size_t assets = scene_now().assets.size();
-        if (!s.check(assets > 0u, "has-asset", std::to_string(assets) + " assets in the scene")) return;
-        w().panels().selection = editor::Selection{editor::Selection::Kind::object, scene_now().assets.at(0).name};
+        if (!s.check(assets == assets_before + 1u, "box-placed", w().panels().status)) return;
+        w().panels().selection = editor::Selection{editor::Selection::Kind::object, scene_now().assets.back().name};
         press("Delete");
         s.check(scene_now().assets.size() == assets - 1u, "delete-key",
                 std::to_string(assets) + " assets, " + std::to_string(scene_now().assets.size()) + " after Delete");
         command(editor::Command::undo);
         s.check(scene_now().assets.size() == assets, "delete-undone", std::to_string(scene_now().assets.size()) + " assets after Undo");
-        // And the drone placed for the flying goes.
+        // And the box and the drone placed for this step go.
+        command(editor::Command::undo);
+        s.check(scene_now().assets.size() == assets_before, "box-removed", std::to_string(scene_now().assets.size()) + " assets");
         command(editor::Command::undo);
         s.check(scene_now().vehicles.size() == vehicles_before, "drone-removed", std::to_string(scene_now().vehicles.size()) + " vehicles");
         w().panels().selection = editor::Selection{};
