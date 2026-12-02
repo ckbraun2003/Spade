@@ -105,6 +105,7 @@ TEST(IdlePacer, InputHeldNamesEveryAskThatNeedsAFollowingFrame) {
     EXPECT_TRUE(only([](FrameInput& in) { in.frame_pressed = true; }));
     EXPECT_TRUE(only([](FrameInput& in) { in.tool_move_pressed = true; }));
     EXPECT_TRUE(only([](FrameInput& in) { in.tool_rotate_pressed = true; }));
+    EXPECT_TRUE(only([](FrameInput& in) { in.tool_scale_pressed = true; }));
     EXPECT_TRUE(only([](FrameInput& in) { in.attitude_pitch = 1.0f; }));
     EXPECT_TRUE(only([](FrameInput& in) { in.attitude_roll = -1.0f; }));
     EXPECT_TRUE(only([](FrameInput& in) { in.attitude_yaw = 1.0f; }));

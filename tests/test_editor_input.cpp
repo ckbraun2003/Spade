@@ -54,6 +54,16 @@ TEST(EditorInput, TheToolKeysPickTheToolInWorldWithTheRightButtonUp) {
     EXPECT_TRUE(input.apply(frame_with({"W"}, true)).tool_move_pressed);
     EXPECT_TRUE(input.apply(frame_with({"E"}, true)).tool_rotate_pressed);
     EXPECT_FALSE(input.apply(frame_with({"W"}, false)).tool_move_pressed) << "a held W is not a press";
+    EXPECT_TRUE(input.apply(frame_with({"R"}, true)).tool_scale_pressed) << "R is the scale tool in World (BLD-304, BLD-310)";
+    EXPECT_FALSE(input.apply(frame_with({"R"}, false)).tool_scale_pressed) << "a held R is not a press";
+}
+
+TEST(EditorInput, RIsTheLevelKeyInSceneAndNotTheScaleTool) {
+    ek::EditorInput input = make_input();
+    input.toggle_mode();
+    const FrameInput scene = input.apply(frame_with({"R"}, true));
+    EXPECT_TRUE(scene.level_pressed);
+    EXPECT_FALSE(scene.tool_scale_pressed);
 }
 
 // BLD-310 keys_tools: with the right button held the same keys fly the camera and do NOT change the tool.

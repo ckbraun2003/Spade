@@ -171,6 +171,90 @@ TEST(EditorGizmo, SnappingPutsTheMovedAxisOnTheGrid) {
     EXPECT_EQ(moved.position.z, kCentre.z);
 }
 
+// BLD-304 gizmo_scale. Spade's assets take ONE scale, so the scale tool is three arms ending in boxes, every one of which scales the
+// whole object; a drag is the ratio of where the ray now meets the arm to where it first did, and it moves and turns nothing.
+TEST(EditorGizmo, EachScaleArmIsHitAndTheScaleToolHasNoPlanesOrRings) {
+    const float l = ed::gizmo_size(camera(), kCentre);
+    for (int a = 0; a < 3; ++a) {
+        EXPECT_EQ(hit_at(GizmoTool::scale, kCentre + 0.7f * l * unit(a)), (GizmoHandle{Kind::scale, a})) << a;
+        const glm::vec3 in_plane = unit((a + 1) % 3) + unit((a + 2) % 3);
+        EXPECT_EQ(hit_at(GizmoTool::scale, kCentre + 0.3f * l * in_plane), GizmoHandle{}) << "no plane handle, axis " << a;
+        const glm::vec3 on_ring = l * glm::normalize(in_plane);
+        EXPECT_NE(hit_at(GizmoTool::scale, kCentre + on_ring).kind, Kind::ring) << "no ring handle, axis " << a;
+    }
+    EXPECT_EQ(hit_at(GizmoTool::scale, kCentre + 3.0f * l * glm::vec3(1.0f, 1.0f, 0.0f)), GizmoHandle{});
+}
+
+TEST(EditorGizmo, AScaleDragScalesByTheRatioAlongTheArmAndMovesAndTurnsNothing) {
+    const spade::render::Camera cam = camera();
+    const float l = ed::gizmo_size(cam, kCentre);
+    ed::GizmoPose start = start_pose();
+    start.scale = 1.5f;
+    const Ray press = ray_at(cam, kCentre + 0.5f * l * unit(1));
+    const std::optional<ed::GizmoDrag> drag = ed::GizmoDrag::begin(GizmoHandle{Kind::scale, 1}, start, press.origin, press.direction);
+    ASSERT_TRUE(drag.has_value());
+    const auto at = [&](float along_l) {
+        const Ray now = ray_at(cam, kCentre + along_l * l * unit(1));
+        return drag->update(now.origin, now.direction, ed::Snap{});
+    };
+    const ed::GizmoPose doubled = at(1.0f);
+    EXPECT_NEAR(doubled.scale, 3.0f, 2e-3f) << "twice as far along the arm, twice the size";
+    EXPECT_EQ(doubled.position, start.position);
+    EXPECT_TRUE(same_rotation(doubled.rotation, start.rotation));
+    EXPECT_NEAR(at(0.25f).scale, 0.75f, 2e-3f) << "half as far, half the size";
+    EXPECT_NEAR(at(0.5f).scale, 1.5f, 2e-3f) << "back where it began, the size it began";
+    EXPECT_GT(at(-0.8f).scale, 0.0f) << "dragged through the centre it stays above 0 (a scale is > 0)";
+    EXPECT_EQ(at(-0.8f).scale, ed::kMinGizmoScale);
+}
+
+TEST(EditorGizmo, TheOtherToolsLeaveTheScaleAlone) {
+    const spade::render::Camera cam = camera();
+    const float l = ed::gizmo_size(cam, kCentre);
+    ed::GizmoPose start = start_pose();
+    start.scale = 2.5f;
+    const Ray press = ray_at(cam, kCentre + 0.6f * l * unit(0));
+    const std::optional<ed::GizmoDrag> drag = ed::GizmoDrag::begin(GizmoHandle{Kind::axis, 0}, start, press.origin, press.direction);
+    ASSERT_TRUE(drag.has_value());
+    const Ray now = ray_at(cam, kCentre + (0.6f * l + 0.8f) * unit(0));
+    EXPECT_EQ(drag->update(now.origin, now.direction, ed::Snap{}).scale, 2.5f);
+}
+
+TEST(EditorGizmo, ScaleSnapsToTheStepAndNeverToZero) {
+    const spade::render::Camera cam = camera();
+    const float l = ed::gizmo_size(cam, kCentre);
+    const Ray press = ray_at(cam, kCentre + 0.5f * l * unit(2));
+    const std::optional<ed::GizmoDrag> drag =
+        ed::GizmoDrag::begin(GizmoHandle{Kind::scale, 2}, start_pose(), press.origin, press.direction);
+    ASSERT_TRUE(drag.has_value());
+    ed::Snap snap;
+    snap.on = true;
+    snap.scale = 0.1f;
+    const Ray a = ray_at(cam, kCentre + 0.685f * l * unit(2));  // x1.37
+    EXPECT_NEAR(drag->update(a.origin, a.direction, snap).scale, 1.4f, 1e-4f);
+    const Ray b = ray_at(cam, kCentre + 0.01f * l * unit(2));  // almost nothing
+    EXPECT_NEAR(drag->update(b.origin, b.direction, snap).scale, 0.1f, 1e-4f) << "the smallest step, not 0";
+}
+
+TEST(EditorGizmo, APressAtTheCentreCannotHoldAScaleHandle) {
+    const spade::render::Camera cam = camera();
+    const Ray press = ray_at(cam, kCentre);
+    EXPECT_FALSE(ed::GizmoDrag::begin(GizmoHandle{Kind::scale, 0}, start_pose(), press.origin, press.direction).has_value())
+        << "a ratio to a point at the centre is not a ratio";
+}
+
+TEST(EditorGizmo, TheScaleToolDrawsThreeArmsWithBoxesAndMarksTheHotOne) {
+    const spade::render::Camera cam = camera();
+    const std::vector<ed::GizmoLine> lines = ed::gizmo_lines(GizmoTool::scale, cam, kW, kH, kCentre, GizmoHandle{Kind::scale, 2});
+    std::size_t per_axis[3] = {0, 0, 0};
+    for (const ed::GizmoLine& line : lines) {
+        ASSERT_GE(line.axis, 0);
+        ASSERT_LT(line.axis, 3);
+        ++per_axis[line.axis];
+        EXPECT_EQ(line.hot, line.axis == 2) << "only the hot arm is lit";
+    }
+    for (int a = 0; a < 3; ++a) EXPECT_EQ(per_axis[a], 5u) << "an arm and the four sides of its box, axis " << a;
+}
+
 TEST(EditorGizmo, ARingDragTurnsAboutItsAxisAndSnapsTheTurn) {
     const spade::render::Camera cam = camera();
     const float l = ed::gizmo_size(cam, kCentre);
