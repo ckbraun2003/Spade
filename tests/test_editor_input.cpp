@@ -219,6 +219,10 @@ TEST(EditorInput, TheLiveTourLoadsTheDefaultKeymapOnlyAndNeverShowsABox) {
     EXPECT_EQ(text.find("user_data_dir"), std::string::npos);
     EXPECT_EQ(text.find("show_error"), std::string::npos) << "no modal box in a tour";
     EXPECT_EQ(text.find("tell("), std::string::npos);
+    // The step names the keys it injects against the table, and uses the keymap's own rate (not a literal) behind a precondition on the start.
+    EXPECT_NE(text.find("kKeyTable"), std::string::npos);
+    EXPECT_NE(text.find("\"throttle-start\""), std::string::npos);
+    EXPECT_NE(text.find("kThrottleRatePerSecond"), std::string::npos);
 }
 
 // The window polls exactly the keys a keymap file can name: A-Z, 0-9, F1-F12 and the 14 named keys, each once.

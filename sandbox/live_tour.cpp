@@ -46,6 +46,7 @@
 #include "pilot_keys.hpp"
 #include "end_goal_checks.hpp"
 #include "gl_target_sink.hpp"
+#include "key_table.hpp"  // the names the window polls by: the keys step names three of them
 #include "png_reader.hpp"
 #include "png_writer.hpp"
 #include "scene/library.hpp"
@@ -919,9 +920,17 @@ void editor_tour(Tour& t, const fs::path& assets) {
 
     // THE KEYS (BLD-312, BLD-310, BLD-406), through the real path: the window's key names resolved by the keymap. Tab switches the mode and
     // the toolbar's button says so; Play enters Scene and Stop gives back the mode and the camera; the throttle key raises the level at the
-    // keymap's 0.6 a second of SIMULATED time and a paused run holds it; Delete removes the selection in World.
+    // keymap's 0.6 a second of SIMULATED time and a paused run holds it; Delete removes the selection in World. The step proves the keymap,
+    // the mode and the pilot path from the keyboard frame down: the keys are INJECTED into the frame by name, so the OS-to-frame poll
+    // (gl_target_sink.cpp, the key table's GLFW codes) and the rule that a panel with the keyboard takes it are not run live here.
     t.step("editor", "keys", [&] {
         if (!open()) return;
+        // The names it injects are the table's: a rename there fails this step, not only the unit tests.
+        for (const char* name : {"Tab", "W", "Delete"}) {
+            const bool named = std::any_of(keys::kKeyTable.begin(), keys::kKeyTable.end(),
+                                           [name](const keys::KeyCode& k) { return k.name == std::string_view(name); });
+            if (!s.check(named, "key-named", std::string(name) + (named ? " is in the key table" : " is not in the key table"))) return;
+        }
         const keys::EditorInput* input = session->input();
         if (!s.check(input != nullptr, "follows-keymap", "the editor started with the default keymap")) return;
         const auto frame_of = [](std::initializer_list<const char*> names, bool edge) {
@@ -983,6 +992,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
                      "run " + std::string(w().run() != nullptr ? "going" : "absent") + ", " + mode_text() + ", the button reads '" +
                          button() + "'")) {
             command(editor::Command::stop);
+            command(editor::Command::undo);  // the drone placed for this step goes, as the piloted branch below does
             return;
         }
         const editor::PilotPanel& pilot = w().panels().pilot;
@@ -992,17 +1002,24 @@ void editor_tour(Tour& t, const fs::path& assets) {
             return;
         }
 
-        // The throttle key, held in Scene: the level rises at 0.6 a second of simulated time (the keymap's one rate), measured by the run's
-        // ticks, not the wall clock.
-        const double t0 = sim_s();
+        // The throttle key, held in Scene: the level rises at the keymap's rate (0.6 a second) of simulated time, measured by the run's
+        // ticks, not the wall clock. throttle_step clamps at 1, so the level must start low enough that the hold cannot reach it.
+        constexpr double kHoldS = 0.8;
+        const double rate = static_cast<double>(editing::keymap::kThrottleRatePerSecond);
         const float level0 = pilot.controls.throttle;
-        for (int i = 0; i < 4000 && sim_s() - t0 < 0.8; ++i) hold("W", 1);
+        if (!s.check(static_cast<double>(level0) + rate * kHoldS < 1.0, "throttle-start",
+                     std::format("the level starts at {:.3f}; {:.1f} s at {:.1f} a second stays below 1", level0, kHoldS, rate))) {
+            command(editor::Command::stop);
+            command(editor::Command::undo);
+            return;
+        }
+        const double t0 = sim_s();
+        for (int i = 0; i < 4000 && sim_s() - t0 < kHoldS; ++i) hold("W", 1);
         const double simulated = sim_s() - t0;
         const float rose = pilot.controls.throttle - level0;
-        s.check(simulated >= 0.8 && std::abs(static_cast<double>(rose) - 0.6 * simulated) < 0.01, "throttle-rate",
-                std::format("the level rose {:.3f} in {:.3f} simulated s = {:.3f} a second (the keymap's rate is {:.1f})", rose, simulated,
-                            simulated > 0.0 ? static_cast<double>(rose) / simulated : 0.0,
-                            static_cast<double>(editing::keymap::kThrottleRatePerSecond)));
+        s.check(simulated >= kHoldS && std::abs(static_cast<double>(rose) - rate * simulated) < 0.01, "throttle-rate",
+                std::format("from {:.3f} the level rose {:.3f} in {:.3f} simulated s = {:.3f} a second (the keymap's rate is {:.1f})", level0,
+                            rose, simulated, simulated > 0.0 ? static_cast<double>(rose) / simulated : 0.0, rate));
 
         // Paused, the same key changes nothing at all.
         command(editor::Command::pause);
@@ -1027,7 +1044,10 @@ void editor_tour(Tour& t, const fs::path& assets) {
         click_towards(glm::vec3(at.x + 1.0f, 0.0f, at.z));
         w().panels().armed.reset();
         const std::size_t assets = scene_now().assets.size();
-        if (!s.check(assets == assets_before + 1u, "box-placed", w().panels().status)) return;
+        if (!s.check(assets == assets_before + 1u, "box-placed", w().panels().status)) {
+            command(editor::Command::undo);  // the drone placed for this step goes
+            return;
+        }
         w().panels().selection = editor::Selection{editor::Selection::Kind::object, scene_now().assets.back().name};
         press("Delete");
         s.check(scene_now().assets.size() == assets - 1u, "delete-key",
