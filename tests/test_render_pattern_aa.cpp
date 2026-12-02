@@ -209,7 +209,7 @@ struct Metrics {
 // (set by Test/Docs); the RED was the old renderer failing them on the mesh (and, for the analytic ground, drawing no pattern at all).
 namespace {
 
-void expect_gating_views_close_and_steady(Surface surface) {
+void expect_gating_views_close_and_steady(Surface surface, PatternKind kind) {
     struct Limit {
         double mae, off16_pct, shimmer;
     };
@@ -221,28 +221,33 @@ void expect_gating_views_close_and_steady(Surface surface) {
 #if !defined(NDEBUG)
     size_t combination = 0;
 #endif
-    for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass, PatternKind::carbon}) {
-        {
-            for (const View& v : kGateViews) {
+    for (const View& v : kGateViews) {
 #if !defined(NDEBUG)
-                // debug runs under ctest's 60 s: every sixth (kind, view) combination of the surface (the release run takes them all), which still spans the kinds and the views
-                if (combination++ % 6 != 0) continue;
+        // debug runs under ctest's 60 s: every third view of the kind (the release run takes them all), which still spans the heights and the pitches
+        if (combination++ % 3 != 0) continue;
 #endif
-                const Metrics m = measure(surface, kind, v, 4u);
-                const std::string name = std::string(name_of(surface)) + " " + name_of(kind) + ", " + std::to_string(v.height_m) + " m, " + std::to_string(v.pitch_deg) + " deg";
-                EXPECT_LE(m.mae, kLimit.mae) << name << ": PA1 mean error in levels";
-                EXPECT_LE(m.off16_pct, kLimit.off16_pct) << name << ": PA1 share off by 16 or more, in percent";
-                EXPECT_LE(m.shimmer, (kind == PatternKind::checker || kind == PatternKind::carbon) ? kLimit.shimmer : kNoiseShimmer) << name << ": PA2 shimmer in levels at 0.25 px";
-            }
-        }
+        const Metrics m = measure(surface, kind, v, 4u);
+        const std::string name = std::string(name_of(surface)) + " " + name_of(kind) + ", " + std::to_string(v.height_m) + " m, " + std::to_string(v.pitch_deg) + " deg";
+        EXPECT_LE(m.mae, kLimit.mae) << name << ": PA1 mean error in levels";
+        EXPECT_LE(m.off16_pct, kLimit.off16_pct) << name << ": PA1 share off by 16 or more, in percent";
+        EXPECT_LE(m.shimmer, (kind == PatternKind::checker || kind == PatternKind::carbon) ? kLimit.shimmer : kNoiseShimmer) << name << ": PA2 shimmer in levels at 0.25 px";
     }
 }
 
 }  // namespace
 
-// Two tests, one a surface, so each fits ctest's 60 s limit on a loaded box (a release run of both takes about 40 s alone).
-TEST(RenderPatternAa, PA1PA2TheMeshGatingViewsAreCloseToTheSupersampleAndSteadyUnderASubpixelYaw) { expect_gating_views_close_and_steady(Surface::mesh); }
-TEST(RenderPatternAa, PA1PA2TheAnalyticGroundGatingViewsAreCloseToTheSupersampleAndSteadyUnderASubpixelYaw) { expect_gating_views_close_and_steady(Surface::analytic_ground); }
+// One test per (surface, kind): eight short tests, each far under ctest's 60 s limit even on a loaded box (the two-surface version took 16 and 21 s alone and timed out at 63 s under load once a fourth kind joined).
+#define SPADE_PA_TEST(SurfaceName, SurfaceValue, KindName, KindValue)                                                                                                                                    \
+    TEST(RenderPatternAa, PA1PA2The##SurfaceName##KindName##GatingViewsAreCloseToTheSupersampleAndSteadyUnderASubpixelYaw) { expect_gating_views_close_and_steady(SurfaceValue, KindValue); }
+SPADE_PA_TEST(Mesh, Surface::mesh, Checker, PatternKind::checker)
+SPADE_PA_TEST(Mesh, Surface::mesh, Asphalt, PatternKind::asphalt)
+SPADE_PA_TEST(Mesh, Surface::mesh, Grass, PatternKind::grass)
+SPADE_PA_TEST(Mesh, Surface::mesh, Carbon, PatternKind::carbon)
+SPADE_PA_TEST(Ground, Surface::analytic_ground, Checker, PatternKind::checker)
+SPADE_PA_TEST(Ground, Surface::analytic_ground, Asphalt, PatternKind::asphalt)
+SPADE_PA_TEST(Ground, Surface::analytic_ground, Grass, PatternKind::grass)
+SPADE_PA_TEST(Ground, Surface::analytic_ground, Carbon, PatternKind::carbon)
+#undef SPADE_PA_TEST
 
 // A MEASUREMENT: SPADE_PATTERN_AA=1 prints every view for every kind and surface (SPADE_PATTERN_SS the reference's factor, default 4; SPADE_PATTERN_STILLS=<folder> writes the frames). It asserts nothing.
 TEST(RenderPatternAa, MeasureThePatternsAliasingAtStills) {
