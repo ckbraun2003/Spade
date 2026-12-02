@@ -782,6 +782,7 @@ if(SPADE_BUILD_SANDBOX)
         test_pilot_keys.cpp
         test_editor_keys.cpp
         test_editor_input.cpp
+        test_consumer_script.cpp
         test_editor_import.cpp
         # Placing a drone with mesh parts (L7b0): its sidecars staged, carried by Save.
         test_editor_place_meshes.cpp
