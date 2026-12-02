@@ -27,7 +27,6 @@
 #include "editor_airflow.hpp"
 #include "editor_panels.hpp"
 #include "editor_shown_file.hpp"
-#include "pilot_keys.hpp"  // kPilotKeysHelp
 #include "ui_theme.hpp"
 
 namespace spade::sandbox {
@@ -207,6 +206,14 @@ void toolbar(ed::EditorPanels& p) {
     if (ImGui::RadioButton("Rotate", p.tool == ed::GizmoTool::rotate)) p.tool = ed::GizmoTool::rotate;
     ImGui::SameLine();
     ImGui::Checkbox("Snap", &p.snap);
+    ImGui::SameLine();
+    // The input mode (BLD-401/406): the button names the mode the keys are in and switches it; the key is the keymap's.
+    if (ImGui::Button(("Mode: " + p.input_mode).c_str())) p.mode_toggle = true;
+    if (ImGui::BeginItemTooltip()) {
+        ImGui::TextUnformatted(p.mode_key.empty() ? "Switches between World (build) and Scene (fly)"
+                                                  : ("Switches between World (build) and Scene (fly): " + p.mode_key).c_str());
+        ImGui::EndTooltip();
+    }
     ImGui::SameLine(0.0f, 4.0f * ui::kBase);
     // The view's mode (N19): every base, a kind this view can't draw shown
     // disabled with supports()' reason beside it, never drawn blank.
@@ -896,7 +903,7 @@ void pilot_section(ed::EditorPanels& p) {
     ImGui::SameLine();
     if (ImGui::Button("Level")) p.commands.push_back(ed::Command::level);
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("%s", flight::kPilotKeysHelp);
+    ImGui::TextDisabled("%s", p.pilot_help.c_str());
     ImGui::PopTextWrapPos();
     ui::gap();
 }

@@ -1,16 +1,18 @@
 // N17's pilot keys (the lead's Q1): what each key does to the pilot's
-// analysis::Controls, display-free. The window reads the keys into FrameInput
-// (orbit_camera.hpp) only when ImGui doesn't have the keyboard, and the
-// workspace applies them only while Run flies a drone.
+// analysis::Controls, display-free. WHICH key does which is the keymap's
+// (editor_keys.hpp turns the scene actions into a PilotKeys; the shipped layout is
+// Space, W/S, the arrows, A/D and R); the window reads the keyboard only when ImGui
+// doesn't have it, and the workspace applies the keys only while Run flies a drone.
 //
-//   Space        arm / disarm (an edge); disarming drops the throttle, so the
+//   arm          arm / disarm (an edge); disarming drops the throttle, so the
 //                drone re-arms at idle, never at its old throttle
-//   PgUp / PgDn  throttle up / down, 50% a second, within [0, 1]
-//   arrows       tilt: Up nose down, Down nose up, Right the right side down,
-//                Left the left (the drone box's keys), toward 30 degrees at
-//                60 degrees a second, back to level when released
-//   Z / X        heading left / right, 90 degrees a second, wrapping
-//   R            level pitch and roll (an edge); the heading stays
+//   throttle     up / down by editing::keymap::throttle_step, within [0, 1], on
+//                SIMULATED time (0.6 a second at full axis; none while paused)
+//   pitch, roll  tilt: pitch -1 nose down, +1 nose up, roll +1 the right side
+//                down, toward 30 degrees at 60 degrees a second, back to level
+//                when released
+//   yaw          heading, 90 degrees a second, wrapping (+1 is left)
+//   level        level pitch and roll (an edge); the heading stays
 #pragma once
 
 #include <algorithm>
@@ -34,10 +36,6 @@ struct PilotKeys {
 inline constexpr float kTiltDegPerSecond = 60.0f;
 inline constexpr float kTiltMaxDeg = 30.0f;
 inline constexpr float kYawDegPerSecond = 90.0f;
-
-// The Pilot section shows it, so nobody has to remember the keys (the lead).
-inline constexpr const char* kPilotKeysHelp =
-    "Space arm/disarm, PgUp/PgDn throttle, arrows pitch and roll, Z/X turn, R level";
 
 namespace detail {
 
