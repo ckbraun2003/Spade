@@ -869,6 +869,7 @@ TEST(RenderPbrRaster, MB8AShadowRemovesTheSunsDiffuseAndSpecularAndKeepsTheAmbie
                 const int ws = static_cast<int>(std::lround(want_shadow[c])), wl = static_cast<int>(std::lround(want_lit[c]));
                 if (!differs) {
                     EXPECT_EQ(got_lit, got_sh) << "outside the shadow the frames are the same, pixel " << x << "," << y;
+                    EXPECT_LE(std::abs(got_sh - wl), 1) << "outside the shadow the pixel " << x << "," << y << " channel " << c << " is the model's whole shading, within 1 level";
                 } else {
                     EXPECT_GE(got_sh, std::min(ws, wl) - 1) << "pixel " << x << "," << y << " channel " << c << ": a shadow only darkens, never below the shadow's floor";
                     EXPECT_LE(got_sh, std::max(ws, wl) + 1) << "pixel " << x << "," << y << " channel " << c;

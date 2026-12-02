@@ -369,20 +369,25 @@ TEST(RenderPbrLite, PB10EachLobesDirectionalAlbedoIsBelowOneAndADielectricsTotal
 TEST(RenderPbrLite, PB11TheModelWrittenAgainInDoubleFromTheHeadersTableAgreesWithinOneTenThousandth) {
     std::mt19937 rng(31337u);
     std::uniform_real_distribution<float> u(0.0f, 1.0f);
-    const glm::vec3 n(0.0f, 1.0f, 0.0f);
     int lit = 0;
     for (int i = 0; i < 500; ++i) {
         Lighting lighting;
         const float nl = 0.03f + 0.97f * u(rng), nv = 0.03f + 0.97f * u(rng);
         const glm::dvec3 ld = on_hemisphere(nl, 6.2831853 * u(rng)), vd = on_hemisphere(nv, 6.2831853 * u(rng));
-        lighting.sun_direction = glm::vec3(ld);
+        // a random frame per configuration: the normal, the light and the eye are all turned by one random rotation, so the sky reflection (a function of the world direction of the mirror ray) is compared with the
+        // independent model at tilted normals and mirror directions of every elevation, not only at an up-facing surface
+        const glm::vec3 axis = glm::normalize(glm::vec3(u(rng) - 0.5f, u(rng) - 0.5f, u(rng) - 0.5f) + glm::vec3(0.01f));
+        const glm::quat q = glm::angleAxis(6.2831853f * u(rng), axis);
+        const glm::vec3 n = glm::normalize(q * glm::vec3(0.0f, 1.0f, 0.0f));
+        const glm::vec3 vr = glm::normalize(q * glm::vec3(vd));
+        lighting.sun_direction = glm::normalize(q * glm::vec3(ld));
         lighting.sun_intensity = 0.4f + u(rng);
         lighting.sun_color = glm::vec3(0.8f + 0.2f * u(rng), 0.8f + 0.2f * u(rng), 0.7f + 0.3f * u(rng));
         const glm::vec3 base(u(rng), u(rng), u(rng));
         const PbrParams params{u(rng), 0.04f + 0.96f * u(rng)};
-        const PbrShaded got = spade::render::shade_pixel_pbr(base, params, lighting, n, glm::vec3(vd));
+        const PbrShaded got = spade::render::shade_pixel_pbr(base, params, lighting, n, vr);
         // the double model
-        const glm::dvec3 L = glm::dvec3(lighting.sun_direction), V = glm::dvec3(glm::vec3(vd)), N = glm::dvec3(n);
+        const glm::dvec3 L = glm::dvec3(lighting.sun_direction), V = glm::dvec3(vr), N = glm::dvec3(n);
         const double ndl = std::max(glm::dot(N, L), 0.0), ndv = std::min(std::max(glm::dot(N, V), 0.0), 1.0);
         const glm::dvec3 sun_color = glm::dvec3(lighting.sun_color) * static_cast<double>(lighting.sun_intensity);
         const glm::dvec3 f0 = glm::dvec3(base) * static_cast<double>(params.metallic) + glm::dvec3(0.04) * (1.0 - static_cast<double>(params.metallic));
@@ -414,8 +419,8 @@ TEST(RenderPbrLite, PB11TheModelWrittenAgainInDoubleFromTheHeadersTableAgreesWit
 
 // PB13 -- MB5, the lobe peaks at the mirror. A white metal (F = 1 everywhere, so only D and V shape the lobe), the light at 20, 45 and 70 degrees from the normal in a plane with the normal, the eye swept through
 // that plane in steps of 1 degree from -89 to 89: the argmax of the sun's specular is the mirror eye (the eye at minus the light's angle) within one step, at roughness 0.04 and 0.2. MEASURED beyond that (the
-// height-correlated Smith visibility pulls a broad lobe toward grazing): at roughness 0.5 the mirror's lobe is at least 75% of the sweep's maximum for the lights at 20 and 45 degrees and 65% at 70 degrees (the argmax
-// there is the -89 degree end); at roughness 1, D is flat (1/pi) and the lobe is F / (4 N.V), so its argmax is the grazing end of the sweep (|argmax| >= 85) for every light. Those last two are pinned as what
+// height-correlated Smith visibility pulls a broad lobe toward grazing): at roughness 0.5 the mirror's lobe is at least 75% of the sweep's maximum for the lights at 20 and 45 degrees and, measured, 0.650 of it at 70
+// degrees (9.640 against 14.837, the argmax there the -89 degree end), pinned as at least 0.64; at roughness 1, D is flat (1/pi) and the lobe is F / (4 N.V), so its argmax is the grazing end of the sweep (|argmax| >= 85) for every light. Those last two are pinned as what
 // the model does, and reported to the lead as a property of the ruled visibility term, not hidden.
 TEST(RenderPbrLite, PB13TheLobePeaksAtTheMirrorEye) {
     using spade::render::PbrParams;
@@ -439,7 +444,7 @@ TEST(RenderPbrLite, PB13TheLobePeaksAtTheMirrorEye) {
             if (roughness <= 0.2f) {
                 EXPECT_LE(std::abs(best_deg + static_cast<int>(light_deg)), 1) << "roughness " << roughness << " light " << light_deg << ": the lobe's argmax is at " << best_deg << " degrees, the mirror is at " << -light_deg;
             } else if (roughness == 0.5f) {
-                EXPECT_GE(at_mirror, (light_deg < 60.0f ? 0.75 : 0.6) * best) << "light " << light_deg << ": the mirror lobe " << at_mirror << " against the sweep's maximum " << best << " (argmax " << best_deg << ")";
+                EXPECT_GE(at_mirror, (light_deg < 60.0f ? 0.75 : 0.64) * best) << "light " << light_deg << ": the mirror lobe " << at_mirror << " against the sweep's maximum " << best << " (argmax " << best_deg << ")";
             } else {
                 EXPECT_GE(std::abs(best_deg), 85) << "roughness 1, light " << light_deg << ": the flat lobe's argmax " << best_deg << " is the grazing end";
             }
