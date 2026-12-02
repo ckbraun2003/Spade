@@ -39,12 +39,14 @@
 #include "render/raster_cpu.hpp"
 #include "render_parts/render_parts.hpp"
 #include "app_about.hpp"
+#include "app_paths.hpp"  // the default keymap beside the program
 #include "bodies_session.hpp"
 #include "editor_drawn_texts.hpp"
 #include "editor_session.hpp"
 #include "pilot_keys.hpp"
 #include "end_goal_checks.hpp"
 #include "gl_target_sink.hpp"
+#include "key_table.hpp"  // the names the window polls by: the keys step names three of them
 #include "png_reader.hpp"
 #include "png_writer.hpp"
 #include "scene/library.hpp"
@@ -728,6 +730,15 @@ void editor_tour(Tour& t, const fs::path& assets) {
         if (!s.check(made.has_value(), "composes", made ? "hover" : made.error().context)) return;
         session = std::move(*made);
         session->attach(t.sink());
+        // THE KEYS FOLLOW THE KEYMAP as the real editor starts (BLD-312): the DEFAULT beside the program, never the developer's own file, so a
+        // tour is the same on every machine. A missing default is this failed check naming the file: the run goes red and exits non-zero. The
+        // tour never opens a message box (only the interactive editor's own start-up does), because nobody is there to press OK.
+        Result<keys::Loaded> keymap = keys::load_keymap_files(app::default_keymap_file(app::executable_dir()), {});
+        if (!s.check(keymap.has_value(), "keymap",
+                     keymap ? std::string("default.keymap.json, beside the program") : keymap.error().context)) {
+            return;
+        }
+        session->set_keymap(std::move(*keymap));
         drone = scene_now().vehicles.at(0).name;
         then(60);
         s.check(session->gpu_active(), "gpu-path", session->gpu_active() ? "GPU (OpenGL)" : "CPU raster");
@@ -905,6 +916,150 @@ void editor_tour(Tour& t, const fs::path& assets) {
         t.snapshot("editor_running");
         then(20);
         command(editor::Command::stop);
+    });
+
+    // THE KEYS (BLD-312, BLD-310, BLD-406), through the real path: the window's key names resolved by the keymap. Tab switches the mode and
+    // the toolbar's button says so; Play enters Scene and Stop gives back the mode and the camera; the throttle key raises the level at the
+    // keymap's 0.6 a second of SIMULATED time and a paused run holds it; Delete removes the selection in World. The step proves the keymap,
+    // the mode and the pilot path from the keyboard frame down: the keys are INJECTED into the frame by name, so the OS-to-frame poll
+    // (gl_target_sink.cpp, the key table's GLFW codes) and the rule that a panel with the keyboard takes it are not run live here.
+    t.step("editor", "keys", [&] {
+        if (!open()) return;
+        // The names it injects are the table's: a rename there fails this step, not only the unit tests.
+        for (const char* name : {"Tab", "W", "Delete"}) {
+            const bool named = std::any_of(keys::kKeyTable.begin(), keys::kKeyTable.end(),
+                                           [name](const keys::KeyCode& k) { return k.name == std::string_view(name); });
+            if (!s.check(named, "key-named", std::string(name) + (named ? " is in the key table" : " is not in the key table"))) return;
+        }
+        const keys::EditorInput* input = session->input();
+        if (!s.check(input != nullptr, "follows-keymap", "the editor started with the default keymap")) return;
+        const auto frame_of = [](std::initializer_list<const char*> names, bool edge) {
+            FrameInput in;
+            for (const char* n : names) {
+                in.keyboard.down.emplace_back(n);
+                if (edge) in.keyboard.pressed.emplace_back(n);
+            }
+            return in;
+        };
+        // A key pressed this frame (the edge and the level), then a few frames with nothing held.
+        const auto press = [&](const char* name) {
+            const FrameInput in = frame_of({name}, true);
+            t.pump(1, [in](int) { return in; }, draw);
+            then(3);
+        };
+        // A key held for `n` frames.
+        const auto hold = [&](const char* name, int n) {
+            const FrameInput in = frame_of({name}, false);
+            t.pump(n, [in](int) { return in; }, draw);
+        };
+        const auto mode_text = [&] { return std::string(keys::mode_name(input->mode())); };
+        const auto button = [&] { return w().panels().drawn.mode_button; };
+        const auto sim_s = [&] {
+            const editor::EditorRun* run = w().run();
+            return run != nullptr ? static_cast<double>(run->tick()) * static_cast<double>(kBuiltinStepNs) * 1e-9 : 0.0;
+        };
+        then(3);
+        s.check(input->mode() == keys::InputMode::world && button() == "Mode: World", "starts-in-world",
+                mode_text() + ", the button reads '" + button() + "'");
+
+        // A drone with a propulsion chain to fly, placed as editor.fly places one (the scene's own has none); taken back at the end.
+        const glm::vec3 at = scene_now().vehicles.at(0).start.pos;
+        const std::size_t vehicles_before = scene_now().vehicles.size();
+        arm("Phantom 3-class quad");
+        click_towards(glm::vec3(at.x, 0.0f, at.z + 1.5f));
+        w().panels().armed.reset();
+        if (!s.check(scene_now().vehicles.size() == vehicles_before + 1, "placed", w().panels().status)) return;
+        const std::string quad = scene_now().vehicles.back().name;
+
+        press("Tab");
+        s.check(input->mode() == keys::InputMode::scene && button() == "Mode: Scene", "tab-to-scene",
+                mode_text() + ", the button reads '" + button() + "'");
+        press("Tab");
+        s.check(input->mode() == keys::InputMode::world && button() == "Mode: World", "tab-back",
+                mode_text() + ", the button reads '" + button() + "'");
+
+        // Play is Scene mode; Stop returns the mode and the camera pose from before it.
+        OrbitCamera& camera = session->camera();
+        camera.yaw = 0.35f;
+        camera.pitch = 0.4f;
+        camera.distance = 7.0f;
+        camera.target = glm::vec3(0.5f, 0.2f, -0.3f);
+        const OrbitCamera before = camera;
+        w().panels().selection = editor::Selection{editor::Selection::Kind::object, quad};
+        command(editor::Command::run);
+        then(10);
+        if (!s.check(w().run() != nullptr && input->mode() == keys::InputMode::scene && button() == "Mode: Scene", "play-enters-scene",
+                     "run " + std::string(w().run() != nullptr ? "going" : "absent") + ", " + mode_text() + ", the button reads '" +
+                         button() + "'")) {
+            command(editor::Command::stop);
+            command(editor::Command::undo);  // the drone placed for this step goes, as the piloted branch below does
+            return;
+        }
+        const editor::PilotPanel& pilot = w().panels().pilot;
+        if (!s.check(pilot.vehicle == quad, "piloted", pilot.vehicle.empty() ? pilot.why_not : "flying " + pilot.vehicle)) {
+            command(editor::Command::stop);
+            command(editor::Command::undo);
+            return;
+        }
+
+        // The throttle key, held in Scene: the level rises at the keymap's rate (0.6 a second) of simulated time, measured by the run's
+        // ticks, not the wall clock. throttle_step clamps at 1, so the level must start low enough that the hold cannot reach it.
+        constexpr double kHoldS = 0.8;
+        const double rate = static_cast<double>(editing::keymap::kThrottleRatePerSecond);
+        const float level0 = pilot.controls.throttle;
+        if (!s.check(static_cast<double>(level0) + rate * kHoldS < 1.0, "throttle-start",
+                     std::format("the level starts at {:.3f}; {:.1f} s at {:.1f} a second stays below 1", level0, kHoldS, rate))) {
+            command(editor::Command::stop);
+            command(editor::Command::undo);
+            return;
+        }
+        const double t0 = sim_s();
+        for (int i = 0; i < 4000 && sim_s() - t0 < kHoldS; ++i) hold("W", 1);
+        const double simulated = sim_s() - t0;
+        const float rose = pilot.controls.throttle - level0;
+        s.check(simulated >= kHoldS && std::abs(static_cast<double>(rose) - rate * simulated) < 0.01, "throttle-rate",
+                std::format("from {:.3f} the level rose {:.3f} in {:.3f} simulated s = {:.3f} a second (the keymap's rate is {:.1f})", level0,
+                            rose, simulated, simulated > 0.0 ? static_cast<double>(rose) / simulated : 0.0, rate));
+
+        // Paused, the same key changes nothing at all.
+        command(editor::Command::pause);
+        const float held_level = pilot.controls.throttle;
+        hold("W", 30);
+        s.check(pilot.controls.throttle == held_level, "paused-holds",
+                std::format("the level stayed {:.3f} through 30 frames of the key", held_level));
+        command(editor::Command::resume);
+
+        // Stop: the mode and the camera pose from before Play, whatever Play and the flying did.
+        camera.yaw = -1.1f;
+        camera.distance = 3.0f;
+        command(editor::Command::stop);
+        then(3);
+        s.check(input->mode() == keys::InputMode::world && camera.yaw == before.yaw && camera.pitch == before.pitch &&
+                    camera.distance == before.distance && camera.target == before.target,
+                "stop-restores", mode_text() + ", camera yaw " + std::to_string(camera.yaw) + " distance " + std::to_string(camera.distance));
+
+        // Delete, in World, on a selection: a box is placed (a short run has not run editor.place), Delete removes it, and Undo brings it back.
+        const std::size_t assets_before = scene_now().assets.size();
+        arm("Box");
+        click_towards(glm::vec3(at.x + 1.0f, 0.0f, at.z));
+        w().panels().armed.reset();
+        const std::size_t assets = scene_now().assets.size();
+        if (!s.check(assets == assets_before + 1u, "box-placed", w().panels().status)) {
+            command(editor::Command::undo);  // the drone placed for this step goes
+            return;
+        }
+        w().panels().selection = editor::Selection{editor::Selection::Kind::object, scene_now().assets.back().name};
+        press("Delete");
+        s.check(scene_now().assets.size() == assets - 1u, "delete-key",
+                std::to_string(assets) + " assets, " + std::to_string(scene_now().assets.size()) + " after Delete");
+        command(editor::Command::undo);
+        s.check(scene_now().assets.size() == assets, "delete-undone", std::to_string(scene_now().assets.size()) + " assets after Undo");
+        // And the box and the drone placed for this step go.
+        command(editor::Command::undo);
+        s.check(scene_now().assets.size() == assets_before, "box-removed", std::to_string(scene_now().assets.size()) + " assets");
+        command(editor::Command::undo);
+        s.check(scene_now().vehicles.size() == vehicles_before, "drone-removed", std::to_string(scene_now().vehicles.size()) + " vehicles");
+        w().panels().selection = editor::Selection{};
     });
 
     // A world edit, saved: the world first, then the scene re-pinned to it.
