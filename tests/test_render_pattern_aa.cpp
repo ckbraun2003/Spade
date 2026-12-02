@@ -216,6 +216,10 @@ void expect_gating_views_close_and_steady(Surface surface, PatternKind kind) {
     // SET by Test/Docs (2026-12-01) from the fixed renderer's measurement (exact box filter on the pixel's footprint, slice A), worst gating view: mean error 9.65 (grass, 30 m / 70 deg), share off by 16 21.4%
     // (checker, 10 m / 35 deg), shimmer 6.8 (checker, 30 m / 35 deg); the shared ceiling is those plus 13-19%. Today's renderer measured 61, 87% and 26 (checker 0.25 m, mesh).
     constexpr Limit kLimit{11.0, 25.0, 8.0};
+    // SET by Test/Docs (2026-12-02) for the carbon weave (slice D), its own limits so a carbon regression cannot hide under the checker's looser ceiling, from the exact-filtered renderer's measurement (release, 320x180, 4x4
+    // reference, kGateViews, colours (0.15,0.15,0.17) and (0.85,0.85,0.80), scale_m 0.25, mesh and analytic ground within 0.003), worst gating view: mean error 8.66 (30 m / 35 deg), share off by 16 or more 18.62% (10 m /
+    // 35 deg), shimmer 6.11 (30 m / 35 deg); the ceiling is those plus 13-16%.
+    constexpr Limit kCarbonLimit{10.0, 21.5, 7.0};
     // The noise kinds hold still far better than the checker's edges (worst shimmer asphalt 2.3, grass 2.1): their own ceiling, so a regression from 2 to 7 levels cannot hide under the checker's 8.
     constexpr double kNoiseShimmer = 3.0;
 #if !defined(NDEBUG)
@@ -228,9 +232,11 @@ void expect_gating_views_close_and_steady(Surface surface, PatternKind kind) {
 #endif
         const Metrics m = measure(surface, kind, v, 4u);
         const std::string name = std::string(name_of(surface)) + " " + name_of(kind) + ", " + std::to_string(v.height_m) + " m, " + std::to_string(v.pitch_deg) + " deg";
-        EXPECT_LE(m.mae, kLimit.mae) << name << ": PA1 mean error in levels";
-        EXPECT_LE(m.off16_pct, kLimit.off16_pct) << name << ": PA1 share off by 16 or more, in percent";
-        EXPECT_LE(m.shimmer, (kind == PatternKind::checker || kind == PatternKind::carbon) ? kLimit.shimmer : kNoiseShimmer) << name << ": PA2 shimmer in levels at 0.25 px";
+        const Limit& limit = kind == PatternKind::carbon ? kCarbonLimit : kLimit;
+        const double shimmer_limit = kind == PatternKind::checker ? kLimit.shimmer : (kind == PatternKind::carbon ? kCarbonLimit.shimmer : kNoiseShimmer);
+        EXPECT_LE(m.mae, limit.mae) << name << ": PA1 mean error in levels";
+        EXPECT_LE(m.off16_pct, limit.off16_pct) << name << ": PA1 share off by 16 or more, in percent";
+        EXPECT_LE(m.shimmer, shimmer_limit) << name << ": PA2 shimmer in levels at 0.25 px";
     }
 }
 
