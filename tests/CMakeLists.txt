@@ -1055,6 +1055,23 @@ set_tests_properties(SpadeVersion.IncludedFromAnotherProject PROPERTIES
     LABELS spade
     TIMEOUT 120)
 
+# engine/shaders/surface_pattern.slang, the Slang twin of render/surface_pattern.hpp, is a module with no entry point that no kernel imports,
+# so the kernel build never compiles it. slang_mirror_check.cmake compiles it with the pinned slangc (the file must compile) and compiles two
+# copies with one deliberate error each, one in the hash and one in the carbon branch (both must be refused, naming the error). Only where
+# vendor/ has fetched slangc. LABELS spade, as above.
+if(SPADE_SLANGC)
+    add_test(NAME SlangMirror.SurfacePatternCompilesAndACopyWithAnErrorIsRefused
+        COMMAND "${CMAKE_COMMAND}" "-DSLANGC=${SPADE_SLANGC}"
+                "-DSRC=${PROJECT_SOURCE_DIR}/engine/shaders/surface_pattern.slang"
+                "-DINC_SHARED=${PROJECT_SOURCE_DIR}/engine/shaders/shared"
+                "-DINC_SHADERS=${PROJECT_SOURCE_DIR}/engine/shaders"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/slang-mirror"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/slang_mirror_check.cmake")
+    set_tests_properties(SlangMirror.SurfacePatternCompilesAndACopyWithAnErrorIsRefused PROPERTIES
+        LABELS spade
+        TIMEOUT 120)
+endif()
+
 # The fetch tool's executable, as built (L85e part 2): it starts, prints its usage, and refuses a cache inside a git work tree (the
 # build directory of a clone is one), all without the network. The library's behaviour is tested with a fake network in
 # test_geo_cli.cpp; this is only that the program itself is linked and runs. spade_tests depends on it so a test build makes it.
