@@ -127,3 +127,37 @@ TEST(EditorSelectionBox, AnAssetBehindTheCameraDrawsNothing) {
     const glm::vec3 behind = cam.position - 4.0f * forward.direction;
     EXPECT_TRUE(ed::selection_box_lines(scene_with(behind), object("crate"), cam, kW, kH).empty());
 }
+
+// ONE PIXEL CONVENTION (pick_at's: continuous framebuffer pixels, the origin the top-left corner), held at the box. For each corner of a turned,
+// scaled box: the gizmo's project() and Rendering's project_to_view() put it on the same pixel; the box's edges (drawn through project_to_view)
+// end on that pixel; and the mouse ray through it (ray_from_screen) passes through the corner. A half-pixel offset in any one of the three
+// fails here.
+TEST(EditorSelectionBox, ABoxCornerIsOnePixelForTheGizmoTheRendererAndTheMouseRay) {
+    const glm::quat turn = glm::angleAxis(0.7f, glm::normalize(glm::vec3(0.2f, 1.0f, 0.3f)));
+    const spade::scene::SceneDesc s = scene_with(kAt, 1.5f, turn);
+    const std::optional<spade::render::ViewBox> box = ed::selection_view_box(s, object("crate"));
+    ASSERT_TRUE(box.has_value());
+    const spade::render::Camera cam = camera();
+    const std::vector<ed::GizmoLine> lines = ed::selection_box_lines(s, object("crate"), cam, kW, kH);
+    ASSERT_EQ(lines.size(), 12u);
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 sign((i & 1) != 0 ? 1.0f : -1.0f, (i & 2) != 0 ? 1.0f : -1.0f, (i & 4) != 0 ? 1.0f : -1.0f);
+        const glm::vec3 corner = box->centre + box->orientation * (sign * box->half);
+        const std::optional<glm::vec2> gizmo = ed::project(cam, corner, kW, kH);
+        const spade::Result<std::optional<glm::vec2>> renderer = spade::render::project_to_view(cam, corner, kW, kH);
+        ASSERT_TRUE(gizmo.has_value()) << "corner " << i;
+        ASSERT_TRUE(renderer.has_value() && renderer->has_value()) << "corner " << i;
+        EXPECT_NEAR(gizmo->x, (*renderer)->x, 0.02f) << "corner " << i;
+        EXPECT_NEAR(gizmo->y, (*renderer)->y, 0.02f) << "corner " << i;
+
+        const bool ended = std::any_of(lines.begin(), lines.end(), [&](const ed::GizmoLine& l) {
+            return glm::distance(l.a, *gizmo) < 0.05f || glm::distance(l.b, *gizmo) < 0.05f;
+        });
+        EXPECT_TRUE(ended) << "an edge of the box ends on the gizmo's pixel for corner " << i;
+
+        const spade::sandbox::Ray ray = spade::sandbox::ray_from_screen(cam, gizmo->x, gizmo->y, kW, kH);
+        const glm::vec3 d = corner - ray.origin;
+        const float along = glm::dot(d, ray.direction);
+        EXPECT_LT(glm::length(d - along * ray.direction), 2e-3f) << "the ray through the pixel passes through corner " << i;
+    }
+}
