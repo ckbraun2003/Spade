@@ -6408,7 +6408,11 @@ TEST_F(GpuGlRenderer, MC2ABadMaterialIsRefusedOnGlWithTheCpusWordsBeforeAnyPixel
         ASSERT_FALSE(cpu.has_value()) << "scene " << i << ": the CPU refuses it";
         const auto gl = renderer_->upload_scene(scenes[i]);
         ASSERT_FALSE(gl.has_value()) << "scene " << i << ": GL refuses it at upload";
-        EXPECT_NE(gl.error().context.find(cpu.error().context), std::string::npos)
+        // each renderer puts its own prefix before the validator's words ("render: " and "GlRenderer::upload_scene: "); the words themselves, from "materials[", are the one validator's
+        const size_t words_at = cpu.error().context.find("materials[");
+        ASSERT_NE(words_at, std::string::npos) << cpu.error().context;
+        const std::string words = cpu.error().context.substr(words_at);
+        EXPECT_NE(gl.error().context.find(words), std::string::npos)
             << "scene " << i << ": GL's words hold the CPU's. CPU: " << cpu.error().context << " GL: " << gl.error().context;
         for (const uint8_t b : bgrx) EXPECT_EQ(b, 0xABu) << "the CPU wrote no pixel";
     }
