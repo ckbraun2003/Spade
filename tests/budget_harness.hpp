@@ -23,12 +23,14 @@
 
 namespace spade::test_budget {
 
-// PROVISIONAL. The approved rule: k_cpu is at least the largest repeat spread measured. Measured so far (Physics's table,
-// spade-keep/Physics/budget/test_budget_physics.tsv): 1.140 in release (ASealedPocketKeepsItsGauge, 3 runs at 10-12 jobs, cores
-// 21-32 on 16 logical) and 1.204 in debug (MeshImport.TheStepNeverLinksTheReaders, 8 runs); my own runs 1.06-1.07. 1.25 clears
-// every one of them, so gate 57 is not a false-fail run. Gate 57 (the first run in the gate regime with this listener in) fixes
-// the value, in its own commit with that run's load line; if one constant cannot fit both the compute tests and the scanners,
-// the per-test spread proposal goes to the owner.
+// The approved rule: k_cpu is at least the largest repeat spread measured. Measured: 1.140 in release (ASealedPocketKeepsItsGauge,
+// 3 runs at 10-12 jobs, cores 21-32 on 16 logical) and 1.204 in debug (MeshImport.TheStepNeverLinksTheReaders, 8 runs) in Physics's
+// and my own repeat runs, and gate 57's own run on 11f6264b, the first in the gate regime with this listener in: every budgeted
+// test within 1.193 of its median in release (AirflowMomentumAccount.TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH, cpu 7.141 s
+// against 5.984 s) and within 0.994 in debug, none over (spade-keep/lead/g57-budget-11f6264b/budget-*-ratio.txt). 1.25 clears
+// every one of them, with 4.8% to spare over the worst gate reading. The scanners are not in the table yet: their spread is
+// measured after O322 part A, by this same rule, and if one constant cannot fit both them and the compute tests the per-test
+// spread proposal goes to the owner.
 inline constexpr double kCpuFactor = 1.25;
 // Today's ctest limit: the watchdog is never stricter than what the gate had before.
 inline constexpr double kFloorS = 60.0;
