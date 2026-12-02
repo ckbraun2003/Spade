@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <set>
@@ -200,6 +201,24 @@ TEST(EditorInput, AUserKeymapIsWhatTheInputFollows) {
     EXPECT_TRUE(input.apply(frame_with({"T"}, true)).tool_move_pressed);
     EXPECT_FALSE(input.apply(frame_with({"W"}, true)).tool_move_pressed);
     EXPECT_NE(input.pilot_help().find("Space arm/disarm"), std::string::npos);
+}
+
+// The live tour's editor starts as the real one does, through the keymap, so the editor.keys step drives the real path. A tour runs
+// where nobody can press OK and must be the same on every machine: it loads the DEFAULT beside the program and never the user's file,
+// and a missing default is a failed check that names the file (the run goes red and exits non-zero), never a message box that holds
+// a gate job until its limit. main.cpp's tell() is that box, and only the interactive editor calls it.
+TEST(EditorInput, TheLiveTourLoadsTheDefaultKeymapOnlyAndNeverShowsABox) {
+    std::ifstream in(std::filesystem::path(SPADE_REPO_DIR) / "sandbox" / "live_tour.cpp", std::ios::binary);
+    ASSERT_TRUE(in.good());
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string text = ss.str();
+    EXPECT_NE(text.find("load_keymap_files(app::default_keymap_file("), std::string::npos) << "the tour loads the default beside the program";
+    EXPECT_NE(text.find("set_keymap("), std::string::npos);
+    EXPECT_EQ(text.find("user_keymap_file"), std::string::npos) << "never the developer's own file";
+    EXPECT_EQ(text.find("user_data_dir"), std::string::npos);
+    EXPECT_EQ(text.find("show_error"), std::string::npos) << "no modal box in a tour";
+    EXPECT_EQ(text.find("tell("), std::string::npos);
 }
 
 // The window polls exactly the keys a keymap file can name: A-Z, 0-9, F1-F12 and the 14 named keys, each once.
