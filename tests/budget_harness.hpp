@@ -39,6 +39,10 @@ inline constexpr double kWallFactor = 20.0;
 // tests/CMakeLists.txt's "set(SPADE_BUDGET_BACKSTOP_S 1500)" must say the same number; BudgetLimits.TheBackstopIsTheNumberCMakeSets reads it.
 inline constexpr double kBackstopS = 1500.0;
 inline constexpr double kBackstopMarginS = 120.0;
+// The watchdog's floor when this run has no usable table (a file that cannot be opened or is refused): with no quiet walls to
+// scale from, a test that really takes minutes must not be stopped at 60 s, so only the backstop's own bound less its margin
+// stops a hang. The run is then unbudgeted throughout, and BudgetTable.TheTableThisRunLoadedHasNoFault fails and names the fault.
+inline constexpr double kUnusableTableFloorS = kBackstopS - kBackstopMarginS;
 // GetProcessTimes advances in 15.625 ms ticks (cpuclock, 2026-12-02: 207 steps over 4 s, every one 15.625 ms). A CPU reading is
 // off by up to one tick and a used-minus-start by up to two, so a budget is judged only where the 25% slack above the
 // median is at least two ticks: a median of 8 ticks (0.125 s) or more. A smaller one is refused by parse_table.
@@ -75,9 +79,14 @@ const char* build_config();
 // max(floor_s, kWallFactor x quiet wall); the floor alone when the test has no row or no quiet wall.
 double watchdog_s(const Row* row, double floor_s = kFloorS);
 
-// kFloorS, lowered (never raised) to the number in SPADE_BUDGET_FLOOR_S when that is set: the probe tests use it, and a
+// `base_s` (kFloorS), lowered (never raised) to the number in SPADE_BUDGET_FLOOR_S when that is set: the probe tests use it, and a
 // stricter floor cannot loosen anything.
-double floor_from_env();
+double floor_from_env(double base_s = kFloorS);
+
+// Why this run has no usable table: set once by main() before any test runs, empty when the table loaded. A table that cannot be
+// opened or is refused does not stop the process (that failed gtest_discover_tests, and with it the whole build); every test runs
+// unbudgeted and BudgetTable.TheTableThisRunLoadedHasNoFault fails with this text.
+std::string& table_load_error();
 
 // median x kCpuFactor, or nothing when the test is unbudgeted.
 std::optional<double> cpu_limit_s(const Row* row);
