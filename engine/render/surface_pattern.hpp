@@ -23,7 +23,7 @@
 
 namespace spade::render {
 
-enum class PatternKind : uint8_t { none, checker, stripes, asphalt, grass };
+enum class PatternKind : uint8_t { none, checker, stripes, asphalt, grass, carbon };
 
 struct SurfacePattern {
     PatternKind kind = PatternKind::none;
