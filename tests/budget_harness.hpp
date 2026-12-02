@@ -23,21 +23,27 @@
 
 namespace spade::test_budget {
 
-// PROVISIONAL: the largest CPU repeat spread measured so far (1.073 over Physics's four runs of nine compute tests, 1.06 over
-// my MeshImport runs) plus a little margin. The approved rule fixes it after one run in the gate regime (gate 57, with this
-// listener in); the fixed value lands in its own commit with that run's load line.
-inline constexpr double kCpuFactor = 1.08;
+// PROVISIONAL. The approved rule: k_cpu is at least the largest repeat spread measured. Measured so far (Physics's table,
+// spade-keep/Physics/budget/test_budget_physics.tsv): 1.140 in release (ASealedPocketKeepsItsGauge, 3 runs at 10-12 jobs, cores
+// 21-32 on 16 logical) and 1.204 in debug (MeshImport.TheStepNeverLinksTheReaders, 8 runs); my own runs 1.06-1.07. 1.25 clears
+// every one of them, so gate 57 is not a false-fail run. Gate 57 (the first run in the gate regime with this listener in) fixes
+// the value, in its own commit with that run's load line; if one constant cannot fit both the compute tests and the scanners,
+// the per-test spread proposal goes to the owner.
+inline constexpr double kCpuFactor = 1.25;
 // Today's ctest limit: the watchdog is never stricter than what the gate had before.
 inline constexpr double kFloorS = 60.0;
 // 99.9% of gate 56's tests ran within 14.06 x their gate 55 time and the worst within 18.08, so 20 fits every run seen.
 inline constexpr double kWallFactor = 20.0;
 // ctest's own TIMEOUT for every discovered test (tests/CMakeLists.txt): a backstop behind the in-process watchdog, which is
 // what stops a test. A table row whose watchdog plus kBackstopMarginS passes it is refused.
-#ifndef SPADE_BUDGET_BACKSTOP_S
-#error "SPADE_BUDGET_BACKSTOP_S is ctest's TIMEOUT for a discovered test (tests/CMakeLists.txt)"
-#endif
-inline constexpr double kBackstopS = SPADE_BUDGET_BACKSTOP_S;
+// tests/CMakeLists.txt's "set(SPADE_BUDGET_BACKSTOP_S 1500)" must say the same number; BudgetLimits.TheBackstopIsTheNumberCMakeSets reads it.
+inline constexpr double kBackstopS = 1500.0;
 inline constexpr double kBackstopMarginS = 120.0;
+// GetProcessTimes advances in 15.625 ms ticks (cpuclock, 2026-12-02: 207 steps over 4 s, every one 15.625 ms). A CPU reading is
+// off by up to one tick and a used-minus-start by up to two, so a budget is judged only where the 25% slack above the
+// median is at least two ticks: a median of 8 ticks (0.125 s) or more. A smaller one is refused by parse_table.
+inline constexpr double kClockTickS = 0.015625;
+inline constexpr double kMinJudgedCpuS = 8 * kClockTickS;
 // The exit code of a hung test's process (the shell's own `timeout` code).
 inline constexpr int kHungExit = 124;
 

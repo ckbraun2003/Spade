@@ -53,7 +53,8 @@
 
 # ctest's own TIMEOUT for every discovered test. The test that has not finished is stopped by the in-process watchdog
 # (budget_harness.hpp: max(60 s, 20 x the test's quiet wall), "hung"); this is the backstop behind it, which also bounds a process
-# that never reaches main(). budget_harness.hpp refuses a table row whose watchdog plus 120 s passes it.
+# that never reaches main(). budget_harness.hpp refuses a table row whose watchdog plus 120 s passes it, and holds the same number
+# (kBackstopS); a test reads this line and fails if the two differ.
 set(SPADE_BUDGET_BACKSTOP_S 1500)
 
 add_executable(spade_tests
@@ -984,7 +985,6 @@ target_compile_definitions(spade_tests PRIVATE
     SPADE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
     SPADE_ENGINE_DIR="${SPADE_ENGINE_DIR_NORMALIZED}"
     SPADE_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-    SPADE_BUDGET_BACKSTOP_S=${SPADE_BUDGET_BACKSTOP_S}
     SPADE_ASSETS_DIR="${SPADE_ASSETS_DIR_NORMALIZED}"
     # Where opt-in test output goes: the build tree, never the source tree.
     # Writers: RasterGolden's frame dump (SPADE_RENDER_DUMP_FRAMES) and
@@ -1313,9 +1313,9 @@ function(spade_budget_run name filter env regex)
         PASS_REGULAR_EXPRESSION "${regex}"
         TIMEOUT 120)
 endfunction()
-# A test that uses 0.30 s of CPU against a 0.2 s median (limit 0.216 s) is failed, naming used and allowed.
+# A test that uses 0.30 s of CPU against a 0.2 s median (limit 0.2 s x the factor, 0.25 s today) is failed, naming used and allowed.
 spade_budget_run(OverBudgetIsFailedWithTheBudgetLine BudgetProbe.BurnsCpu "SPADE_BUDGET_PROBE_CPU_S=0.30"
-    "CPU budget exceeded: used [0-9.]+ s of 0[.]216 s \(median 0[.]200 s x 1[.]08\)")
+    "CPU budget exceeded: used [0-9.]+ s of [0-9.]+ s \\(median 0[.]200 s x [0-9.]+\\)")
 # 0.15 s is within it, and its log line says so: the same CPU gives the same verdict whatever else the box is doing.
 spade_budget_run(WithinBudgetPasses BudgetProbe.BurnsCpu "SPADE_BUDGET_PROBE_CPU_S=0.15"
     "BudgetProbe.BurnsCpu cpu=[0-9.]+ s .* verdict=within")
@@ -1324,10 +1324,10 @@ spade_budget_run(SlowButNotHungPasses BudgetProbe.Sleeps "SPADE_BUDGET_PROBE_SLE
     "BudgetProbe.Sleeps cpu=[0-9.]+ s wall=2[.][0-9]+ s .* verdict=within")
 # The same wait past its watchdog (5 s against 4 s) passes the CPU budget and is caught only by the watchdog.
 spade_budget_run(WaitingPastTheWatchdogIsHungNotOverBudget BudgetProbe.Sleeps "SPADE_BUDGET_PROBE_SLEEP_S=5"
-    "hung     \] BudgetProbe.Sleeps: no finish in 4 s .* within its CPU budget")
+    "hung     \\] BudgetProbe.Sleeps: no finish in 4 s .* within its CPU budget")
 # A test that blocks forever, with no row, gets the floor alone (1 s here) and is named hung.
 spade_budget_run(ABlockedTestIsStoppedAndNamedHung BudgetProbe.BlocksForever "SPADE_BUDGET_PROBE_BLOCK=1"
-    "hung     \] BudgetProbe.BlocksForever: no finish in 1 s .* unbudgeted")
+    "hung     \\] BudgetProbe.BlocksForever: no finish in 1 s .* unbudgeted")
 
 # ------------------------------------------------------------------------------
 # spade_bench: manual google-benchmark harness (bench/bench_core.cpp,

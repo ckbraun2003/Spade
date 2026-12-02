@@ -4,7 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cstdio>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -23,6 +25,13 @@ namespace tb = spade::test_budget;
 const std::string kHeader = "test\tconfig\tcpu_median_s\truns\tquiet_wall_s\tnote\n";
 
 tb::Table parse(const std::string& rows) { return tb::parse_table(kHeader + rows); }
+
+std::string fixed(double v, const char* fmt) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, fmt, v);
+    return buf;
+}
+std::string factor() { return fixed(tb::kCpuFactor, "%.2f"); }
 
 }  // namespace
 
@@ -93,7 +102,18 @@ TEST(BudgetLimits, AWatchdogNeverLooserThanTodaysSixtySecondsWithoutARow) {
     // Gate 56's worst wall ratio over a test's gate 55 time was 18.08 (the 912 tests of 1 s and over): 20 covers it.
     EXPECT_GE(tb::kWallFactor, 18.08);
     EXPECT_DOUBLE_EQ(tb::kFloorS, 60.0);
-    EXPECT_GE(tb::kCpuFactor, 1.073);
+    // At least the largest spread measured (1.204, MeshImport in debug, Physics's 8 runs): a smaller constant fails gate 57 falsely.
+    EXPECT_GE(tb::kCpuFactor, 1.204);
+}
+
+TEST(BudgetLimits, TheBackstopIsTheNumberCMakeSets) {
+    std::ifstream in(std::string(SPADE_TESTS_DIR) + "/CMakeLists.txt", std::ios::binary);
+    ASSERT_TRUE(in.good());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string key = "set(SPADE_BUDGET_BACKSTOP_S ";
+    const std::size_t at = text.find(key);
+    ASSERT_NE(at, std::string::npos);
+    EXPECT_EQ(std::atof(text.c_str() + at + key.size()), tb::kBackstopS);
 }
 
 TEST(BudgetLimits, TheCpuBudgetIsTheMedianTimesTheFactor) {
@@ -105,7 +125,7 @@ TEST(BudgetLimits, TheCpuBudgetIsTheMedianTimesTheFactor) {
     EXPECT_EQ(tb::cpu_verdict(&row, 2.0), tb::CpuVerdict::Within);
     EXPECT_EQ(tb::cpu_verdict(&row, 2.0 * tb::kCpuFactor), tb::CpuVerdict::Within);
     EXPECT_EQ(tb::cpu_verdict(&row, 2.0 * tb::kCpuFactor + 0.001), tb::CpuVerdict::Over);
-    EXPECT_EQ(tb::cpu_verdict(&row, 4.0), tb::CpuVerdict::Over);
+    EXPECT_EQ(tb::cpu_verdict(&row, 2.0 * tb::kCpuFactor * 2.0), tb::CpuVerdict::Over);
     tb::Row none;
     EXPECT_FALSE(tb::cpu_limit_s(&none).has_value());
     EXPECT_EQ(tb::cpu_verdict(&none, 1e9), tb::CpuVerdict::Unbudgeted);
@@ -132,7 +152,7 @@ TEST(BudgetLimits, TheFloorFromTheEnvironmentOnlyEverLowersIt) {
 }
 
 TEST(BudgetMessages, TheOverrunLineNamesWhatWasUsedAndWhatWasAllowed) {
-    EXPECT_EQ(tb::over_message(2.345, 1.944, 1.8, 3.1), "CPU budget exceeded: used 2.345 s of 1.944 s (median 1.800 s x 1.08), wall 3.100 s");
+    EXPECT_EQ(tb::over_message(2.345, 1.944, 1.8, 3.1), "CPU budget exceeded: used 2.345 s of 1.944 s (median 1.800 s x " + factor() + "), wall 3.100 s");
 }
 
 TEST(BudgetMessages, ALogLineCarriesCpuWallRatioBudgetAndVerdict) {
@@ -140,8 +160,9 @@ TEST(BudgetMessages, ALogLineCarriesCpuWallRatioBudgetAndVerdict) {
     row.cpu_median_s = 1.8;
     row.runs = 3;
     row.quiet_wall_s = 6.0;
-    EXPECT_EQ(tb::log_line("S.T", 1.5, 3.0, &row), "[ budget   ] S.T cpu=1.500 s wall=3.000 s wall/cpu=2.00 cpu_budget=1.944 s watchdog=120 s verdict=within");
-    EXPECT_EQ(tb::log_line("S.T", 2.5, 3.0, &row), "[ budget   ] S.T cpu=2.500 s wall=3.000 s wall/cpu=1.20 cpu_budget=1.944 s watchdog=120 s verdict=over");
+    const std::string limit = fixed(1.8 * tb::kCpuFactor, "%.3f");
+    EXPECT_EQ(tb::log_line("S.T", 1.5, 3.0, &row), "[ budget   ] S.T cpu=1.500 s wall=3.000 s wall/cpu=2.00 cpu_budget=" + limit + " s watchdog=120 s verdict=within");
+    EXPECT_EQ(tb::log_line("S.T", 2.5, 3.0, &row), "[ budget   ] S.T cpu=2.500 s wall=3.000 s wall/cpu=1.20 cpu_budget=" + limit + " s watchdog=120 s verdict=over");
     EXPECT_EQ(tb::log_line("S.T", 0.1, 0.5, nullptr), "[ budget   ] S.T cpu=0.100 s wall=0.500 s wall/cpu=5.00 cpu_budget=none watchdog=60 s verdict=unbudgeted");
     EXPECT_EQ(tb::log_line("S.T", 0.0, 0.5, nullptr), "[ budget   ] S.T cpu=0.000 s wall=0.500 s wall/cpu=- cpu_budget=none watchdog=60 s verdict=unbudgeted");
 }
@@ -161,32 +182,44 @@ TEST(BudgetMessages, ATimeoutIsWaitedWhenItsCpuWasWithinBudgetAndRegressedWhenOv
     row.cpu_median_s = 10.0;
     row.runs = 3;
     EXPECT_STREQ(tb::classify_timeout(&row, 9.0), "waited");
-    EXPECT_STREQ(tb::classify_timeout(&row, 10.8), "waited");
-    EXPECT_STREQ(tb::classify_timeout(&row, 11.0), "regressed");
+    EXPECT_STREQ(tb::classify_timeout(&row, 10.0 * tb::kCpuFactor), "waited");
+    EXPECT_STREQ(tb::classify_timeout(&row, 10.0 * tb::kCpuFactor + 0.1), "regressed");
     EXPECT_STREQ(tb::classify_timeout(nullptr, 11.0), "unbudgeted");
 }
 
 TEST(BudgetCpu, TheProcessCpuClockCountsEveryThread) {
+    // The main thread only waits; two other threads spin. The clock must move by what they use. It is read until it has
+    // moved 0.1 s (not for a fixed wall time: a loaded box can starve two spinning threads for a while, and the clock ticks
+    // in kClockTickS steps), with a 60 s cap so a clock that never moves fails instead of hanging.
     const double before = tb::process_cpu_seconds();
     std::atomic<bool> stop{false};
     std::atomic<unsigned long long> sink{0};
     const auto spin = [&] {
-        const double begin = tb::process_cpu_seconds();
         unsigned long long x = 1;
-        while (!stop.load(std::memory_order_relaxed) && tb::process_cpu_seconds() - begin < 5.0) x = x * 6364136223846793005ULL + 1;
+        while (!stop.load(std::memory_order_relaxed)) {
+            for (int i = 0; i < 10000; ++i) x = x * 6364136223846793005ULL + 1;
+        }
         sink += x;
     };
     std::thread a(spin), b(spin);
     const auto t0 = std::chrono::steady_clock::now();
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 0.3) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    double moved = 0;
+    while (moved < 0.1 && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 60.0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        moved = tb::process_cpu_seconds() - before;
+    }
     stop = true;
     a.join();
     b.join();
-    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    // Two spinning threads for about 0.3 s of wall: well over one thread's worth of CPU was used (a box this loaded could
-    // starve them, so the bound is loose), and the clock only moves forward.
-    EXPECT_GE(tb::process_cpu_seconds(), before);
-    EXPECT_GT(tb::process_cpu_seconds() - before, 0.05) << "wall " << wall;
+    EXPECT_GE(moved, 0.1);
+}
+
+TEST(BudgetCpu, AMedianBelowEightClockTicksIsRefused) {
+    // GetProcessTimes advances in 15.625 ms ticks (measured on this box: 207 steps, every one 15.625 ms), so a reading is
+    // off by up to one tick and a used-minus-start by up to two. The 25% slack of k_cpu must cover that: median >= 8 ticks.
+    EXPECT_DOUBLE_EQ(tb::kMinJudgedCpuS, 8 * tb::kClockTickS);
+    EXPECT_EQ(parse("A.B\tdebug\t0.124\t3\t-\t\n").error, "line 2: a CPU median of 0.124 s is under 0.125 s (8 ticks of the CPU clock), too small to judge");
+    EXPECT_EQ(parse("A.B\tdebug\t0.125\t3\t-\t\n").error, "");
 }
 
 TEST(BudgetWatchdog, FiresOnceNamingTheTestWhenNotDisarmedInTime) {
@@ -239,7 +272,9 @@ TEST(BudgetTableFile, TheCommittedTableParsesAndEveryMedianHasItsRuns) {
     ASSERT_EQ(t.error, "");
     EXPECT_FALSE(t.rows.empty());
     for (const tb::Row& r : t.rows) {
-        if (r.cpu_median_s) EXPECT_GE(r.runs, 3) << r.test;
+        if (r.cpu_median_s) {
+            EXPECT_GE(r.runs, 3) << r.test;
+        }
         EXPECT_FALSE(r.note.empty() && r.cpu_median_s) << r.test << " has a median and no note naming where it came from";
     }
 }

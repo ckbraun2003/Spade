@@ -10,33 +10,36 @@ AirflowDenseDisc.TheLargestFaceIncrementForD1sDiscIsUnderSixMetresASecond	debug	
 AirflowDye.TheFlowIsTheSameBitsWithTheDyeOnOrOff	debug	-	-	21.15	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowFtz.AStepFromRestLeavesNoSubnormal	debug	-	-	3.11	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowLineAperture.ADuctWallTakesUnderOnePercentOfTheForce	debug	-	-	5.34	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowMomentumAccount.ADiscDrawingItsAirInThroughASideFaceStaysBounded	debug	-	-	60.02	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowMomentumAccount.ADiscDrawingItsAirInThroughASideFaceStaysBounded	release	-	-	5.51	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowMomentumAccount.AJetLeavingThroughAFaceAtAnAngleStaysBounded	debug	-	-	60.23	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowMomentumAccount.AJetLeavingThroughAFaceAtAnAngleStaysBounded	release	-	-	7.53	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowMomentumAccount.TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH	debug	-	-	59.85	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowMomentumAccount.TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH	release	-	-	7.6	gate 55 wall (g56-times.csv, 2026-12-01)
+AirflowMomentumAccount.ADiscDrawingItsAirInThroughASideFaceStaysBounded	debug	33.891	4	60.02	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.014, load: 7-12 jobs, cores 12.8-25.4, headroom 0.1-1.8
+AirflowMomentumAccount.ADiscDrawingItsAirInThroughASideFaceStaysBounded	release	4.562	3	5.51	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.134, load: 10-12 jobs, cores 23.2-31.8, headroom 0.1-2.6
+AirflowMomentumAccount.AJetLeavingThroughAFaceAtAnAngleStaysBounded	debug	59.539	4	60.23	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.018, load: 6-11 jobs, cores 10.8-23.5, headroom 0.3-3.7
+AirflowMomentumAccount.AJetLeavingThroughAFaceAtAnAngleStaysBounded	release	7.984	3	7.53	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.088, load: 10-11 jobs, cores 23.2-31.4, headroom 0.8-2.6
+AirflowMomentumAccount.TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH	debug	48.094	4	59.85	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.027, load: 7-11 jobs, cores 12.8-21.4, headroom 0.3-2.3
+AirflowMomentumAccount.TheBoxKeepsTheSameShareOfItsImpulseAtHAndAtHalfH	release	5.984	3	7.6	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.076, load: 10-12 jobs, cores 23.2-31.8, headroom 0.0-2.2
 AirflowMultigridPartialCells.PlanAsCycleContractsOnTheSmallestOddGridsThatDiverged	debug	-	-	3.08	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSgs.ASphereInAWindAtCs017StaysFiniteWithNoFluxIntoClosedFaces	debug	-	-	11.66	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSgs.TheStepIsTheSameBitsAtEveryThreadCountWithAndWithoutSolids	debug	-	-	11	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsChain.AttachSolidFieldReachesSetSolidsState	debug	-	-	3.35	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowSolidsStep.ASealedPocketKeepsItsGaugeOverManySteps	debug	-	-	18.42	gate 55 wall (g56-times.csv, 2026-12-01)
+AirflowSolidsStep.ASealedPocketKeepsItsGaugeOverManySteps	debug	21.102	4	18.42	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.010, load: 6-10 jobs, cores 12.2-24.3, headroom 0.0-4.1
+AirflowSolidsStep.ASealedPocketKeepsItsGaugeOverManySteps	release	2.797	3	-	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.140, load: 7-11 jobs, cores 21.2-29.4, headroom 0.8-2.5
 AirflowSolidsStep.ASphereOnACellCentreReachesTheMarkAtTheFloor	debug	-	-	10.5	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsStep.PlanAsCyclesConvergeOnOddGridsAndAHeldPeriodicRing	debug	-	-	7.25	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsStep.S1AtAnOddSizeMeetsItsP3Checks	debug	-	-	17.88	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowSolidsStep.S1TheSpheresAddedMassPressureAndForcesFromP3	debug	-	-	43.05	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowSolidsStep.S1TheSpheresAddedMassPressureAndForcesFromP3	release	-	-	7.13	gate 55 wall (g56-times.csv, 2026-12-01)
+AirflowSolidsStep.S1TheSpheresAddedMassPressureAndForcesFromP3	debug	37.883	4	43.05	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.022, load: 7-10 jobs, cores 10.7-23.6, headroom 0.3-3.8
+AirflowSolidsStep.S1TheSpheresAddedMassPressureAndForcesFromP3	release	5.969	3	7.13	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.005, load: 6-11 jobs, cores 20.7-29.4, headroom 1.7-5.6
 AirflowSolidsStep.S1TheSpheresStepOneConvergesAndHoldsItsWall	debug	-	-	6.97	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsStep.S2CircularCouetteFlow	release	-	-	20.77	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsStep.TheChosenIterationCountConvergesTheSheetFromCold	debug	-	-	3.41	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsStep.ThePhantomAt10mmOn125CubedStepsAtTheCgsFloor	release	-	-	21.32	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsStep.ThePosedBodyGivesTheSameAperturesFromA4AndB4	debug	-	-	3.23	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowSolidsStep.TheSolidsPressureConvergesOnAGridWithAnOddAxis	debug	-	-	3.71	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowSolidsStep.TheSolidsSolveConvergesOnOddGridsAndAHeldPeriodicRing	debug	-	-	35.87	gate 55 wall (g56-times.csv, 2026-12-01)
+AirflowSolidsStep.TheSolidsSolveConvergesOnOddGridsAndAHeldPeriodicRing	debug	31.242	4	35.87	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.043, load: 7-10 jobs, cores 10.7-27.1, headroom 0.3-4.0
+AirflowSolidsStep.TheSolidsSolveConvergesOnOddGridsAndAHeldPeriodicRing	release	4.391	3	-	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.028, load: 6-12 jobs, cores 20.7-31.4, headroom 1.3-5.5
 AirflowSolidsStep.TheSolidsSolveRunsPastItsFloorToTheMark	debug	-	-	8.81	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowSpreadSkip.ARunAirDiscAndASwirlDiscSpreadBitForBit	debug	-	-	21.61	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowSpreadSkip.D1sDiscsSpreadBitForBitAsTheUnskippedLoopDoes	debug	-	-	19.87	gate 55 wall (g56-times.csv, 2026-12-01)
-AirflowSpreadSkip.D1sDiscsSpreadBitForBitAsTheUnskippedLoopDoes	release	-	-	6.8	gate 55 wall (g56-times.csv, 2026-12-01)
+AirflowSpreadSkip.ARunAirDiscAndASwirlDiscSpreadBitForBit	debug	17.578	4	21.61	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.008, load: 6-10 jobs, cores 11.0-16.8, headroom 0.8-5.2
+AirflowSpreadSkip.ARunAirDiscAndASwirlDiscSpreadBitForBit	release	2.031	3	-	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.008, load: 10-12 jobs, cores 24.3-30.5, headroom 1.0-2.1
+AirflowSpreadSkip.D1sDiscsSpreadBitForBitAsTheUnskippedLoopDoes	debug	17.102	4	19.87	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.052, load: 7-9 jobs, cores 11.0-18.4, headroom 0.3-5.3
+AirflowSpreadSkip.D1sDiscsSpreadBitForBitAsTheUnskippedLoopDoes	release	8.000	3	6.8	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.000, load: 10-11 jobs, cores 23.2-31.0, headroom 1.1-2.5
 AirflowThreads.ABoxWithASphereStepsToTheSameBitsAtEveryThreadCount	debug	-	-	15.64	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowThreads.AThreadedPublishKeepsTheFirstOfATieOfMinusAndPlusZero	debug	-	-	3.31	gate 55 wall (g56-times.csv, 2026-12-01)
 AirflowThreads.AZChannelStepsToTheSameBitsAtEveryThreadCount	debug	-	-	13.07	gate 55 wall (g56-times.csv, 2026-12-01)
@@ -292,8 +295,8 @@ M1B.HeadlessNoV1IncludeInEngineOrTestSource	release	-	-	5.29	gate 55 wall (g56-t
 M1B.SummaryBarTable	debug	-	-	14.35	gate 55 wall (g56-times.csv, 2026-12-01)
 MeshCsgSubtree.CallingTwiceProducesByteIdenticalBuffers	debug	-	-	3.38	gate 55 wall (g56-times.csv, 2026-12-01)
 MeshFile.ATruncatedOrForeignFileIsRefused	debug	-	-	8.65	gate 55 wall (g56-times.csv, 2026-12-01)
-MeshImport.TheStepNeverLinksTheReaders	debug	-	-	5.96	gate 55 wall (g56-times.csv, 2026-12-01)
-MeshImport.TheStepNeverLinksTheReaders	release	-	-	4.47	gate 55 wall (g56-times.csv, 2026-12-01)
+MeshImport.TheStepNeverLinksTheReaders	debug	-	-	5.96	unbudgeted for now: Physics's warm medians were 1.804 s debug (max/median 1.204), but the first release run after a gap used 0.391 s (x1.67; wall 9.4 s, cold file cache, TD 2026-12-02 ctest) and a cold debug run 2.2 s earlier (x1.22). The scan reads 511 engine files, so its CPU depends on the cache; A rewrites it, then measure cold and warm before a median goes back
+MeshImport.TheStepNeverLinksTheReaders	release	-	-	4.47	unbudgeted for now: Physics's warm medians were 0.234 s release (max/median 1.137), but the first release run after a gap used 0.391 s (x1.67; wall 9.4 s, cold file cache, TD 2026-12-02 ctest) and a cold debug run 2.2 s earlier (x1.22). The scan reads 511 engine files, so its CPU depends on the cache; A rewrites it, then measure cold and warm before a median goes back
 MeshImportColour.ABadGlbMaterialGivesNoColourAndDoesNotRefuseTheMesh	debug	-	-	3.12	gate 55 wall (g56-times.csv, 2026-12-01)
 ObjectGraphDeterminism.BuildingAGraphDoesNotPerturbTheSimulation	debug	-	-	11.68	gate 55 wall (g56-times.csv, 2026-12-01)
 ObjectGraphDeterminism.SnapshotTakenWithoutAGraphRestoresWithOnePresent	debug	-	-	6.34	gate 55 wall (g56-times.csv, 2026-12-01)
@@ -348,7 +351,8 @@ SceneFromWorld.RealWorldFileWithNonIdentityPosesWiresGeometryThroughEndToEnd	deb
 SceneFromWorldGroundPlanes.PlaneInsideACsgSubtreeIsNeverAGroundPlaneCandidate	debug	-	-	3.15	gate 55 wall (g56-times.csv, 2026-12-01)
 SetBodyState.CensusClassifiesALockSetsLockRowsAsKept	debug	-	-	5.08	gate 55 wall (g56-times.csv, 2026-12-01)
 ShadowFocusFit.OnATrainingViewGridOfDronesMostVerticesAreNeverTransformed	debug	-	-	4.56	gate 55 wall (g56-times.csv, 2026-12-01)
-SolidTileMap.EveryFaceOfTheLibraryQuadsSolidsReadsWhatTheDenseFieldHolds	debug	-	-	16.53	gate 55 wall (g56-times.csv, 2026-12-01)
+SolidTileMap.EveryFaceOfTheLibraryQuadsSolidsReadsWhatTheDenseFieldHolds	debug	12.008	4	16.53	physics df4ed552, 4 runs (2026-12-01), GetProcessTimes, max/median 1.042, load: 6-10 jobs, cores 12.1-22.3, headroom 0.5-4.7
+SolidTileMap.EveryFaceOfTheLibraryQuadsSolidsReadsWhatTheDenseFieldHolds	release	0.500	3	-	physics a5cc18b5, 3 runs (2026-12-02), Job Object, max/median 1.094, load: 9-12 jobs, cores 24.0-29.9, headroom 1.3-2.1
 TerrainGround.InAFrameTheFloorNeverShowsThroughTheMap	debug	-	-	3.12	gate 55 wall (g56-times.csv, 2026-12-01)
 TerrainGround.TheTerrainCastsNoShadowAndTheStaticMapIsRebuiltForTheLoweredFloor	debug	-	-	3.93	gate 55 wall (g56-times.csv, 2026-12-01)
 TestHygiene.NoTempDirectoryPathOutsideUniqueTemp	debug	-	-	16.55	gate 55 wall (g56-times.csv, 2026-12-01)
