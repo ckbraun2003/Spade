@@ -151,6 +151,17 @@ TEST(BudgetLimits, TheFloorFromTheEnvironmentOnlyEverLowersIt) {
     set("");
 }
 
+TEST(BudgetLimits, ARunWithoutAUsableTableHasAWatchdogOnlyTheBackstopBounds) {
+#if defined(_WIN32)
+    _putenv_s("SPADE_BUDGET_FLOOR_S", "");
+#else
+    setenv("SPADE_BUDGET_FLOOR_S", "", 1);
+#endif
+    EXPECT_DOUBLE_EQ(tb::kUnusableTableFloorS, tb::kBackstopS - tb::kBackstopMarginS);
+    EXPECT_DOUBLE_EQ(tb::floor_from_env(tb::kUnusableTableFloorS), tb::kUnusableTableFloorS);
+    EXPECT_DOUBLE_EQ(tb::watchdog_s(nullptr, tb::floor_from_env(tb::kUnusableTableFloorS)), 1380.0);
+}
+
 TEST(BudgetMessages, TheOverrunLineNamesWhatWasUsedAndWhatWasAllowed) {
     EXPECT_EQ(tb::over_message(2.345, 1.944, 1.8, 3.1), "CPU budget exceeded: used 2.345 s of 1.944 s (median 1.800 s x " + factor() + "), wall 3.100 s");
 }
@@ -277,4 +288,10 @@ TEST(BudgetTableFile, TheCommittedTableParsesAndEveryMedianHasItsRuns) {
         }
         EXPECT_FALSE(r.note.empty() && r.cpu_median_s) << r.test << " has a median and no note naming where it came from";
     }
+}
+
+// The table main() loaded for THIS process (the committed one, or SPADE_BUDGET_TABLE's). A table that is missing or refused does not
+// stop the run: every other test runs unbudgeted, and this is the one test that fails, naming the fault.
+TEST(BudgetTable, TheTableThisRunLoadedHasNoFault) {
+    EXPECT_EQ(tb::table_load_error(), "") << "every test in this run was unbudgeted (watchdog only) because of it";
 }
