@@ -45,6 +45,7 @@ nav:
       - Add a drone: add-drone.md
       - Run air: run-air.md
       - Add objects: add-objects.md
+      - Materials: materials.md
       - Fly a drone: fly.md
   - Try this: try-this.md
   - Known limits: known-limits.md

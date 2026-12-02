@@ -215,6 +215,7 @@ add_executable(spade_tests
     test_project_file.cpp
     test_project.cpp
     test_format_doc.cpp
+    test_material_guide.cpp
     test_library_group.cpp
     test_scene_bounds.cpp
     test_library_starters.cpp
