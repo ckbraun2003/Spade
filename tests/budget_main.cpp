@@ -99,22 +99,34 @@ int main(int argc, char** argv) {
 
     const char* env = std::getenv("SPADE_BUDGET_TABLE");
     const std::string path = env != nullptr && *env != '\0' ? std::string(env) : std::string(SPADE_TESTS_DIR) + "/budget/test_budget.tsv";
+    // A table that cannot be opened or is refused does not end the process: main() returning here, before RUN_ALL_TESTS, failed
+    // gtest_discover_tests and with it the whole build (a CRLF checkout of the table did exactly that, gate 57). The run goes on
+    // with no rows, so every test is unbudgeted, and one named test, BudgetTable.TheTableThisRunLoadedHasNoFault, fails with the fault.
+    tb::Table table;
+    std::string fault;
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        std::fprintf(stderr, "spade_tests: the budget table %s cannot be opened\n", path.c_str());
-        return 2;
+        fault = "the budget table " + path + " cannot be opened";
+    } else {
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        table = tb::parse_table(text);
+        if (!table.error.empty()) {
+            fault = "the budget table " + path + ": " + table.error;
+            table = tb::Table{};
+        }
     }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    tb::Table table = tb::parse_table(text);
-    if (!table.error.empty()) {
-        std::fprintf(stderr, "spade_tests: the budget table %s: %s\n", path.c_str(), table.error.c_str());
-        return 2;
+    if (!fault.empty()) {
+        tb::table_load_error() = fault;
+        std::fprintf(stderr,
+                     "spade_tests: %s\n  every test runs unbudgeted, its watchdog %.0f s (the backstop less its margin); "
+                     "BudgetTable.TheTableThisRunLoadedHasNoFault fails and names this\n",
+                     fault.c_str(), tb::kUnusableTableFloorS);
     }
 
     // Ahead of gtest's own printer, so a failure added at a test's end is printed with that test.
     ::testing::TestEventListeners& listeners = ::testing::UnitTest::GetInstance()->listeners();
     ::testing::TestEventListener* printer = listeners.Release(listeners.default_result_printer());
-    listeners.Append(new BudgetListener(std::move(table), tb::floor_from_env()));
+    listeners.Append(new BudgetListener(std::move(table), tb::floor_from_env(fault.empty() ? tb::kFloorS : tb::kUnusableTableFloorS)));
     if (printer != nullptr) listeners.Append(printer);
     return RUN_ALL_TESTS();
 }
