@@ -758,6 +758,7 @@ if(SPADE_BUILD_SANDBOX)
         test_editor_workspace.cpp
         test_editor_display.cpp
         test_editor_gizmo.cpp
+        test_editor_selection_box.cpp
         test_keymap.cpp
         test_keymap_reader.cpp
         test_png_reader.cpp
