@@ -88,6 +88,7 @@ struct FrameInput {
     // Unreal); Ctrl held flips snapping for the drag.
     bool tool_move_pressed = false;    // W, edge
     bool tool_rotate_pressed = false;  // E, edge
+    bool tool_scale_pressed = false;   // R, edge (World)
     bool snap_held = false;            // Ctrl, level
 
     // ----- Drone sim box input ---------------------------------------------

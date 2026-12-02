@@ -192,7 +192,7 @@ struct EditorPanels {
     // Which tiles drew the "assumed" mark this frame (INT-14), parallel to
     // `library`, for the tour's assumed-marked.
     std::vector<bool> library_badges;
-    GizmoTool tool = GizmoTool::move;         // the gizmo's (W, E)
+    GizmoTool tool = GizmoTool::move;         // the gizmo's (W, E, R)
     std::optional<render::ViewBase> mode_request;  // chosen from the View menu; the session applies it
     bool snap = false;                        // the gizmo snaps; Ctrl held flips it for a drag
     // The editor's input mode (World or Scene; editor_input.hpp), named on the toolbar's button, whose click sets `mode_toggle` for the

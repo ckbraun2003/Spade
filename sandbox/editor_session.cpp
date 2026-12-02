@@ -97,10 +97,11 @@ std::optional<editor::GizmoPose> EditorSession::gizmo_target() const {
     if (selected.kind != editor::Selection::Kind::object) return std::nullopt;
     const scene::SceneDesc& s = w.documents().scene.desc();
     if (const scene::SceneAsset* a = editor::EditorWorkspace::find_asset(s, selected.name)) {
-        return editor::GizmoPose{a->pose.position, a->pose.rotation};
+        return editor::GizmoPose{a->pose.position, a->pose.rotation, a->pose.scale};
     }
     const scene::SceneVehicle* v = editor::EditorWorkspace::find_vehicle(s, selected.name);
     if (v == nullptr || w.run() != nullptr) return std::nullopt;  // a running vehicle is where its run has it
+    if (w.panels().tool == editor::GizmoTool::scale) return std::nullopt;  // a drone is not scaled: assets only
     return editor::GizmoPose{v->start.pos, v->start.orient};
 }
 
@@ -112,6 +113,7 @@ std::optional<editor::SceneEdit> EditorSession::pose_edit(const editor::GizmoPos
         SdfPose next = a->pose;
         next.position = pose.position;
         next.rotation = pose.rotation;
+        next.scale = pose.scale;
         return editor::SetAssetPose{name, next};
     }
     if (const scene::SceneVehicle* v = editor::EditorWorkspace::find_vehicle(s, name)) {
@@ -285,6 +287,7 @@ Result<void> EditorSession::frame(const FrameInput& raw, float dt) {
 
     if (in.tool_move_pressed) w.panels().tool = editor::GizmoTool::move;
     if (in.tool_rotate_pressed) w.panels().tool = editor::GizmoTool::rotate;
+    if (in.tool_scale_pressed) w.panels().tool = editor::GizmoTool::scale;
 
     // The ray under the cursor (measured from the view's corner, at the
     // view's size). A press on a gizmo handle starts a drag; any other press

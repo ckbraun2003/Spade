@@ -33,9 +33,16 @@ If you click somewhere that is not ground (the sky, for example) the Inspector s
 1. Choose **Rotate** on the toolbar (or press <kbd>E</kbd>).
 2. Drag one of the handles that appear on the object.
 
+## Make something bigger or smaller
+
+1. Select an object (not a drone: a drone is not scaled).
+2. Choose **Scale** on the toolbar (or press <kbd>R</kbd>). Three arms with a box on the end appear on it.
+3. Drag any of the boxes. The whole object scales evenly, by how much farther along the arm you drag than where you pressed: twice as far, twice the size. It never goes to zero.
+4. Let go. One click on **Undo** puts it back.
+
 ## Snap
 
-Tick **Snap** on the toolbar, or hold <kbd>Ctrl</kbd> while you drag, to move and turn in steps. Holding <kbd>Ctrl</kbd> while Snap is ticked does the opposite.
+Tick **Snap** on the toolbar, or hold <kbd>Ctrl</kbd> while you drag, to move, turn and scale in steps (a scale step is 0.1). Holding <kbd>Ctrl</kbd> while Snap is ticked does the opposite.
 
 ## Copy and delete
 

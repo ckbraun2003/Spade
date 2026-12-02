@@ -40,6 +40,7 @@ class EditorInput {
         // World: the tools, Delete, Ctrl+D, F.
         out.tool_move_pressed = out.tool_move_pressed || actions.presses("tool_move");
         out.tool_rotate_pressed = out.tool_rotate_pressed || actions.presses("tool_rotate");
+        out.tool_scale_pressed = out.tool_scale_pressed || actions.presses("tool_scale");
         out.delete_pressed = out.delete_pressed || actions.presses("delete");
         out.duplicate_pressed = out.duplicate_pressed || actions.presses("duplicate");
         out.frame_pressed = out.frame_pressed || actions.presses("frame_selection");
