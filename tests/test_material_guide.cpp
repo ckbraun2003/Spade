@@ -67,7 +67,13 @@ std::string world_with_materials(const std::string& materials_lines) {
     const size_t end = base.find("\n\n", at + 1);
     EXPECT_NE(at, std::string::npos);
     EXPECT_NE(end, std::string::npos);
-    return base.substr(0, at + 1) + "materials:\n" + materials_lines + base.substr(end);
+    // pbr and the carbon kind are the world file's current version: the example world is written at an older one, so its header moves to the constant
+    std::string world = base.substr(0, at + 1) + "materials:\n" + materials_lines + base.substr(end);
+    const std::string old_header = "world_version: 2\n";
+    const size_t header = world.find(old_header);
+    EXPECT_NE(header, std::string::npos);
+    world.replace(header, old_header.size(), "world_version: " + std::to_string(spade::kWorldFileVersion) + "\n");
+    return world;
 }
 
 // One material line with the default colour and one field set from `extra` (a flow-mapping tail such as `pbr: {metallic: 0.5, roughness: 0.25}`).
@@ -158,13 +164,18 @@ TEST(MaterialGuide, TheKindsTheTableNamesAreTheKindsTheReaderTakes) {
     const size_t at = page.find("Pattern kinds");
     ASSERT_NE(at, std::string::npos) << "the page has no 'Pattern kinds' heading";
     std::vector<std::string> kinds;
-    for (const std::string& line : lines_of(page.substr(at))) {
+    const size_t stop = page.find("\n## ", at);  // the kinds section only: the Ranges table after it has rows of its own
+    for (const std::string& line : lines_of(page.substr(at, stop == std::string::npos ? std::string::npos : stop - at))) {
         if (line.rfind("| `", 0) != 0) continue;
         kinds.push_back(line.substr(3, line.find('`', 3) - 3));
     }
     ASSERT_EQ(kinds.size(), 5u) << "the page lists the five kinds: checker, stripes, asphalt, grass, carbon";
     for (const std::string& kind : kinds) {
-        const std::string pattern = "pattern: {kind: " + kind + ", colour_a: [0.25, 0.25, 0.25], colour_b: [0.75, 0.75, 0.75], scale_m: 1, contrast: 0.5, seed: 1, axis: x}";
+        // each kind's own keys only (the reader refuses contrast and seed on a checker, axis on asphalt, even at their defaults)
+        std::string own;
+        if (kind == "asphalt" || kind == "grass") own += ", contrast: 0.5, seed: 1";
+        if (kind == "stripes" || kind == "grass") own += ", axis: x";
+        const std::string pattern = "pattern: {kind: " + kind + ", colour_a: [0.25, 0.25, 0.25], colour_b: [0.75, 0.75, 0.75], scale_m: 1" + own + "}";
         EXPECT_TRUE(loads(material_line("m", pattern))) << "the page's kind `" << kind << "` is refused by the reader";
     }
     EXPECT_FALSE(loads(material_line("m", "pattern: {kind: weave, colour_a: [0.25, 0.25, 0.25], colour_b: [0.75, 0.75, 0.75], scale_m: 1}"))) << "a sixth kind loads: the page's list is short";
