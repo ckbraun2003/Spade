@@ -164,6 +164,14 @@ add_custom_command(TARGET spade_sandbox POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SPADE_SANDBOX_FONTS} "$<TARGET_FILE_DIR:spade_sandbox>/fonts/"
     VERBATIM)
 
+# The DEFAULT KEYMAP (builder spec 4a), copied beside the executable like the fonts: the editor reads <exe dir>/keymaps/default.keymap.json
+# at start and refuses, naming the place, when it is not there. The installer carries it to the same place (packaging/Packaging.cmake).
+add_custom_command(TARGET spade_sandbox POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:spade_sandbox>/keymaps"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/../engine/editing/default.keymap.json" "$<TARGET_FILE_DIR:spade_sandbox>/keymaps/"
+    VERBATIM)
+
 # NOT in the SDK install, and that is deliberate: SL2a gives Spade a release identity of
 # eleven LIBRARY modules. The sandbox is a consumer of that surface, not part
 # of it -- installing it would put a developer tool in a package whose whole
