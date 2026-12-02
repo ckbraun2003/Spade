@@ -330,6 +330,7 @@ add_executable(spade_tests
     test_render_ground_pattern.cpp
     test_render_pbr_lite.cpp
     test_render_pbr_raster.cpp
+    test_render_carbon_pattern.cpp
     test_render_pattern_aa.cpp
     test_render_planar_texture.cpp
     test_render_flow_feed.cpp
@@ -1053,6 +1054,26 @@ add_test(NAME SpadeVersion.IncludedFromAnotherProject
 set_tests_properties(SpadeVersion.IncludedFromAnotherProject PROPERTIES
     LABELS spade
     TIMEOUT 120)
+
+# The .slang files under engine/shaders that no kernel build compiles: surface_pattern.slang (the Slang twin of render/surface_pattern.hpp,
+# a module no kernel imports but the next one) and kernels/raster_background.slang (the GPU raster's background pass, a kernel no CMake
+# file registers). slang_mirror_check.cmake compiles the module with the pinned slangc, compiles two copies with one deliberate error each
+# (both must be refused, naming the error) and compiles the kernel as the kernel build compiles one. The list is on purpose: see the
+# script's header. Only where vendor/ has fetched slangc. LABELS spade, as above.
+if(SPADE_SLANGC)
+    add_test(NAME SlangMirror.UnbuiltShadersCompileAndABrokenCopyIsRefused
+        COMMAND "${CMAKE_COMMAND}" "-DSLANGC=${SPADE_SLANGC}"
+                "-DSRC=${PROJECT_SOURCE_DIR}/engine/shaders/surface_pattern.slang"
+                "-DKERNELS=${PROJECT_SOURCE_DIR}/engine/shaders/kernels/raster_background.slang"
+                "-DSLANG_CMAKE=${PROJECT_SOURCE_DIR}/cmake/SpadeSlang.cmake"
+                "-DINC_SHARED=${PROJECT_SOURCE_DIR}/engine/shaders/shared"
+                "-DINC_SHADERS=${PROJECT_SOURCE_DIR}/engine/shaders"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/slang-mirror"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/slang_mirror_check.cmake")
+    set_tests_properties(SlangMirror.UnbuiltShadersCompileAndABrokenCopyIsRefused PROPERTIES
+        LABELS spade
+        TIMEOUT 120)
+endif()
 
 # The fetch tool's executable, as built (L85e part 2): it starts, prints its usage, and refuses a cache inside a git work tree (the
 # build directory of a clone is one), all without the network. The library's behaviour is tested with a fake network in

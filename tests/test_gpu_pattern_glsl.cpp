@@ -294,12 +294,13 @@ TEST_F(GpuPatternGlsl, EveryKindAtEveryFootprintIsWithinOneEightBitLevelOfTheCpu
         items[4u * i + 1u] = std::bit_cast<uint32_t>(p.y);
         items[4u * i + 2u] = std::bit_cast<uint32_t>(p.z);
     }
-    std::vector<SurfacePattern> patterns(4);
+    std::vector<SurfacePattern> patterns(5);
     patterns[0] = SurfacePattern{.kind = PatternKind::checker, .colour_a = {0.9f, 0.8f, 0.1f}, .colour_b = {0.1f, 0.2f, 0.7f}, .scale_m = 0.37f};
     patterns[1] = SurfacePattern{.kind = PatternKind::stripes, .colour_a = {0.05f, 0.05f, 0.05f}, .colour_b = {0.95f, 0.9f, 0.85f}, .scale_m = 0.21f, .axis = 2};
     patterns[2] = SurfacePattern{.kind = PatternKind::asphalt, .colour_a = {0.1f, 0.1f, 0.11f}, .colour_b = {0.45f, 0.44f, 0.42f}, .scale_m = 0.3f, .contrast = 0.8f, .seed = 12345u};
     patterns[3] = SurfacePattern{.kind = PatternKind::grass, .colour_a = {0.1f, 0.3f, 0.05f}, .colour_b = {0.5f, 0.7f, 0.2f}, .scale_m = 0.45f, .contrast = 0.9f, .seed = 99u, .axis = 0};
-    const char* names[] = {"checker", "stripes", "asphalt", "grass"};
+    patterns[4] = SurfacePattern{.kind = PatternKind::carbon, .colour_a = {0.04f, 0.045f, 0.05f}, .colour_b = {0.14f, 0.15f, 0.16f}, .scale_m = 0.31f};  // slice D: the 2/2 twill, GLSL held to the C++ at every footprint
+    const char* names[] = {"checker", "stripes", "asphalt", "grass", "carbon"};
     const auto level = [](float c) { return static_cast<int>(std::lround(255.0f * std::min(1.0f, std::max(0.0f, c)))); };
     for (std::size_t pi = 0; pi < patterns.size(); ++pi) {
         for (const float footprint : {0.0f, 0.0004f, 0.005f, 0.07f, 1.5f}) {

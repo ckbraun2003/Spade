@@ -110,6 +110,25 @@ float pattern_square_filtered(float u, float a) {
     return (pattern_tri(shifted + 0.5 * a) - pattern_tri(shifted - 0.5 * a)) / a;
 }
 
+// render/surface_pattern.hpp's pattern_phase_filtered(): the phase i^floor(u) (the carbon weave's factor), box-filtered exactly over `a` cells, as a complex number in a vec2 (re, im).
+vec2 pattern_phase_filtered(float u, float a) {
+    const vec2 E[4] = vec2[4](vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(-1.0, 0.0), vec2(0.0, -1.0));
+    const vec2 S[4] = vec2[4](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
+    precise float c = min(PATTERN_LIMIT, max(-PATTERN_LIMIT, u));
+    precise float shifted = c + PATTERN_EDGE;
+    if (!(a > 1.0e-5)) return E[int(floor(shifted)) & 3];
+    if (a >= 1.0e4) return vec2(0.0);
+    precise float th = shifted + 0.5 * a;
+    precise float tl = shifted - 0.5 * a;
+    float fh = floor(th);
+    float fl = floor(tl);
+    int mh = int(fh) & 3;
+    int ml = int(fl) & 3;
+    vec2 gh = S[mh] + E[mh] * (th - fh);
+    vec2 gl = S[ml] + E[ml] * (tl - fl);
+    return (gh - gl) / a;
+}
+
 int pattern_cell(float v) {
     precise float c = min(PATTERN_LIMIT, max(-PATTERN_LIMIT, v));
     precise float shifted = c + PATTERN_EDGE;
@@ -133,6 +152,17 @@ vec3 pattern_albedo(PatternParams p, vec3 position, vec3 footprint) {
         } else {
             wave = pattern_square_filtered(ux, footprint.x * inv);
         }
+        vec3 mean = 0.5 * (p.colour_a.rgb + p.colour_b.rgb);
+        return mean + abs(wave) * ((wave >= 0.0 ? p.colour_a.rgb : p.colour_b.rgb) - mean);
+    }
+    if (p.kind == 5u) {
+        // the carbon weave: Re(P) + Im(P) of the product of the three axes' filtered phases (see surface_pattern.hpp)
+        vec2 px = pattern_phase_filtered(position.x * inv, footprint.x * inv);
+        vec2 py = pattern_phase_filtered(position.y * inv, footprint.y * inv);
+        vec2 pz = pattern_phase_filtered(position.z * inv, footprint.z * inv);
+        vec2 pxy = vec2(px.x * py.x - px.y * py.y, px.x * py.y + px.y * py.x);
+        vec2 q = vec2(pxy.x * pz.x - pxy.y * pz.y, pxy.x * pz.y + pxy.y * pz.x);
+        float wave = min(1.0, max(-1.0, q.x + q.y));
         vec3 mean = 0.5 * (p.colour_a.rgb + p.colour_b.rgb);
         return mean + abs(wave) * ((wave >= 0.0 ? p.colour_a.rgb : p.colour_b.rgb) - mean);
     }

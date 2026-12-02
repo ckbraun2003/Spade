@@ -715,17 +715,42 @@ namespace {
 
 }  // namespace
 
-// The carbon pin's twin for the sensor. render() refuses a pattern kind it cannot draw (carbon is kind 5 until slice D) by name before any pixel; a camera frame refuses it the same way, naming the material and the
-// kind, and writes no frame. (It passed before the sensor validated: the sensor drew a carbon material as if it had no pattern.)
-TEST(RenderPbrRaster, TheCameraSensorRefusesACarbonMaterialByNameAndWritesNoFrame) {
+// The sensor refuses a pattern kind the renderers do not have by name, as render() does (a kind past carbon here; before slice D the same test held carbon, kind 5), naming the material and the kind, and writes no
+// frame. (It passed before the sensor validated: the sensor drew such a material as if it had no pattern.)
+TEST(RenderPbrRaster, TheCameraSensorRefusesAKindPastCarbonByNameAndWritesNoFrame) {
+    RenderScene scene = sensor_wall_scene();
+    spade::render::SurfacePattern past;
+    past.kind = static_cast<spade::render::PatternKind>(6);
+    scene.materials[0].pattern = past;
+    const auto frame = sensor_frame(scene);
+    ASSERT_FALSE(frame.has_value()) << "a kind past carbon is refused by the sensor, not drawn";
+    EXPECT_NE(frame.error().context.find("materials[0].pattern"), std::string::npos) << frame.error().context;
+    EXPECT_NE(frame.error().context.find("kind 6"), std::string::npos) << frame.error().context;
+}
+
+// A camera frame draws a carbon material: the wall's image shows both tones (a 0.5 m tow, point sampled) and equals the same wall with the pattern set to the one function pattern_albedo at each pixel's hit.
+TEST(RenderPbrRaster, TheCameraSensorDrawsACarbonMaterialsTwoTones) {
     RenderScene scene = sensor_wall_scene();
     spade::render::SurfacePattern carbon;
-    carbon.kind = static_cast<spade::render::PatternKind>(5);
+    carbon.kind = spade::render::PatternKind::carbon;
+    carbon.colour_a = glm::vec3(1.0f, 0.0f, 0.0f);
+    carbon.colour_b = glm::vec3(0.0f, 0.0f, 1.0f);
+    carbon.scale_m = 0.5f;
     scene.materials[0].pattern = carbon;
+    scene.materials[0].base_color = glm::vec4(1.0f);
     const auto frame = sensor_frame(scene);
-    ASSERT_FALSE(frame.has_value()) << "a carbon material is refused by the sensor, not drawn";
-    EXPECT_NE(frame.error().context.find("materials[0].pattern"), std::string::npos) << frame.error().context;
-    EXPECT_NE(frame.error().context.find("kind 5"), std::string::npos) << frame.error().context;
+    ASSERT_TRUE(frame.has_value()) << (frame ? "" : frame.error().context);
+    const uint32_t w = sensor_desc().lens.width, h = sensor_desc().lens.height;
+    int red = 0, blue = 0;
+    for (uint32_t j = 0; j < h; ++j) {
+        for (uint32_t i = 0; i < w; ++i) {
+            const int r = frame->image[(0 * h + j) * w + i], b = frame->image[(2 * h + j) * w + i];
+            if (r > 2 * b + 40) ++red;
+            if (b > 2 * r + 40) ++blue;
+        }
+    }
+    EXPECT_GT(red, 10) << "colour_a tows show in the camera frame";
+    EXPECT_GT(blue, 10) << "colour_b tows show in the camera frame";
 }
 
 // A pbr the renderers cannot use is refused by the sensor by name too, as render() refuses it (the sensor took *material.pbr as it was).
@@ -1003,4 +1028,101 @@ TEST(RenderPbrRaster, MB14TheMeshTheAnalyticGroundAndAMarchedSlabAreAllTheOneFun
         }
     }
     EXPECT_EQ(checked, 18);
+}
+
+// MD4 -- a PATTERNED PBR material (pbr + a checker of 2 m cells in red and blue) on the raster and the sensor: every pixel well inside a cell takes that cell's colour as the albedo of shade_pixel_pbr, on the
+// analytic ground, on a mesh floor and in a camera frame. The reference is the model's own function at the cell's colour (pixels within 0.4 m of a cell edge, or farther than 12 m, are left out: the pixel's
+// footprint smooths the edge there).
+TEST(RenderPbrRaster, MD4APatternedPbrMaterialTakesThePatternAsItsAlbedoOnTheGroundTheMeshAndTheSensor) {
+    spade::render::SurfacePattern checker;
+    checker.kind = spade::render::PatternKind::checker;
+    checker.colour_a = glm::vec3(0.9f, 0.1f, 0.1f);
+    checker.colour_b = glm::vec3(0.1f, 0.2f, 0.9f);
+    checker.scale_m = 2.0f;
+    const PbrParams params{0.0f, 0.4f};
+    Material m{glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), 0u};
+    m.pbr = params;
+    m.pattern = checker;
+    const glm::vec3 toward_sun(0.1f, 0.6f, -0.8f);
+    const Camera cam = ground_camera(3.0f, 0.6f);
+    const auto cell_colour = [&](double x, double z) {  // the hard checker at y = 0: the x and z waves' product picks the tone
+        const int cx = static_cast<int>(std::floor(x / 2.0 + 1.0e-3)), cz = static_cast<int>(std::floor(z / 2.0 + 1.0e-3));
+        return ((cx + cz) & 1) == 0 ? checker.colour_a : checker.colour_b;
+    };
+    const auto near_edge = [&](double x, double z) {
+        const double fx = x / 2.0 - std::floor(x / 2.0), fz = z / 2.0 - std::floor(z / 2.0);
+        return fx * 2.0 < 0.4 || (1.0 - fx) * 2.0 < 0.4 || fz * 2.0 < 0.4 || (1.0 - fz) * 2.0 < 0.4;
+    };
+
+    RenderScene ground = base_scene(m, toward_sun);
+    ground.lighting.sky_zenith = glm::vec3(0.2f, 0.3f, 0.6f);
+    ground.lighting.sky_horizon = glm::vec3(0.6f, 0.7f, 0.9f);
+    ground.ground_planes.push_back(spade::render::GroundPlane{.normal = glm::vec3(0.0f, 1.0f, 0.0f), .offset = 0.0f, .material = 0});
+    ground.has_ground = true;
+    RenderScene mesh = base_scene(m, toward_sun);
+    mesh.lighting = ground.lighting;
+    {
+        spade::render::MeshData q;
+        constexpr float h = 30.0f;
+        q.positions = {{-h, 0.0f, -h}, {-h, 0.0f, h}, {h, 0.0f, h}, {h, 0.0f, -h}};
+        q.normals = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+        q.indices = {0, 1, 2, 0, 2, 3};
+        q.submesh_first_index = {0};
+        q.submesh_index_count = {6};
+        q.submesh_material = {0};
+        mesh.meshes.push_back(q);
+        spade::render::DrawItem d;
+        d.mesh_index = 0;
+        mesh.statics.push_back(d);
+    }
+    int checked = 0;
+    for (const auto& [name, scene] : {std::pair<const char*, const RenderScene*>{"ground", &ground}, {"mesh", &mesh}}) {
+        const auto f = draw_with(*scene, cam, false, false, 0.0f);
+        int seen_a = 0, seen_b = 0;
+        for (uint32_t y = 0; y < kSide; ++y) {
+            for (uint32_t x = 0; x < kSide; ++x) {
+                const glm::dvec3 dir = pixel_ray(cam, x, y);
+                if (dir.y > -0.2) continue;
+                const glm::dvec3 hit = glm::dvec3(cam.position) + dir * (3.0 / -dir.y);
+                if (glm::length(hit - glm::dvec3(cam.position)) > 12.0 || near_edge(hit.x, hit.z)) continue;
+                const glm::vec3 colour = cell_colour(hit.x, hit.z);
+                const spade::render::PbrShaded shaded = spade::render::shade_pixel_pbr(colour, params, scene->lighting, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(-dir));
+                const glm::vec3 want = glm::clamp(shaded.combined(), 0.0f, 1.0f) * 255.0f;
+                for (int c = 0; c < 3; ++c) EXPECT_LE(std::abs(channel_of(f, x, y, c) - static_cast<int>(std::lround(want[c]))), 1) << name << " pixel " << x << "," << y << " channel " << c;
+                (colour == checker.colour_a ? seen_a : seen_b)++;
+                ++checked;
+            }
+        }
+        EXPECT_GT(seen_a, 30) << name << ": the first tone's cells were checked";
+        EXPECT_GT(seen_b, 30) << name << ": the second tone's cells were checked";
+    }
+    EXPECT_GT(checked, 400);
+
+    // the sensor: a wall at z = 5.5 facing the camera (cells of 2 m, x and y varying), pbr + the checker, a point sample, within 1 level of the same function at the cell's colour
+    RenderScene wall = sensor_wall_scene();
+    for (glm::vec3& v : wall.meshes[0].positions) v.z = 5.5f;
+    wall.materials[0] = m;
+    wall.lighting = ground.lighting;
+    wall.lighting.sun_direction = glm::normalize(glm::vec3(0.3f, 0.2f, -1.0f));
+    const auto frame = sensor_frame(wall);
+    ASSERT_TRUE(frame.has_value()) << (frame ? "" : frame.error().context);
+    const spade::render::CameraFrameDesc d = sensor_desc();
+    int sensor_checked = 0;
+    for (uint32_t j = 0; j < d.lens.height; ++j) {
+        for (uint32_t i = 0; i < d.lens.width; ++i) {
+            const glm::dvec3 dir = glm::normalize(d.camera_to_world * spade::render::lens_ray(d.lens, i + 0.5, j + 0.5));
+            const glm::dvec3 hit = dir * (5.5 / dir.z);
+            if (std::abs(hit.x) > 2.8 || std::abs(hit.y) > 2.8) continue;
+            const auto frac_ok = [](double v) { const double f = v / 2.0 - std::floor(v / 2.0); return f * 2.0 > 0.3 && (1.0 - f) * 2.0 > 0.3; };
+            if (!frac_ok(hit.x) || !frac_ok(hit.y)) continue;
+            const int cx = static_cast<int>(std::floor(hit.x / 2.0)), cy = static_cast<int>(std::floor(hit.y / 2.0)), cz = static_cast<int>(std::floor(5.5 / 2.0));
+            const glm::vec3 colour = ((cx + cy + cz) & 1) == 0 ? checker.colour_a : checker.colour_b;  // the 3D checker: the product of three square waves
+            const spade::render::PbrShaded shaded = spade::render::shade_pixel_pbr(colour, params, wall.lighting, glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(-dir));
+            const glm::vec3 lin = glm::clamp(shaded.combined(), 0.0f, 1.0f);
+            const int ref[3] = {spade::srgb_from_linear(static_cast<double>(lin.x)), spade::srgb_from_linear(static_cast<double>(lin.y)), spade::srgb_from_linear(static_cast<double>(lin.z))};
+            for (uint32_t c = 0; c < 3; ++c) EXPECT_LE(std::abs(static_cast<int>(frame->image[(c * d.lens.height + j) * d.lens.width + i]) - ref[c]), 1) << "sensor pixel " << i << "," << j << " channel " << c;
+            ++sensor_checked;
+        }
+    }
+    EXPECT_GT(sensor_checked, 20);
 }

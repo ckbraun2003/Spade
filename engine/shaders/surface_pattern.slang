@@ -105,6 +105,25 @@ float pattern_square_filtered(float u, float a) {
     return (pattern_tri(shifted + 0.5f * a) - pattern_tri(shifted - 0.5f * a)) / a;
 }
 
+// pattern_phase_filtered(): the phase i^floor(u) (the carbon weave's factor), box-filtered exactly over `a` cells, as a complex number in a float2 (re, im).
+float2 pattern_phase_filtered(float u, float a) {
+    const float2 E[4] = { float2(1.0f, 0.0f), float2(0.0f, 1.0f), float2(-1.0f, 0.0f), float2(0.0f, -1.0f) };
+    const float2 S[4] = { float2(0.0f, 0.0f), float2(1.0f, 0.0f), float2(1.0f, 1.0f), float2(0.0f, 1.0f) };
+    precise float c = min(PATTERN_LIMIT, max(-PATTERN_LIMIT, u));
+    precise float shifted = c + PATTERN_EDGE;
+    if (!(a > 1.0e-5f)) return E[(int)floor(shifted) & 3];
+    if (a >= 1.0e4f) return float2(0.0f, 0.0f);
+    precise float th = shifted + 0.5f * a;
+    precise float tl = shifted - 0.5f * a;
+    const float fh = floor(th);
+    const float fl = floor(tl);
+    const int mh = (int)fh & 3;
+    const int ml = (int)fl & 3;
+    const float2 gh = S[mh] + E[mh] * (th - fh);
+    const float2 gl = S[ml] + E[ml] * (tl - fl);
+    return (gh - gl) / a;
+}
+
 float3 pattern_albedo(PatternParams p, float3 position, float3 footprint) {
     if (p.kind == 0u) return p.colour_a.rgb;
     precise float inv = p.inv_scale;
@@ -122,6 +141,17 @@ float3 pattern_albedo(PatternParams p, float3 position, float3 footprint) {
         } else {
             wave = pattern_square_filtered(ux, footprint.x * inv);
         }
+        const float3 mean = 0.5f * (p.colour_a.rgb + p.colour_b.rgb);
+        return mean + abs(wave) * ((wave >= 0.0f ? p.colour_a.rgb : p.colour_b.rgb) - mean);
+    }
+    if (p.kind == 5u) {
+        // the carbon weave: Re(P) + Im(P) of the product of the three axes' filtered phases (see surface_pattern.hpp)
+        const float2 px = pattern_phase_filtered(position.x * inv, footprint.x * inv);
+        const float2 py = pattern_phase_filtered(position.y * inv, footprint.y * inv);
+        const float2 pz = pattern_phase_filtered(position.z * inv, footprint.z * inv);
+        const float2 pxy = float2(px.x * py.x - px.y * py.y, px.x * py.y + px.y * py.x);
+        const float2 q = float2(pxy.x * pz.x - pxy.y * pz.y, pxy.x * pz.y + pxy.y * pz.x);
+        const float wave = min(1.0f, max(-1.0f, q.x + q.y));
         const float3 mean = 0.5f * (p.colour_a.rgb + p.colour_b.rgb);
         return mean + abs(wave) * ((wave >= 0.0f ? p.colour_a.rgb : p.colour_b.rgb) - mean);
     }
