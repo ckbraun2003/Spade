@@ -3,7 +3,9 @@
 
 #include "render_gl/gl_renderer.hpp"
 #include "render_gl/pattern_glsl.hpp"
+#include "render_gl/pbr_glsl.hpp"
 #include "render/surface_pattern.hpp"
+#include "render/pbr_lite.hpp"  // validate_material_surfaces(), the one validator the CPU draw uses
 
 #include <bit>
 #include <algorithm>
@@ -969,8 +971,8 @@ constexpr const char* kSurfaceSrc = R"GLSL(
 struct GpuMaterial {
     vec4 base_color;
     uint shading;
-    uint pad0;
-    uint pad1;
+    float metallic;    // realistic-materials slice C: pbr's metallic, 0 without pbr
+    float roughness;   // pbr's roughness; 0 is NO pbr (a real roughness is 0.04 or more, validate_pbr)
     uint pad2;
 };
 
@@ -1009,6 +1011,17 @@ vec3 shade_surface(uint shading, vec3 base, vec3 n, vec3 world, vec3 receiver_n)
         lit = base * (uAmbient + uSunColor * uSunIntensity * ndl * sample_shadow(world, receiver_n));
     }
     // SR-17a, per pixel along this pixel's own ray, as raster_cpu does it.
+    vec3 eye_to_surface = world - uCamPos;
+    return horizon_blend(lit, sky_gradient_color(eye_to_surface), length(eye_to_surface));
+}
+
+// Realistic-materials slice C: a lambert material that carries pbr is shaded PER PIXEL by shade_pixel_pbr (pbr_glsl.hpp, the twin of render/pbr_lite.hpp), as raster_cpu's mesh, ground and marched-subtree paths do:
+// the shadow removes the sun's two terms only (combined - sun * (1 - lit)), then the SR-17a blend. `to_eye` is the unit direction from the surface to the eye.
+vec3 shade_surface_pbr(vec3 base, float metallic, float roughness, vec3 n, vec3 world, vec3 receiver_n, vec3 to_eye) {
+    vec3 combined;
+    vec3 sun_part;
+    shade_pixel_pbr(base, metallic, roughness, uSunDir, uSunColor, uSunIntensity, uAmbient, n, to_eye, combined, sun_part);
+    vec3 lit = combined - sun_part * (1.0 - sample_shadow(world, receiver_n));
     vec3 eye_to_surface = world - uCamPos;
     return horizon_blend(lit, sky_gradient_color(eye_to_surface), length(eye_to_surface));
 }
@@ -1120,7 +1133,13 @@ void main() {
         }
     }
     vec3 face = flow_face_normal(vWorld);  // in uniform control flow, as it asks
-    vec3 shaded = shade_surface(m.shading, base, normalize(vNormal), vWorld, face);
+    vec3 shaded;
+    if (uMode == 0u && !planar_applied && m.shading == 0u && m.roughness > 0.0) {
+        // slice C: the albedo is the pattern's at this pixel when the material has one (above), else the material's colour; the eye is this pixel's own
+        shaded = shade_surface_pbr(base, m.metallic, m.roughness, normalize(vNormal), vWorld, face, normalize(uCamPos - vWorld));
+    } else {
+        shaded = shade_surface(m.shading, base, normalize(vNormal), vWorld, face);
+    }
     if (uSeeThrough != 0u) {  // blended over the frame, no flow colouring (raster_cpu's see-through pass)
         fragColor = vec4(shaded, clamp(m.base_color.a, 0.0, 1.0));
         return;
@@ -1153,9 +1172,9 @@ struct GroundPlaneGpu {
     vec3 grid_u;     // ground_plane_basis()
     uint pattern_slot;  // the material's index in the pattern set when the ground takes a pattern, else 0xFFFFFFFF
     vec3 grid_v;
-    float pad1;
+    float metallic;   // slice C: a pbr ground's metallic
     vec3 sun;
-    float pad2;
+    float roughness;  // a pbr ground's roughness; 0 is no pbr. `color` is then the material's own colour (the shader lights it), `sun` unused
 };
 layout(std430, binding = 3) readonly buffer GroundPlanes { GroundPlaneGpu uPlanes[]; };
 // O168 on the ground: the same per-material pattern set the mesh pass reads (binding 13).
@@ -1169,6 +1188,10 @@ uniform float uInvTanHalfFov;
 uniform float uAspect;
 uniform vec2 uViewport;
 uniform uint uPlaneCount;  // 0 outside shaded mode (SR-22) and the sensor modes
+uniform vec3 uSunDir;      // slice C: the sun and the ambient, for a pbr ground's per-pixel shading
+uniform vec3 uSunColor;
+uniform vec3 uAmbient;
+uniform float uSunIntensity;
 uniform mat4 uSensorViewProj;  // the sensor modes: the ground's depth
 uniform uint uGridEnabled;
 uniform vec3 uGridColor;
@@ -1271,11 +1294,23 @@ void main() {
         vec3 hit = uCamPos + ray * best_t;
         float view_distance = sqrt(dot(ray, ray)) * best_t;
         // Shaded, then shadowed, then gridded, then blended: raster_cpu's order.
-        color = uPlanes[best].color - uPlanes[best].sun * (1.0 - sample_shadow(hit, uPlanes[best].normal));
+        float lit = sample_shadow(hit, uPlanes[best].normal);
+        color = uPlanes[best].color - uPlanes[best].sun * (1.0 - lit);
         // What the ray changes by one pixel (right, down): the same terms the ray itself is built from.
         vec3 step_x = uRight * (2.0 * uAspect / (uInvTanHalfFov * uViewport.x));
         vec3 step_y = uUp * (-2.0 / (uInvTanHalfFov * uViewport.y));
-        if (uPlanes[best].pattern_slot != 0xFFFFFFFFu) {
+        if (uPlanes[best].roughness > 0.0) {
+            // Slice C, a pbr ground, as raster_cpu's: shade_pixel_pbr at this pixel's own hit and eye ray, the albedo the pattern's at the hit (the same footprint) or the material's colour, and the shadow
+            // taking the sun's two terms only. This replaces the colour above; the grid and the haze below act on it as on any ground colour.
+            vec3 base = uPlanes[best].color;
+            if (uPlanes[best].pattern_slot != 0xFFFFFFFFu) {
+                base = pattern_albedo(uPatterns[uPlanes[best].pattern_slot], hit, pattern_footprint(best_t, ray, step_x, step_y, uPlanes[best].normal));
+            }
+            vec3 combined;
+            vec3 sun_part;
+            shade_pixel_pbr(base, uPlanes[best].metallic, uPlanes[best].roughness, uSunDir, uSunColor, uSunIntensity, uAmbient, uPlanes[best].normal, -ray / sqrt(dot(ray, ray)), combined, sun_part);
+            color = combined - sun_part * (1.0 - lit);
+        } else if (uPlanes[best].pattern_slot != 0xFFFFFFFFu) {
             // a patterned ground was lit as a white material on the host: the albedo at the hit, after the shadow, as raster_cpu does
             color *= pattern_albedo(uPatterns[uPlanes[best].pattern_slot], hit, pattern_footprint(best_t, ray, step_x, step_y, uPlanes[best].normal));
         }
@@ -1891,7 +1926,13 @@ void main() {
         return;
     }
     vec3 n_eye = dot(n, uCamPos - p) < 0.0 ? -n : n;
-    fragColor = vec4(flow_colour_surface(p, n_eye, uSubtreeFlowWall, shade_surface(m.shading, base, n, p, n)), 1.0);
+    vec3 shaded;
+    if (uMode == 0u && m.shading == 0u && m.roughness > 0.0) {
+        shaded = shade_surface_pbr(base, m.metallic, m.roughness, n, p, n, -dir);  // slice C: raster_cpu's marcher uses -ray.dir_world for the eye
+    } else {
+        shaded = shade_surface(m.shading, base, n, p, n);
+    }
+    fragColor = vec4(flow_colour_surface(p, n_eye, uSubtreeFlowWall, shaded), 1.0);
 }
 )GLSL";
 
@@ -1899,7 +1940,9 @@ void main() {
 struct GpuMaterial {
     glm::vec4 base_color{0.72f, 0.72f, 0.74f, 1.0f};
     uint32_t shading = 0;
-    uint32_t pad0 = 0, pad1 = 0, pad2 = 0;
+    float metallic = 0.0f;   // slice C: pbr, as the shader's GpuMaterial; roughness 0 is no pbr
+    float roughness = 0.0f;
+    uint32_t pad2 = 0;
 };
 static_assert(sizeof(GpuMaterial) == 32, "std430 layout must match the shader's GpuMaterial");
 
@@ -1922,9 +1965,9 @@ struct GpuGroundPlane {
     glm::vec3 grid_u{0.0f};
     uint32_t pattern_slot = 0xFFFFFFFFu;
     glm::vec3 grid_v{0.0f};
-    float pad1 = 0.0f;
-    glm::vec3 sun{0.0f};  // the sun term a shadowed ground pixel loses
-    float pad2 = 0.0f;
+    float metallic = 0.0f;  // slice C: a pbr ground (see the shader); roughness 0 is no pbr
+    glm::vec3 sun{0.0f};    // the sun term a shadowed ground pixel loses
+    float roughness = 0.0f;
 };
 static_assert(sizeof(GpuGroundPlane) == 80, "std430 layout must match the shader's GroundPlaneGpu");
 
@@ -2364,6 +2407,7 @@ struct GlRenderer::Impl {
         GLint plane_count = -1, grid_enabled = -1, grid_color = -1, grid_spacing = -1, grid_half_width = -1;
         GLint grid_width_growth = -1, grid_fade_distance = -1;
         GLint sky_zenith = -1, sky_horizon = -1, horizon_strength = -1, horizon_onset = -1;
+        GLint sun_dir = -1, sun_color = -1, ambient = -1, sun_intensity = -1;  // slice C: a pbr ground is lit in the shader
     } bg;
 
     struct FieldUniforms {
@@ -2643,11 +2687,11 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
     Program programs[] = {
         {"mesh",
          {kGlslVersion, kCommonSrc, kVertexSrc},
-         {kGlslVersion, kCommonSrc, kSurfaceSrc, kFlowSampleSrc, kSensorSrc, kFlowSurfaceSrc, spade::render_gl::kPatternGlsl, kFragmentSrc},
+         {kGlslVersion, kCommonSrc, spade::render_gl::kPbrGlsl, kSurfaceSrc, kFlowSampleSrc, kSensorSrc, kFlowSurfaceSrc, spade::render_gl::kPatternGlsl, kFragmentSrc},
          &impl->program},
         {"background",
          {kGlslVersion, kBackgroundVertexSrc},
-         {kGlslVersion, kCommonSrc, kFlowSampleSrc, kSensorSrc, spade::render_gl::kPatternGlsl, kBackgroundFragmentSrc},
+         {kGlslVersion, kCommonSrc, spade::render_gl::kPbrGlsl, kFlowSampleSrc, kSensorSrc, spade::render_gl::kPatternGlsl, kBackgroundFragmentSrc},
          &impl->background_program},
         {"field", {kGlslVersion, kFieldVertexSrc}, {kGlslVersion, kFieldFragmentSrc}, &impl->field_program},
         {"overlay", {kGlslVersion, kOverlayVertexSrc}, {kGlslVersion, kOverlayFragmentSrc}, &impl->overlay_program},
@@ -2662,7 +2706,7 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
          &impl->caster_program},
         {"csg",
          {kGlslVersion, kCsgVertexSrc},
-         {kGlslVersion, kCommonSrc, kSurfaceSrc, kSdfSrc, kFlowSampleSrc, kSensorSrc, kFlowSurfaceSrc,
+         {kGlslVersion, kCommonSrc, spade::render_gl::kPbrGlsl, kSurfaceSrc, kSdfSrc, kFlowSampleSrc, kSensorSrc, kFlowSurfaceSrc,
           kCsgFragmentSrc},
          &impl->csg_program},
     };
@@ -2729,6 +2773,10 @@ Result<std::unique_ptr<GlRenderer>> GlRenderer::create(GlProcLoader loader, cons
     bg.sky_horizon = gl.GetUniformLocation(b, "uSkyHorizon");
     bg.horizon_strength = gl.GetUniformLocation(b, "uHorizonStrength");
     bg.horizon_onset = gl.GetUniformLocation(b, "uHorizonOnset");
+    bg.sun_dir = gl.GetUniformLocation(b, "uSunDir");
+    bg.sun_color = gl.GetUniformLocation(b, "uSunColor");
+    bg.ambient = gl.GetUniformLocation(b, "uAmbient");
+    bg.sun_intensity = gl.GetUniformLocation(b, "uSunIntensity");
 
     gl.GenBuffers(1, &impl->ssbo_transforms);
     gl.GenBuffers(1, &impl->ssbo_overrides);
@@ -2967,12 +3015,10 @@ Result<void> GlRenderer::upload_scene(const render::RenderScene& scene) {
                                              " normals"});
         }
     }
-    for (size_t i = 0; i < scene.materials.size(); ++i) {  // O168: refused by name, as the CPU's draw does, before anything is uploaded
-        if (scene.materials[i].pattern) {
-            if (Result<void> valid = render::validate_surface_pattern(*scene.materials[i].pattern); !valid) {
-                return std::unexpected(Error{valid.error().code, "GlRenderer::upload_scene: materials[" + std::to_string(i) + "].pattern: " + valid.error().context});
-            }
-        }
+    // O168 and slice C: every material held to what the renderers can draw by the ONE validator the CPU's draw calls (a pattern kind or field, a pbr outside its range), refused by name before anything is uploaded;
+    // the words are the CPU's own after this renderer's prefix.
+    if (Result<void> valid = render::validate_material_surfaces(scene.materials); !valid) {
+        return std::unexpected(Error{valid.error().code, "GlRenderer::upload_scene: " + valid.error().context});
     }
     if (scene.planar_texture.has_value()) {
         if (Result<void> valid = render::validate_planar_texture(*scene.planar_texture); !valid) {
@@ -3110,6 +3156,10 @@ Result<void> GlRenderer::upload_scene(const render::RenderScene& scene) {
         GpuMaterial g;
         g.base_color = m.base_color;
         g.shading = m.shading;
+        if (m.pbr) {
+            g.metallic = m.pbr->metallic;
+            g.roughness = m.pbr->roughness;
+        }
         s.gpu_materials.push_back(g);
         GpuPattern pattern;
         if (m.pattern) {
@@ -3556,6 +3606,13 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
             const render::ShadedColor shade = render::shade_vertex_color(patterned_ground ? white_ground : ground_material, scene.lighting, gp.normal);
             g.color = shade.combined;
             g.sun = shade.sun;
+            if (shaded && ground_material.shading == 0u && ground_material.pbr.has_value()) {
+                // slice C: the shader lights a pbr ground per pixel, so it gets the material's own colour (a pattern, if any, replaces it per pixel) and no host-shaded sun term
+                g.metallic = ground_material.pbr->metallic;
+                g.roughness = ground_material.pbr->roughness;
+                g.color = glm::vec3(ground_material.base_color);
+                g.sun = glm::vec3(0.0f);
+            }
             const double n_dot_cam = static_cast<double>(gp.normal.x) * camera.position.x +
                                      static_cast<double>(gp.normal.y) * camera.position.y +
                                      static_cast<double>(gp.normal.z) * camera.position.z;
@@ -3836,6 +3893,10 @@ Result<void> GlRenderer::draw(const render::RenderScene& scene, const render::Ca
         gl.Uniform3fv(bg.sky_horizon, 1, glm::value_ptr(light.sky_horizon));
         gl.Uniform1f(bg.horizon_strength, horizon_strength);
         gl.Uniform1f(bg.horizon_onset, options.horizon_blend_onset);
+        gl.Uniform3fv(bg.sun_dir, 1, glm::value_ptr(light.sun_direction));
+        gl.Uniform3fv(bg.sun_color, 1, glm::value_ptr(light.sun_color));
+        gl.Uniform3fv(bg.ambient, 1, glm::value_ptr(light.ambient_color));
+        gl.Uniform1f(bg.sun_intensity, light.sun_intensity);
         set_shadow_uniforms(s.bg_shadow);
         gl.BindVertexArray(s.empty_vao);
         gl.DrawArrays(GL_TRIANGLES, 0, 3);

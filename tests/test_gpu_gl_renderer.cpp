@@ -6079,4 +6079,358 @@ TEST_F(GpuGlRenderer, AnExtrapolatedSurfaceColouringWithNoSearchMatchesTheCpu) {
     EXPECT_EQ(band.over_two, 0u);
 }
 
+// ---------------------------------------------------------------------------
+// Realistic materials, slice C (docs/design/rendering/plans/2026-12-01-realistic-materials.md; TD's bars MC1 to MC3): PBR-lite on GL. A lambert material that carries `pbr` is shaded per pixel by the one model
+// (render/pbr_lite.hpp's shade_pixel_pbr, its GLSL twin render_gl/pbr_glsl.hpp) on the mesh program, the analytic ground and the marched CSG subtree, and agrees with the CPU frame inside the EXISTING lit-path
+// band, which is CsgMatchesTheCpuWithinItsBand's: no covered pixel without the other path's within 1 px, and at most 1 level apart over the interior. No band looser than that is added; a measurement above it
+// is a finding to report, not a number to raise.
+//
+// Each scene is drawn at THREE views, in two skies: BLACK (the coverage mask and the diffuse and sun terms; the reflection sees only the ambient) and a COLOURED gradient (the sky reflection), compared over
+// the object's own interior pixels (every pixel whose 3x3 the black-sky CPU frame covers). A control proves the scene is pbr on the CPU: its CPU frame differs from the same scene without pbr.
+// ---------------------------------------------------------------------------
+namespace pbr_gl {
+
+using spade::render::PbrParams;
+
+constexpr size_t kBandMisses = 0;
+constexpr int kBandInterior = 1;
+
+[[nodiscard]] MeshData sphere_mesh(float radius, int rings, int segments) {
+    MeshData m;
+    for (int r = 0; r <= rings; ++r) {
+        const float theta = 3.14159265f * static_cast<float>(r) / static_cast<float>(rings);
+        for (int s = 0; s <= segments; ++s) {
+            const float phi = 6.2831853f * static_cast<float>(s) / static_cast<float>(segments);
+            const glm::vec3 n(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi));
+            m.positions.push_back(n * radius);
+            m.normals.push_back(n);
+        }
+    }
+    const int stride = segments + 1;
+    for (int r = 0; r < rings; ++r) {
+        for (int s = 0; s < segments; ++s) {
+            const auto a = static_cast<uint32_t>(r * stride + s);
+            const uint32_t b = a + 1u, c = a + static_cast<uint32_t>(stride), d = c + 1u;
+            m.indices.insert(m.indices.end(), {a, b, c, b, d, c});
+        }
+    }
+    m.submesh_first_index = {0};
+    m.submesh_index_count = {static_cast<uint32_t>(m.indices.size())};
+    m.submesh_material = {0};
+    return m;
+}
+
+[[nodiscard]] Camera view_of(float yaw_deg, float pitch_deg, float distance) {
+    const float yaw = glm::radians(yaw_deg), pitch = glm::radians(pitch_deg);
+    Camera camera;
+    camera.position = distance * glm::vec3(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch));
+    camera.orientation = glm::angleAxis(yaw, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(-pitch, glm::vec3(1.0f, 0.0f, 0.0f));
+    return camera;
+}
+
+void set_sky(RenderScene& scene, bool coloured) {
+    scene.lighting.sky_zenith = coloured ? glm::vec3(0.18f, 0.32f, 0.75f) : glm::vec3(0.0f);
+    scene.lighting.sky_horizon = coloured ? glm::vec3(0.72f, 0.82f, 0.95f) : glm::vec3(0.0f);
+}
+
+void drop_pbr(RenderScene& scene) {
+    for (Material& m : scene.materials) m.pbr.reset();
+}
+
+[[nodiscard]] RenderScene sphere_scene() {
+    RenderScene scene;
+    scene.meshes.push_back(sphere_mesh(1.0f, 40, 64));
+    Material m{.base_color = glm::vec4(0.85f, 0.55f, 0.3f, 1.0f)};
+    m.pbr = PbrParams{0.6f, 0.3f};
+    scene.materials = {m};
+    scene.statics.push_back(DrawItem{.mesh_index = 0, .local_to_world = glm::mat4(1.0f)});
+    scene.lighting.sun_direction = glm::normalize(glm::vec3(0.4f, 0.8f, 0.6f));
+    return scene;
+}
+
+[[nodiscard]] RenderScene ground_pbr_scene() {
+    RenderScene scene = make_ground_scene();
+    scene.materials[0].pbr = PbrParams{0.0f, 0.4f};
+    return scene;
+}
+
+[[nodiscard]] RenderScene csg_pbr_scene() {
+    spade::WorldBuilder b = csg_builder();
+    spade::MaterialDesc material{.name = "pbr", .base_color = {0.3f, 0.5f, 0.85f, 1.0f}};
+    material.pbr = spade::PbrDesc{0.5f, 0.35f};
+    b.material(material);
+    // a smooth union: only a subtract or a smooth union is marched (a plain union of primitives stays meshes)
+    b.sphere(0.9f, spade::SdfPose{.position = {-0.3f, 0.0f, 0.0f}}).material_for_last_node(0);
+    b.sphere(0.6f, spade::SdfPose{.position = {0.7f, 0.2f, 0.2f}}).material_for_last_node(0);
+    b.smooth_union(0.3f).material_for_last_node(0);
+    RenderScene scene = csg_scene_or_fail(b);
+    scene.lighting.sun_direction = glm::normalize(glm::vec3(0.4f, 0.8f, 0.6f));
+    return scene;
+}
+
+// The worst channel difference over the pixels whose 3x3 the black-sky CPU frame covers (the object's interior, away from any edge the two rasterizers place a pixel apart).
+struct MaskedWorst {
+    int worst = 0;
+    size_t pixels = 0;
+};
+
+[[nodiscard]] MaskedWorst worst_over_covered_interior(const std::vector<uint8_t>& cpu, const std::vector<uint8_t>& gl, const std::vector<uint8_t>& cpu_black_sky) {
+    MaskedWorst out;
+    if (cpu.size() != kPixels * 4u || gl.size() != kPixels * 4u || cpu_black_sky.size() != kPixels * 4u) {
+        ADD_FAILURE() << "a frame is missing";
+        return out;
+    }
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            bool interior = true;
+            for (int dy = -1; dy <= 1 && interior; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = std::clamp(x + dx, 0, kWidth - 1), ny = std::clamp(y + dy, 0, kHeight - 1);
+                    if (is_black(cpu_black_sky, static_cast<size_t>(ny) * kWidth + static_cast<size_t>(nx))) {
+                        interior = false;
+                        break;
+                    }
+                }
+            }
+            if (!interior) continue;
+            const size_t p = static_cast<size_t>(y) * kWidth + static_cast<size_t>(x);
+            ++out.pixels;
+            for (size_t ch = 0; ch < 3u; ++ch) out.worst = std::max(out.worst, std::abs(static_cast<int>(gl[p * 4u + ch]) - static_cast<int>(cpu[p * 4u + ch])));
+        }
+    }
+    return out;
+}
+
+struct SceneFrames {
+    std::vector<uint8_t> cpu_black, gl_black, cpu_sky, gl_sky, cpu_lambert_black;
+};
+
+void expect_view_in_band(const SceneFrames& f, const std::string& what, const std::string& device) {
+    ASSERT_EQ(f.gl_black.size(), kPixels * 4u) << what;
+    const SurfaceMatch m = match_surfaces(f.cpu_black, f.gl_black);
+    const MaskedWorst sky = worst_over_covered_interior(f.cpu_sky, f.gl_sky, f.cpu_black);
+    ASSERT_GT(m.cpu_covered, kPixels / 40u) << what << ": the CPU frame must show the scene";
+    EXPECT_GT(count_differing(f.cpu_black, f.cpu_lambert_black), 100u) << what << ": the scene is pbr on the CPU (its frame differs from the same scene without pbr)";
+    std::printf("[ pbr gl ] %-34s covered cpu %zu gl %zu, misses %zu/%zu, interior %zu worst %d (over 2: %zu), sky-reflection worst %d over %zu px; on %s\n", what.c_str(), m.cpu_covered, m.gl_covered,
+                m.cpu_misses, m.gl_misses, m.interior, m.max_interior, m.interior_over_2, sky.worst, sky.pixels, device.c_str());
+    EXPECT_LE(m.cpu_misses, kBandMisses) << what << ": CPU pixels with no GL surface within 1 px";
+    EXPECT_LE(m.gl_misses, kBandMisses) << what << ": GL pixels with no CPU surface within 1 px";
+    EXPECT_LE(m.max_interior, kBandInterior) << what << ": black-sky interior, levels";
+    EXPECT_GT(sky.pixels, kPixels / 40u) << what;
+    EXPECT_LE(sky.worst, kBandInterior) << what << ": coloured-sky interior (the sky reflection), levels";
+}
+
+}  // namespace pbr_gl
+
+using pbr_gl::PbrParams;
+
+// MC1, the sphere (the mesh program): a per-pixel pbr sphere at three views.
+TEST_F(GpuGlRenderer, MC1AMeshSphereWithPbrMatchesTheCpuAtThreeViews) {
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    struct V { float yaw, pitch, dist; };
+    for (const V v : {V{0.0f, 10.0f, 4.0f}, V{35.0f, 35.0f, 4.0f}, V{-60.0f, -15.0f, 3.5f}}) {
+        const Camera camera = pbr_gl::view_of(v.yaw, v.pitch, v.dist);
+        pbr_gl::SceneFrames f;
+        RenderScene black = pbr_gl::sphere_scene(), sky = pbr_gl::sphere_scene(), lambert = pbr_gl::sphere_scene();
+        pbr_gl::set_sky(black, false);
+        pbr_gl::set_sky(sky, true);
+        pbr_gl::set_sky(lambert, false);
+        pbr_gl::drop_pbr(lambert);
+        const RenderOptions options = comparable_options();
+        f.cpu_black = cpu_rgba(black, camera, options);
+        f.cpu_sky = cpu_rgba(sky, camera, options);
+        f.cpu_lambert_black = cpu_rgba(lambert, camera, options);
+        f.gl_black = draw_and_read(black, options, camera);
+        f.gl_sky = draw_and_read(sky, options, camera);
+        pbr_gl::expect_view_in_band(f, "sphere yaw " + std::to_string(static_cast<int>(v.yaw)) + " pitch " + std::to_string(static_cast<int>(v.pitch)), device);
+    }
+}
+
+// MC1, the ground (the analytic ground in the background program): a pbr ground at three views, from low to high.
+TEST_F(GpuGlRenderer, MC1AnAnalyticGroundWithPbrMatchesTheCpuAtThreeViews) {
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    const auto camera_at = [](float y, float pitch_deg) {
+        Camera camera;
+        camera.position = glm::vec3(0.3f, y, 6.0f);
+        camera.orientation = glm::angleAxis(glm::radians(pitch_deg), glm::vec3(1.0f, 0.0f, 0.0f));
+        return camera;
+    };
+    const Camera cameras[3] = {camera_at(0.6f, -6.0f), camera_at(1.7f, -12.0f), camera_at(7.0f, -35.0f)};
+    for (size_t i = 0; i < 3; ++i) {
+        pbr_gl::SceneFrames f;
+        RenderScene black = pbr_gl::ground_pbr_scene(), sky = pbr_gl::ground_pbr_scene(), lambert = pbr_gl::ground_pbr_scene();
+        pbr_gl::set_sky(black, false);
+        pbr_gl::set_sky(sky, true);
+        pbr_gl::set_sky(lambert, false);
+        pbr_gl::drop_pbr(lambert);
+        const RenderOptions options = comparable_options();
+        f.cpu_black = cpu_rgba(black, cameras[i], options);
+        f.cpu_sky = cpu_rgba(sky, cameras[i], options);
+        f.cpu_lambert_black = cpu_rgba(lambert, cameras[i], options);
+        f.gl_black = draw_and_read(black, options, cameras[i]);
+        f.gl_sky = draw_and_read(sky, options, cameras[i]);
+        pbr_gl::expect_view_in_band(f, "ground view " + std::to_string(i), device);
+    }
+}
+
+// MC1, the marched subtree (the CSG program): a pbr sphere-and-box subtree at three views.
+TEST_F(GpuGlRenderer, MC1AMarchedSubtreeWithPbrMatchesTheCpuAtThreeViews) {
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    struct V { float yaw, pitch, dist; };
+    for (const V v : {V{0.0f, 10.0f, 4.5f}, V{40.0f, 30.0f, 4.5f}, V{-55.0f, -10.0f, 4.0f}}) {
+        const Camera camera = pbr_gl::view_of(v.yaw, v.pitch, v.dist);
+        pbr_gl::SceneFrames f;
+        RenderScene black = pbr_gl::csg_pbr_scene(), sky = pbr_gl::csg_pbr_scene(), lambert = pbr_gl::csg_pbr_scene();
+        ASSERT_EQ(black.csg_subtrees.size(), 1u);
+        pbr_gl::set_sky(black, false);
+        pbr_gl::set_sky(sky, true);
+        pbr_gl::set_sky(lambert, false);
+        pbr_gl::drop_pbr(lambert);
+        const RenderOptions options = comparable_options();
+        f.cpu_black = cpu_rgba(black, camera, options);
+        f.cpu_sky = cpu_rgba(sky, camera, options);
+        f.cpu_lambert_black = cpu_rgba(lambert, camera, options);
+        f.gl_black = draw_and_read(black, options, camera);
+        f.gl_sky = draw_and_read(sky, options, camera);
+        pbr_gl::expect_view_in_band(f, "subtree yaw " + std::to_string(static_cast<int>(v.yaw)) + " pitch " + std::to_string(static_cast<int>(v.pitch)), device);
+    }
+}
+
+// MC1, shadowed: the shadow scene's ground and box, both pbr, with the static shadow map: GL's shadow lands where the CPU's does (0 misses) and inside it the two agree to the band; a shadow removes the
+// sun's two terms and keeps the sky reflection, on both.
+TEST_F(GpuGlRenderer, MC1AShadowedPbrSceneMatchesTheCpuAtThreeViews) {
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    RenderScene scene = make_shadow_scene(/*dynamic_caster=*/false);
+    scene.materials[0].pbr = PbrParams{0.0f, 0.45f};
+    scene.materials[1].pbr = PbrParams{0.7f, 0.3f};
+    RenderOptions on = comparable_options();
+    on.shadows = true;
+    const RenderOptions off = comparable_options();
+    Camera second = camera_over_shadow();
+    second.position = glm::vec3(2.5f, 3.5f, 4.0f);
+    second.orientation = glm::angleAxis(glm::radians(-25.0f), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::angleAxis(glm::radians(-0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    Camera third = camera_over_shadow();
+    third.position = glm::vec3(-3.0f, 6.0f, 1.0f);
+    third.orientation = glm::angleAxis(glm::radians(-65.0f), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::angleAxis(glm::radians(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    int index = 0;
+    for (const Camera& camera : {camera_over_shadow(), second, third}) {
+        const ShadowMatch m = match_shadows(cpu_rgba(scene, camera, on), cpu_rgba(scene, camera, off), draw_and_read(scene, on, camera), draw_and_read(scene, off, camera));
+        std::printf("[ pbr gl ] shadow view %d: shadowed cpu %zu gl %zu, misses %zu/%zu, interior %zu worst %d; on %s\n", index, m.cpu_shadowed, m.gl_shadowed, m.cpu_misses, m.gl_misses, m.interior,
+                    m.max_interior, device.c_str());
+        EXPECT_GT(m.cpu_shadowed, kPixels / 80u) << "view " << index << ": the CPU frame must hold a shadow";
+        EXPECT_LE(m.cpu_misses, pbr_gl::kBandMisses) << "view " << index;
+        EXPECT_LE(m.gl_misses, pbr_gl::kBandMisses) << "view " << index;
+        EXPECT_LE(m.max_interior, pbr_gl::kBandInterior) << "view " << index << ": inside the shadow, levels";
+        ++index;
+    }
+}
+
+// MC1, see-through over a pbr surface: the three see-through discs of RND-11 over the shadow scene's pbr ground and box, in the see-through band (1 level for the shading plus one for each blend layer: worst 2, at
+// most one pixel over two), at three views.
+TEST_F(GpuGlRenderer, MC1SeeThroughDiscsOverAPbrSurfaceMatchTheCpuAtThreeViews) {
+    const std::string device = renderer_->renderer_name() + " (" + renderer_->version_string() + ")";
+    const float alphas[3] = {0.25f, 0.4f, 0.6f};
+    const glm::vec3 colours[3] = {glm::vec3(1.0f, 0.3f, 0.2f), glm::vec3(0.2f, 0.9f, 0.3f), glm::vec3(0.3f, 0.4f, 1.0f)};
+    const float distance[3] = {3.0f, 3.5f, 4.0f};
+    const float lateral[3] = {-0.5f, 0.0f, 0.5f};
+    Camera second = camera_over_shadow();
+    second.position = glm::vec3(2.5f, 3.5f, 4.0f);
+    second.orientation = glm::angleAxis(glm::radians(-25.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    Camera third = camera_over_shadow();
+    third.position = glm::vec3(-3.0f, 6.0f, 1.0f);
+    third.orientation = glm::angleAxis(glm::radians(-65.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    int index = 0;
+    for (const Camera& camera : {camera_over_shadow(), second, third}) {
+        const glm::vec3 forward = camera.orientation * glm::vec3(0.0f, 0.0f, -1.0f);
+        const glm::vec3 right = camera.orientation * glm::vec3(1.0f, 0.0f, 0.0f);
+        RenderScene scene = make_shadow_scene(false);
+        scene.materials[0].pbr = PbrParams{0.0f, 0.45f};
+        scene.materials[1].pbr = PbrParams{0.7f, 0.3f};
+        const auto disc_mesh = static_cast<uint32_t>(scene.meshes.size());
+        scene.meshes.push_back(make_disc_mesh(0.8f, 24));
+        const auto first_material = static_cast<uint32_t>(scene.materials.size());
+        for (int k = 0; k < 3; ++k) scene.materials.push_back(Material{.base_color = glm::vec4(colours[k], alphas[k])});
+        for (int k = 0; k < 3; ++k) {
+            const glm::vec3 at = camera.position + forward * distance[k] + right * lateral[k];
+            scene.statics.push_back(DrawItem{.mesh_index = disc_mesh,
+                                             .local_to_world = glm::translate(glm::mat4(1.0f), at) * glm::mat4_cast(camera.orientation),
+                                             .material_override = first_material + static_cast<uint32_t>(k),
+                                             .see_through = true});
+        }
+        RenderOptions options = comparable_options();
+        options.shadows = true;
+        const std::vector<uint8_t> cpu = cpu_rgba(scene, camera, options);
+        const std::vector<uint8_t> gl = draw_and_read(scene, options, camera);
+        ASSERT_EQ(gl.size(), kPixels * 4u);
+        const ChannelDiff d = channel_diff(cpu, gl);
+        std::printf("[ pbr gl ] see-through view %d: worst %d levels, %zu over two, %zu pixels differ; on %s\n", index, d.worst, d.over_two, d.differing, device.c_str());
+        EXPECT_LE(d.worst, 2) << "view " << index << " " << device;
+        EXPECT_LE(d.over_two, 1u) << "view " << index;
+        ++index;
+    }
+}
+
+// MC2, nothing else moves: an unlit or emissive material ignores `pbr` on GL, as on the CPU: the GL frame with pbr is the GL frame without.
+TEST_F(GpuGlRenderer, MC2AnUnlitOrEmissiveMaterialIgnoresItsPbrOnGl) {
+    for (const uint32_t shading : {1u, 2u}) {
+        RenderScene with_pbr = pbr_gl::sphere_scene();
+        with_pbr.materials[0].shading = shading;
+        RenderScene without = with_pbr;
+        pbr_gl::drop_pbr(without);
+        const Camera camera = pbr_gl::view_of(25.0f, 20.0f, 4.0f);
+        const std::vector<uint8_t> a = draw_and_read(with_pbr, comparable_options(), camera);
+        const std::vector<uint8_t> b = draw_and_read(without, comparable_options(), camera);
+        ASSERT_EQ(a.size(), kPixels * 4u);
+        EXPECT_GT(count_non_black(a), kPixels / 40u) << "shading " << shading << ": the sphere shows";
+        EXPECT_EQ(count_differing(a, b), 0u) << "shading " << shading << ": pbr changes nothing on an unlit or emissive material";
+    }
+}
+
+// MC2, refusal: a bad pbr and a pattern kind past carbon are refused by GL at upload with the CPU's own words, before any pixel (the same one validator, validate_material_surfaces).
+TEST_F(GpuGlRenderer, MC2ABadMaterialIsRefusedOnGlWithTheCpusWordsBeforeAnyPixel) {
+    const auto bad_pbr = [](float metallic, float roughness) {
+        RenderScene scene = pbr_gl::sphere_scene();
+        scene.materials[0].pbr = PbrParams{metallic, roughness};
+        return scene;
+    };
+    const auto bad_kind = []() {
+        RenderScene scene = pbr_gl::sphere_scene();
+        spade::render::SurfacePattern past;
+        past.kind = static_cast<spade::render::PatternKind>(6);
+        scene.materials[0].pattern = past;
+        return scene;
+    };
+    const RenderScene scenes[3] = {bad_pbr(0.5f, 0.0f), bad_pbr(1.5f, 0.3f), bad_kind()};
+    for (size_t i = 0; i < 3; ++i) {
+        std::vector<uint8_t> bgrx(kPixels * 4u, 0xABu);
+        RenderTarget target{.pixels = std::span<uint8_t>(bgrx), .width = static_cast<uint32_t>(kWidth), .height = static_cast<uint32_t>(kHeight), .stride = static_cast<uint32_t>(kWidth) * 4u};
+        const auto cpu = spade::render::render(scenes[i], pbr_gl::view_of(0.0f, 10.0f, 4.0f), comparable_options(), target);
+        ASSERT_FALSE(cpu.has_value()) << "scene " << i << ": the CPU refuses it";
+        const auto gl = renderer_->upload_scene(scenes[i]);
+        ASSERT_FALSE(gl.has_value()) << "scene " << i << ": GL refuses it at upload";
+        // each renderer puts its own prefix before the validator's words ("render: " and "GlRenderer::upload_scene: "); the words themselves, from "materials[", are the one validator's
+        const size_t words_at = cpu.error().context.find("materials[");
+        ASSERT_NE(words_at, std::string::npos) << cpu.error().context;
+        const std::string words = cpu.error().context.substr(words_at);
+        EXPECT_NE(gl.error().context.find(words), std::string::npos)
+            << "scene " << i << ": GL's words hold the CPU's. CPU: " << cpu.error().context << " GL: " << gl.error().context;
+        for (const uint8_t b : bgrx) EXPECT_EQ(b, 0xABu) << "the CPU wrote no pixel";
+    }
+}
+
+// MC3, determinism: the same pbr scene drawn twice on GL (a fresh upload each) is byte-equal, at each of its programs (mesh, ground, marched subtree). The suite skips by name where no display or GL 4.3 context exists, as
+// the fixture's SetUp does for every case here.
+TEST_F(GpuGlRenderer, MC3APbrFrameIsTheSameBytesDrawnTwiceOnEveryProgram) {
+    const Camera camera = pbr_gl::view_of(30.0f, 25.0f, 4.0f);
+    const RenderScene scenes[3] = {pbr_gl::sphere_scene(), pbr_gl::ground_pbr_scene(), pbr_gl::csg_pbr_scene()};
+    for (size_t i = 0; i < 3; ++i) {
+        const Camera cam = i == 1 ? camera_over_ground() : camera;
+        const std::vector<uint8_t> a = draw_and_read(scenes[i], comparable_options(), cam);
+        const std::vector<uint8_t> b = draw_and_read(scenes[i], comparable_options(), cam);
+        ASSERT_EQ(a.size(), kPixels * 4u);
+        EXPECT_GT(count_non_black(a), kPixels / 40u) << "scene " << i << " shows";
+        EXPECT_EQ(count_differing(a, b), 0u) << "scene " << i << ": two draws differ";
+    }
+}
+
 }  // namespace
