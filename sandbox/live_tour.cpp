@@ -806,7 +806,16 @@ void editor_tour(Tour& t, const fs::path& assets) {
     // The gizmo: the box's x arm dragged as a hand drags it (over the arm,
     // press, move, release), one undo step.
     t.step("editor", "move", [&] {
-        if (!open() || scene_now().assets.empty()) return;
+        if (!open()) return;
+        // A short run (--only) has not run editor.place: the step places its own box and takes it back, so it never passes on nothing.
+        const bool placed_here = scene_now().assets.empty();
+        if (placed_here) {
+            const glm::vec3 at = scene_now().vehicles.at(0).start.pos;
+            arm("Box");
+            click_towards(glm::vec3(at.x + 1.0f, 0.0f, at.z));
+            w().panels().armed.reset();
+        }
+        if (!s.check(!scene_now().assets.empty(), "has-asset", placed_here ? w().panels().status : "the scene has a box")) return;
         const scene::SceneAsset box = scene_now().assets[0];
         w().panels().selection = editor::Selection{editor::Selection::Kind::object, box.name};
         w().panels().tool = editor::GizmoTool::move;
@@ -819,6 +828,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
         const std::optional<glm::vec2> to =
             editor::project(cam, box.pose.position + (0.6f * arm + 1.0f) * x, v.width, v.height);
         if (!s.check(from.has_value() && to.has_value(), "handle-in-view", "the x arm and 1 m past it are in view")) {
+            if (placed_here) command(editor::Command::undo);  // the box placed for this step goes
             return;
         }
         const auto mouse = [](glm::vec2 at, bool click, bool down, bool release) {
@@ -850,6 +860,12 @@ void editor_tour(Tour& t, const fs::path& assets) {
         s.check(back != nullptr && back->pose.position == box.pose.position, "one-undo",
                 "one undo puts the whole drag back");
         command(editor::Command::redo);
+        if (placed_here) {
+            // The drag and then the box placed for this step go, so a short run leaves the scene as it found it.
+            command(editor::Command::undo);
+            command(editor::Command::undo);
+            s.check(scene_now().assets.empty(), "box-removed", std::to_string(scene_now().assets.size()) + " assets");
+        }
         then(20);
     });
 
