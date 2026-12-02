@@ -1009,6 +1009,7 @@ void editor_tour(Tour& t, const fs::path& assets) {
         const glm::vec3 before = run->state_of(drone).value_or(FrameState{}).pos;
         // Queued, then applied as the session's next frame applies it, before it steps.
         SdfPose moved = scene_now().assets.at(0).pose;
+        const glm::vec3 box_home = moved.position;  // where the box is taken back to when the run is over
         moved.position.x += 0.5f;
         w().panels().pending.push_back(editor::SetAssetPose{scene_now().assets.at(0).name, moved});
         w().apply_panels();
@@ -1020,6 +1021,12 @@ void editor_tour(Tour& t, const fs::path& assets) {
         t.snapshot("editor_running");
         then(20);
         command(editor::Command::stop);
+        // The box was moved for the rebuild and is taken back: a step leaves no staging behind for a later one (editor.add_objects clicks past
+        // the boxes, and a box moved into its ray is placed against, not under).
+        command(editor::Command::undo);
+        const scene::SceneAsset* home = scene_now().assets.empty() ? nullptr : &scene_now().assets.front();
+        s.check(home != nullptr && home->pose.position == box_home, "box-back",
+                home != nullptr ? "the box is at x " + fmt(home->pose.position.x) + ", where it was" : "no box");
     });
 
     // THE KEYS (BLD-312, BLD-310, BLD-406), through the real path: the window's key names resolved by the keymap. Tab switches the mode and
@@ -1029,6 +1036,13 @@ void editor_tour(Tour& t, const fs::path& assets) {
     // (gl_target_sink.cpp, the key table's GLFW codes) and the rule that a panel with the keyboard takes it are not run live here.
     t.step("editor", "keys", [&] {
         if (!open()) return;
+        // The camera this step finds is the camera it leaves, on every way out: the step turns it for Play and Stop, and a later step (the
+        // objects' clicks) must see the view it was staged for.
+        struct RestoreCamera {
+            OrbitCamera& cam;
+            OrbitCamera found;
+            ~RestoreCamera() { cam = found; }
+        } restore_camera{session->camera(), session->camera()};
         // The names it injects are the table's: a rename there fails this step, not only the unit tests.
         for (const char* name : {"Tab", "W", "Delete"}) {
             const bool named = std::any_of(keys::kKeyTable.begin(), keys::kKeyTable.end(),
