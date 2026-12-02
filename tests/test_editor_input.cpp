@@ -238,33 +238,90 @@ TEST(EditorInput, TheLiveTourLoadsTheDefaultKeymapOnlyAndNeverShowsABox) {
 
 // A tour step that finds its precondition missing (no box in the scene because a short run did not run editor.place) must FAIL a named
 // check, or place what it needs itself: ending the step with a bare `return;` leaves the run green with nothing proved (editor.move
-// and editor.scale both passed on only their "open" check). So a one-line `if (...) return;` in the tour is allowed only when its
-// condition is the open() check (itself a named check), or holds a s.check(...) or fly(...) call that records the failure, or is one of
-// the two lines of the x500 settle loop whose result the "still" and "settled-on-feet" checks that follow report, or one of three
-// harness lines that are not a step's precondition (named below).
-TEST(EditorInput, ATourStepNeverEndsOnAMissingPreconditionWithoutACheck) {
-    std::ifstream in(std::filesystem::path(SPADE_REPO_DIR) / "sandbox" / "live_tour.cpp", std::ios::binary);
-    ASSERT_TRUE(in.good());
-    const std::string tail = ") return;";
-    std::string line;
-    int number = 0;
-    std::string bare;
-    while (std::getline(in, line)) {
-        ++number;
-        const std::size_t start = line.find_first_not_of(" \t");
-        if (start == std::string::npos) continue;
-        const std::string text = line.substr(start);
-        const std::size_t end = text.rfind(tail);
-        if (text.rfind("if (", 0) != 0 || end == std::string::npos) continue;
-        const std::string cond = text.substr(4, end - 4);
-        const bool named = cond == "!open()" || cond.find("s.check(") != std::string::npos || cond.find("fly(") != std::string::npos;
-        const bool settle_loop = cond == "run == nullptr" || cond == "!st";  // drop(): "still" and "settled-on-feet" report what it left
-        // The harness, not a step's precondition: a screen-text read with no source, and a tour that was stopped (the window closed), which
-        // the ledger already fails as a step that began and never finished.
-        const bool harness = cond == "!screen_texts_" || cond == "t.stopped()" || cond == "!t.pump(1, {}, draw)";
-        if (!named && !settle_loop && !harness) bare += "  line " + std::to_string(number) + ": " + text + "\n";
+// and editor.scale both passed on only their "open" check). The scan reads the tour from its first step on and looks at BOTH forms:
+//  - a one-line `if (...) return;`, allowed when its condition is the open() check (itself a named check), holds a s.check(...) or
+//    fly(...) call that records the failure, is one of the two x500 settle-loop lines (the "still" and "settled-on-feet" checks right
+//    after report what it left), or is one of two harness lines that are not a step's precondition (a stopped tour, which the ledger
+//    already fails as a step that began and never finished, and the bodies chapter's pump);
+//  - a multi-line `if (...) {` ... `return;` ... `}`, allowed when its header or its body holds a s.check(...) or fly(...) call, or
+//    it is the settle loop's success exit (it has just set seconds_to_still).
+namespace {
+
+[[nodiscard]] std::string silent_tour_returns(const std::string& source) {
+    std::vector<std::string> lines;
+    {
+        std::istringstream in(source);
+        for (std::string line; std::getline(in, line);) lines.push_back(line);
     }
+    const auto trimmed = [](const std::string& line) {
+        const std::size_t start = line.find_first_not_of(" \t");
+        const std::size_t end = line.find_last_not_of(" \t\r");
+        return start == std::string::npos ? std::string() : line.substr(start, end - start + 1);
+    };
+    const auto indent = [](const std::string& line) {
+        const std::size_t start = line.find_first_not_of(" \t");
+        return start == std::string::npos ? line.size() : start;
+    };
+    const std::string tail = ") return;";
+    std::size_t first_step = 0;
+    while (first_step < lines.size() && lines[first_step].find("t.step(") == std::string::npos) ++first_step;
+    std::string bare;
+    for (std::size_t i = first_step; i < lines.size(); ++i) {
+        const std::string text = trimmed(lines[i]);
+        const std::size_t end = text.rfind(tail);
+        if (text.rfind("if (", 0) == 0 && end != std::string::npos) {
+            const std::string cond = text.substr(4, end - 4);
+            const bool named = cond == "!open()" || cond.find("s.check(") != std::string::npos || cond.find("fly(") != std::string::npos;
+            const bool settle_loop = cond == "run == nullptr" || cond == "!st";
+            const bool harness = cond == "t.stopped()" || cond == "!t.pump(1, {}, draw)";
+            if (!named && !settle_loop && !harness) bare += "  line " + std::to_string(i + 1) + ": " + text + "\n";
+        } else if (text == "return;") {
+            // the nearest earlier `if (` at a smaller indent opens the block this return ends
+            std::size_t j = i;
+            while (j > first_step) {
+                --j;
+                const std::string head = trimmed(lines[j]);
+                if ((head.rfind("if (", 0) == 0 || head.rfind("} else if (", 0) == 0) && indent(lines[j]) < indent(lines[i])) break;
+            }
+            std::string block;
+            for (std::size_t k = j; k <= i; ++k) block += lines[k] + "\n";
+            const bool recorded = block.find("s.check(") != std::string::npos || block.find("fly(") != std::string::npos ||
+                                  block.find("seconds_to_still") != std::string::npos;
+            if (!recorded) bare += "  line " + std::to_string(i + 1) + ": " + trimmed(lines[j]) + " ... return;\n";
+        }
+    }
+    return bare;
+}
+
+[[nodiscard]] std::string read_tour_source() {
+    std::ifstream in(std::filesystem::path(SPADE_REPO_DIR) / "sandbox" / "live_tour.cpp", std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+}  // namespace
+
+TEST(EditorInput, ATourStepNeverEndsOnAMissingPreconditionWithoutACheck) {
+    const std::string source = read_tour_source();
+    ASSERT_FALSE(source.empty());
+    const std::string bare = silent_tour_returns(source);
     EXPECT_TRUE(bare.empty()) << "a tour step ends silently on a missing precondition:\n" << bare;
+}
+
+// The scan itself: it flags a silent return in either form and passes one that records a check, so the real tour's pass means something.
+TEST(EditorInput, TheTourScanFlagsASilentReturnInEitherFormAndPassesARecordedOne) {
+    const std::string silent_one_line = "t.step(\"editor\", \"x\", [&] {\n    if (!open() || scene_now().assets.empty()) return;\n});\n";
+    EXPECT_NE(silent_tour_returns(silent_one_line).find("line 2"), std::string::npos);
+    const std::string silent_block =
+        "t.step(\"editor\", \"x\", [&] {\n    if (!open()) return;\n    if (scene_now().assets.empty()) {\n        then(3);\n        return;\n    }\n});\n";
+    EXPECT_NE(silent_tour_returns(silent_block).find("line 5"), std::string::npos);
+    const std::string recorded =
+        "t.step(\"editor\", \"x\", [&] {\n    if (!open()) return;\n    if (!s.check(!scene_now().assets.empty(), \"has-asset\", \"\")) return;\n"
+        "    if (!s.check(from.has_value(), \"in-view\", \"\")) {\n        command(undo);\n        return;\n    }\n});\n";
+    EXPECT_EQ(silent_tour_returns(recorded), "");
+    // before the first step is the harness's own code (the recorder, the ledger), which this rule does not govern
+    EXPECT_EQ(silent_tour_returns("void f() {\n    if (x) {\n        return;\n    }\n}\n"), "");
 }
 
 // The window polls exactly the keys a keymap file can name: A-Z, 0-9, F1-F12 and the 14 named keys, each once.
