@@ -209,6 +209,10 @@ Result<RenderScene> scene_from_world(const WorldDesc& world, std::span<const Nam
             .base_color = m.base_color,
             .shading = static_cast<uint32_t>(m.shading),
         };
+        if (m.pbr.has_value()) {
+            // realistic-materials slice B / MK7: the world material's PBR-lite parameters reach the renderer as they are; absent stays absent (today's Lambert, byte for byte).
+            rm.pbr = PbrParams{.metallic = m.pbr->metallic, .roughness = m.pbr->roughness};
+        }
         if (m.pattern.has_value()) {
             // O168 / PL9: the world material's pattern reaches the renderer, field for field. The world's kinds are checker, stripes, asphalt, grass (0..3); the render's add `none` first.
             const SurfacePatternDesc& pd = *m.pattern;
