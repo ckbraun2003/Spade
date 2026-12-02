@@ -20,12 +20,14 @@
 #include <utility>
 #include <vector>
 
+#include "../app_paths.hpp"  // user_data_dir_from, logs_dir_in: the one place the per-user folder is decided
 #include "../launcher_logic.hpp"
 
 namespace {
 
 namespace fs = std::filesystem;
 namespace launcher = spade::sandbox::launcher;
+namespace app = spade::sandbox::app;
 
 fs::path own_folder() {
     std::wstring path(32768, L'\0');
@@ -39,13 +41,15 @@ void say(const std::wstring& text) {
     MessageBoxW(nullptr, text.c_str(), L"Spade Editor", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
 
-// %LOCALAPPDATA%\Spade\logs, made if it is not there; empty when it cannot be (the editor then runs with no log).
+// The logs folder of the per-user folder (%LOCALAPPDATA%\Spade\logs), made if it is not there; empty when it cannot be (the
+// editor then runs with no log). The folder is decided by app_paths.hpp, the same function the editor finds its keymap with.
 fs::path logs_folder() {
     std::wstring base(32768, L'\0');
     const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), static_cast<DWORD>(base.size()));
     if (n == 0 || n >= base.size()) return {};
     base.resize(n);
-    const fs::path dir = fs::path(base) / "Spade" / "logs";
+    const fs::path dir = app::logs_dir_in(app::user_data_dir_from(fs::path(base), {}, {}));
+    if (dir.empty()) return {};
     std::error_code ec;
     fs::create_directories(dir, ec);
     return ec ? fs::path{} : dir;

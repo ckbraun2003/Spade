@@ -240,10 +240,12 @@ class EditorWorkspace {
 
     // N17: the pilot's keys for a frame of `dt` seconds, acting only while Run
     // flies a drone. Called every frame, with no keys held when ImGui has the
-    // keyboard, so a released arrow levels the drone.
+    // keyboard, so a released arrow levels the drone. The throttle moves in
+    // SIMULATION time: a paused Run advances none, so the level holds.
     void pilot_keys(const flight::PilotKeys& keys, float dt) {
         if ((!run_ && !air_) || panels_.pilot.vehicle.empty()) return;
-        flight::apply_pilot_keys(keys, dt, panels_.pilot.controls);
+        const float sim_dt = run_ && paused_ ? 0.0f : dt;
+        flight::apply_pilot_keys(keys, dt, panels_.pilot.controls, sim_dt);
     }
 
     // Steps the run by `dt` seconds of whole built-in steps, the remainder

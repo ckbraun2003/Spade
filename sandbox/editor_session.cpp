@@ -266,7 +266,20 @@ void EditorSession::draw_items() {
     scene_.bounds = box.value_or(render::Aabb{});
 }
 
-Result<void> EditorSession::frame(const FrameInput& in, float dt) {
+void EditorSession::set_keymap(keys::Loaded loaded) {
+    input_.emplace(std::move(loaded));
+    editor::EditorPanels& p = workspace_->panels();
+    p.pilot_help = input_->pilot_help();
+    p.mode_key = input_->mode_key();
+    p.input_mode = std::string(keys::mode_name(input_->mode()));
+    std::string said;
+    for (const std::string& w : input_->warnings()) said += (said.empty() ? "" : "; ") + w;
+    if (!said.empty()) p.status = said;
+}
+
+Result<void> EditorSession::frame(const FrameInput& raw, float dt) {
+    // The keys the window read become the fields the rest of the frame acts on, through the keymap (editor_input.hpp).
+    const FrameInput in = input_ ? input_->apply(raw) : raw;
     camera_.apply(in, dt);
     editor::EditorWorkspace& w = *workspace_;
 
@@ -315,6 +328,15 @@ Result<void> EditorSession::frame(const FrameInput& in, float dt) {
     }
     // What the panels queued while the last frame drew them.
     w.apply_panels();
+    if (input_) {
+        if (w.panels().mode_toggle) {
+            w.panels().mode_toggle = false;
+            input_->toggle_mode();
+        }
+        // Play is Scene mode; Stop gives back the mode and the camera pose from before it (BLD-406).
+        input_->run_state(w.run() != nullptr || w.air() != nullptr, camera_);
+        w.panels().input_mode = std::string(keys::mode_name(input_->mode()));
+    }
     if (const std::optional<render::ViewBase> mode = w.panels().mode_request) {
         w.panels().mode_request.reset();
         // A refusal keeps what the view draws and is shown verbatim (INT-2).

@@ -60,7 +60,43 @@ enum class Mode { editor, drone_box, headless, live_smoke };
     return exe_dir / "docs" / "user-guide" / "index.html";
 }
 
+// THE PER-USER FOLDER (builder spec 4a): the logs and the user's keymap live in ONE folder, decided HERE, so the launcher and the
+// editor cannot disagree and a Linux build has a place. The decision takes the three environment values (an empty path is "not
+// set"); reading them is the one OS call, user_data_dir() in app_paths.cpp.
+//   Windows  %LOCALAPPDATA%\Spade           Linux  $XDG_DATA_HOME/Spade, else $HOME/.local/share/Spade
+// Empty when none is given: the editor then runs with no user keymap and no log, as the launcher always did.
+[[nodiscard]] inline std::filesystem::path user_data_dir_from(const std::filesystem::path& local_app_data,
+                                                              const std::filesystem::path& xdg_data_home,
+                                                              const std::filesystem::path& home) {
+    if (!local_app_data.empty()) return local_app_data / "Spade";
+    if (!xdg_data_home.empty()) return xdg_data_home / "Spade";
+    if (!home.empty()) return home / ".local" / "share" / "Spade";
+    return {};
+}
+
+// What lives in it. Both are empty when there is no folder.
+[[nodiscard]] inline std::filesystem::path logs_dir_in(const std::filesystem::path& user_data) {
+    return user_data.empty() ? std::filesystem::path{} : user_data / "logs";
+}
+
+// The keymap files (builder spec 4a). The default ships beside the exe (the build copies it there like the fonts; the installer
+// carries it); the user's holds only the bindings that differ, and deleting it restores the defaults.
+inline constexpr const char* kKeymapsFolder = "keymaps";
+inline constexpr const char* kDefaultKeymapName = "default.keymap.json";
+inline constexpr const char* kUserKeymapName = "keymap.user.json";
+
+[[nodiscard]] inline std::filesystem::path default_keymap_file(const std::filesystem::path& exe_dir) {
+    return exe_dir / kKeymapsFolder / kDefaultKeymapName;
+}
+
+[[nodiscard]] inline std::filesystem::path user_keymap_file(const std::filesystem::path& user_data) {
+    return user_data.empty() ? std::filesystem::path{} : user_data / kUserKeymapName;
+}
+
 // The folder holding this executable (not the working directory); the working directory's when the OS won't say.
 [[nodiscard]] std::filesystem::path executable_dir();
+
+// This user's folder from the environment (user_data_dir_from's three values); empty when the OS gives none.
+[[nodiscard]] std::filesystem::path user_data_dir();
 
 }  // namespace spade::sandbox::app

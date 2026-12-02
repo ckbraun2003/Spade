@@ -25,6 +25,7 @@ inline constexpr std::array kSteps = {
     StepName{"editor", "select"},        StepName{"editor", "place"},
     StepName{"editor", "move"},          StepName{"editor", "inspect"},
     StepName{"editor", "undo"},          StepName{"editor", "run"},
+    StepName{"editor", "keys"},
     StepName{"editor", "world"},         StepName{"editor", "conflict"},
     StepName{"editor", "views"},         StepName{"editor", "save"},
     StepName{"editor", "library"},       StepName{"editor", "add_drone"},

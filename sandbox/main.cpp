@@ -57,6 +57,7 @@
 #include "app_paths.hpp"       // the asset root from the exe, and what a bare launch opens (L73a)
 #include "drone_view.hpp"      // the drone sim box: stand, controller, panel (+ drone_sim.hpp)
 #include "editor_cli.hpp"      // --edit: the editor's command line, no window
+#include "editor_keys.hpp"     // --editor: the keymap files (the default beside the exe, the user's over it)
 #include "editor_session.hpp"  // --editor: the editor's window
 #include "idle_pacer.hpp"      // when the editor's loop waits for an event and when it draws (L74b)
 #include "gl_target_sink.hpp"  // Plan C task C2 -- the window
@@ -205,6 +206,16 @@ int run_windowed_editor(const std::filesystem::path& scene_file, uint32_t width,
     std::unique_ptr<spade::sandbox::GlTargetSink> sink;  // destroyed last: the session detaches from it
     // The log's first line says which build this is (the launcher sends stdout to the log).
     std::printf("spade_sandbox: %s\n", spade::sandbox::app::version_line(spade::version::kString).c_str());
+    // The keys (builder spec 4a): the default shipped beside the exe, the user's keymap.user.json over it. A missing or refused default is a
+    // named refusal here, before any window; a user file that cannot be used is a warning and the default stays.
+    spade::Result<spade::sandbox::keys::Loaded> keymap = spade::sandbox::keys::load_keymap_files(
+        spade::sandbox::app::default_keymap_file(spade::sandbox::app::executable_dir()),
+        spade::sandbox::app::user_keymap_file(spade::sandbox::app::user_data_dir()));
+    if (!keymap) {
+        tell("Spade Editor could not start:\n\n" + keymap.error().context);
+        return 1;
+    }
+    for (const std::string& warning : keymap->warnings) std::printf("spade_sandbox: %s\n", warning.c_str());
     spade::Result<spade::sandbox::editor::OpenedScene> opened = spade::sandbox::editor::open_scene(scene_file);
     if (!opened) {
         tell("Spade Editor could not open the scene " + scene_file.string() + ":\n\n" + opened.error().context);
@@ -222,6 +233,7 @@ int run_windowed_editor(const std::filesystem::path& scene_file, uint32_t width,
     }
     spade::sandbox::EditorSession& session = **made;
     session.attach(*sink);
+    session.set_keymap(std::move(*keymap));
     spade::sandbox::editor::EditorWorkspace& workspace = session.workspace();
     workspace.panels().about = spade::sandbox::app::about_text(spade::version::kString);
     workspace.set_user_guide(spade::sandbox::app::user_guide_file(spade::sandbox::app::executable_dir()),

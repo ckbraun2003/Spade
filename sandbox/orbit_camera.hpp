@@ -32,6 +32,7 @@
 // dependency on a macro nobody in this target sets.
 #include <glm/gtc/quaternion.hpp>
 
+#include "keyboard_frame.hpp"
 #include "render/target.hpp"
 
 namespace spade::sandbox {
@@ -74,6 +75,10 @@ struct FrameInput {
     // ALSO places an object behind it.
     bool ui_captured_mouse = false;
     bool ui_captured_keyboard = false;
+
+    // The editor's keys by the names a keymap file uses (editor_input.hpp turns them into the fields below through the keymap). Empty
+    // while a panel has the keyboard, and in the drone box, which keeps its fixed keys.
+    keys::KeyboardFrame keyboard;
 
     bool delete_pressed = false;     // Delete/Backspace -- remove the selection
     bool duplicate_pressed = false;  // Ctrl+D

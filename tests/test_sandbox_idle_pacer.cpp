@@ -111,6 +111,9 @@ TEST(IdlePacer, InputHeldNamesEveryAskThatNeedsAFollowingFrame) {
     EXPECT_TRUE(only([](FrameInput& in) { in.level_pressed = true; }));
     EXPECT_TRUE(only([](FrameInput& in) { in.arm_pressed = true; }));
     EXPECT_TRUE(only([](FrameInput& in) { in.throttle = 1.0f; }));
+    // The editor's keys by the keymap's names: a key held (the pilot's throttle) or just pressed (the mode key) asks for a frame.
+    EXPECT_TRUE(only([](FrameInput& in) { in.keyboard.down.push_back("W"); }));
+    EXPECT_TRUE(only([](FrameInput& in) { in.keyboard.pressed.push_back("Tab"); }));
 
     // Not asks: where the cursor rests, a panel owning the pointer or the keys, and Ctrl being down. A cursor that
     // MOVES wakes the loop as an event; one that rests over a panel is exactly the idle editor.
@@ -118,6 +121,7 @@ TEST(IdlePacer, InputHeldNamesEveryAskThatNeedsAFollowingFrame) {
     EXPECT_FALSE(only([](FrameInput& in) { in.ui_captured_mouse = true; }));
     EXPECT_FALSE(only([](FrameInput& in) { in.ui_captured_keyboard = true; }));
     EXPECT_FALSE(only([](FrameInput& in) { in.snap_held = true; }));
+    EXPECT_FALSE(only([](FrameInput& in) { in.keyboard.ctrl = true; in.keyboard.right_button = true; })) << "a modifier or a button is a state, not a key";
 }
 
 }  // namespace
