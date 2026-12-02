@@ -585,7 +585,7 @@ std::vector<std::string> ledger_steps() {
 
 TEST(LiveSmokeLedger, TheTourDeclaresItsStepsAndStillsInOrder) {
     const std::vector<std::string> steps = ledger_steps();
-    EXPECT_EQ(steps.size(), 26u);  // 25 + editor.scale (BLD-304)
+    EXPECT_EQ(steps.size(), 27u);  // 25 + editor.keys (the keymap path, BLD-312/310/406) + editor.scale (BLD-304)
     EXPECT_EQ(spade::sandbox::live::kSnapshots.size(), 22u);  // 21 + editor_x500_feet
     const auto at = [&](std::string_view name) {
         return std::find(steps.begin(), steps.end(), std::string(name)) - steps.begin();
@@ -595,6 +595,8 @@ TEST(LiveSmokeLedger, TheTourDeclaresItsStepsAndStillsInOrder) {
     EXPECT_NE(std::find(spade::sandbox::live::kSnapshots.begin(), spade::sandbox::live::kSnapshots.end(), "editor_x500_feet"),
               spade::sandbox::live::kSnapshots.end());
     EXPECT_LT(at("editor.airflow"), at("editor.add_objects"));
+    EXPECT_LT(at("editor.run"), at("editor.keys")) << "the keys step follows the run it plays and stops";
+    EXPECT_LT(at("editor.keys"), at("editor.world"));
     EXPECT_LT(at("editor.move"), at("editor.scale")) << "the scale step follows the move step it is modelled on";
     EXPECT_LT(at("editor.scale"), at("editor.inspect"));
     // a skip injection of a declared step is accepted (it makes the run red); of one the ledger lacks, refused

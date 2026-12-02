@@ -208,7 +208,9 @@ void toolbar(ed::EditorPanels& p) {
     ImGui::Checkbox("Snap", &p.snap);
     ImGui::SameLine();
     // The input mode (BLD-401/406): the button names the mode the keys are in and switches it; the key is the keymap's.
-    if (ImGui::Button(("Mode: " + p.input_mode).c_str())) p.mode_toggle = true;
+    const std::string mode_label = "Mode: " + p.input_mode;
+    p.drawn.mode_button = mode_label;
+    if (ImGui::Button(mode_label.c_str())) p.mode_toggle = true;
     if (ImGui::BeginItemTooltip()) {
         ImGui::TextUnformatted(p.mode_key.empty() ? "Switches between World (build) and Scene (fly)"
                                                   : ("Switches between World (build) and Scene (fly): " + p.mode_key).c_str());

@@ -210,6 +210,7 @@ struct EditorPanels {
     struct Drawn {
         bool scene_file_field = false;  // the File menu is open and its "Scene file" field shows `path`
         bool imported_from = false;     // the inspector shows "imported from <selected_source>"
+        std::string mode_button;        // the toolbar's mode button as drawn ("Mode: Scene"); empty when the toolbar did not draw it
     };
     Drawn drawn;
 };
