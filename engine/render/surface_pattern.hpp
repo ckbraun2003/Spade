@@ -1,7 +1,7 @@
 #pragma once
 // ---------------------------------------------------------------------------
 // surface_pattern.hpp -- O168: procedural surface patterns (docs/design/rendering/plans/2026-11-21-surface-patterns.md). A pattern is the albedo of a surface as a function of its
-// position: a checker, stripes, asphalt grain, grass. Both rasters evaluate it per pixel at the pixel's WORLD position, in place of the material's base colour, through the hook
+// position: a checker, stripes, asphalt grain, grass, a carbon-fibre twill. Both rasters evaluate it per pixel at the pixel's WORLD position, in place of the material's base colour, through the hook
 // the planar texture (SP-4) already has; the GL fragment shader holds the same maths in GLSL.
 //
 // NO LIBM, no clock, no allocation (SR-14): + - * /, floor on exact floats and 32-bit unsigned integer maths. Every integer part (the hash, the lattice noise, the smoothstep) is
@@ -118,13 +118,45 @@ inline constexpr float kPatternObliqueFloor = 0.0625f;
     return (tri(u + 0.5f * a) - tri(u - 0.5f * a)) / a;
 }
 
+// The CARBON weave's one-dimensional factor: the phase i^floor(u) (1, i, -1, -i for floor(u) = 0, 1, 2, 3 mod 4) BOX-FILTERED exactly over a width of `a` cells centred at `u` (cells), as a complex number (re, im). The
+// antiderivative of i^floor(u) is periodic (its four cell sums are 0, 1, 1 + i, i, and a whole period adds 0), so the average over [u - a / 2, u + a / 2] is (G(u + a / 2) - G(u - a / 2)) / a with
+// G(t) = S[floor(t) mod 4] + i^(floor(t) mod 4) (t - floor(t)). With `a` 0 it is the phase of the lattice cell floor(u + kPatternEdge), as the hard checker takes it; at 4, 8, ... cells it is exactly 0.
+inline void pattern_phase_filtered(float u, float a, float& re, float& im) {
+    constexpr float kEr[4] = {1.0f, 0.0f, -1.0f, 0.0f}, kEi[4] = {0.0f, 1.0f, 0.0f, -1.0f};
+    constexpr float kSr[4] = {0.0f, 1.0f, 1.0f, 0.0f}, kSi[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    u = std::min(kPatternLimit, std::max(-kPatternLimit, u)) + kPatternEdge;
+    if (!(a > 1.0e-5f)) {
+        const int32_t n = static_cast<int32_t>(std::floor(u)) & 3;
+        re = kEr[n];
+        im = kEi[n];
+        return;
+    }
+    if (a >= 1.0e4f) {
+        re = 0.0f;
+        im = 0.0f;
+        return;
+    }
+    const auto antiderivative = [&](float t, float& gr, float& gi) {
+        const float f = std::floor(t);
+        const int32_t m = static_cast<int32_t>(f) & 3;
+        const float r = t - f;
+        gr = kSr[m] + kEr[m] * r;
+        gi = kSi[m] + kEi[m] * r;
+    };
+    float hr, hi, lr, li;
+    antiderivative(u + 0.5f * a, hr, hi);
+    antiderivative(u - 0.5f * a, lr, li);
+    re = (hr - lr) / a;
+    im = (hi - li) / a;
+}
+
 // Refused by name before anything is drawn: a kind out of range, a colour outside 0..1 or not finite, scale_m not finite and > 0, contrast outside 0..1, an axis above 2.
 [[nodiscard]] inline Result<void> validate_surface_pattern(const SurfacePattern& p) {
     const auto refuse = [](std::string why) { return Result<void>(std::unexpected(Error{Code::invalid_argument, "surface pattern: " + std::move(why)})); };
     const auto colour_ok = [](const glm::vec3& c) {
         return std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && c.x >= 0.0f && c.x <= 1.0f && c.y >= 0.0f && c.y <= 1.0f && c.z >= 0.0f && c.z <= 1.0f;
     };
-    if (static_cast<uint8_t>(p.kind) > static_cast<uint8_t>(PatternKind::grass)) return refuse("kind " + std::to_string(static_cast<int>(p.kind)) + " is not one of none, checker, stripes, asphalt, grass");
+    if (static_cast<uint8_t>(p.kind) > static_cast<uint8_t>(PatternKind::carbon)) return refuse("kind " + std::to_string(static_cast<int>(p.kind)) + " is not one of none, checker, stripes, asphalt, grass, carbon");
     if (!colour_ok(p.colour_a)) return refuse("colour_a must be finite, each component 0 to 1");
     if (!colour_ok(p.colour_b)) return refuse("colour_b must be finite, each component 0 to 1");
     if (!(std::isfinite(p.scale_m) && p.scale_m > 0.0f)) return refuse("scale_m must be finite and > 0");
@@ -149,6 +181,19 @@ inline constexpr float kPatternObliqueFloor = 0.0625f;
             const uint32_t axis = p.axis > 2u ? 0u : p.axis;
             wave = pattern_square_filtered(position[static_cast<int>(axis)] * inv, footprint[static_cast<int>(axis)] * inv);
         }
+        const glm::vec3 mean = 0.5f * (p.colour_a + p.colour_b);
+        return mean + std::abs(wave) * ((wave >= 0.0f ? p.colour_a : p.colour_b) - mean);
+    }
+    if (p.kind == PatternKind::carbon) {
+        // A 2/2 twill on cubic tow cells (scale_m wide): colour_a where (i + j + k) mod 4 is 0 or 1, colour_b where it is 2 or 3. With the phase i^n the wave is s(n) = Re(i^n) + Im(i^n) (1, 1, -1, -1), so the
+        // wave of the three axes' cells is Re(P) + Im(P) for P the product of the three filtered phases, and the filtered wave is the exact average over the pixel's box, as the checker's.
+        float xr, xi, yr, yi, zr, zi;
+        pattern_phase_filtered(position.x * inv, footprint.x * inv, xr, xi);
+        pattern_phase_filtered(position.y * inv, footprint.y * inv, yr, yi);
+        pattern_phase_filtered(position.z * inv, footprint.z * inv, zr, zi);
+        const float pr = xr * yr - xi * yi, pi = xr * yi + xi * yr;
+        const float qr = pr * zr - pi * zi, qi = pr * zi + pi * zr;
+        const float wave = std::min(1.0f, std::max(-1.0f, qr + qi));
         const glm::vec3 mean = 0.5f * (p.colour_a + p.colour_b);
         return mean + std::abs(wave) * ((wave >= 0.0f ? p.colour_a : p.colour_b) - mean);
     }

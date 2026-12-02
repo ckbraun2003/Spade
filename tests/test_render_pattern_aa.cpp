@@ -57,7 +57,7 @@ enum class Surface { mesh, analytic_ground };
     p.colour_a = glm::vec3(0.15f, 0.15f, 0.17f);
     p.colour_b = glm::vec3(0.85f, 0.85f, 0.80f);
     p.axis = 0;
-    if (kind == PatternKind::checker) {
+    if (kind == PatternKind::checker || kind == PatternKind::carbon) {  // carbon: the same tones and a 0.25 m tow, so its edges are as hard as the checker's (the worst case for the filter)
         p.scale_m = 0.25f;
     } else if (kind == PatternKind::asphalt) {
         p.scale_m = 0.15f;
@@ -199,7 +199,7 @@ struct Metrics {
     return m;
 }
 
-[[nodiscard]] const char* name_of(PatternKind k) { return k == PatternKind::checker ? "checker" : (k == PatternKind::asphalt ? "asphalt" : "grass"); }
+[[nodiscard]] const char* name_of(PatternKind k) { return k == PatternKind::checker ? "checker" : (k == PatternKind::carbon ? "carbon" : (k == PatternKind::asphalt ? "asphalt" : "grass")); }
 [[nodiscard]] const char* name_of(Surface s) { return s == Surface::mesh ? "mesh" : "ground"; }
 
 }  // namespace
@@ -221,7 +221,7 @@ void expect_gating_views_close_and_steady(Surface surface) {
 #if !defined(NDEBUG)
     size_t combination = 0;
 #endif
-    for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass}) {
+    for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass, PatternKind::carbon}) {
         {
             for (const View& v : kGateViews) {
 #if !defined(NDEBUG)
@@ -232,7 +232,7 @@ void expect_gating_views_close_and_steady(Surface surface) {
                 const std::string name = std::string(name_of(surface)) + " " + name_of(kind) + ", " + std::to_string(v.height_m) + " m, " + std::to_string(v.pitch_deg) + " deg";
                 EXPECT_LE(m.mae, kLimit.mae) << name << ": PA1 mean error in levels";
                 EXPECT_LE(m.off16_pct, kLimit.off16_pct) << name << ": PA1 share off by 16 or more, in percent";
-                EXPECT_LE(m.shimmer, kind == PatternKind::checker ? kLimit.shimmer : kNoiseShimmer) << name << ": PA2 shimmer in levels at 0.25 px";
+                EXPECT_LE(m.shimmer, (kind == PatternKind::checker || kind == PatternKind::carbon) ? kLimit.shimmer : kNoiseShimmer) << name << ": PA2 shimmer in levels at 0.25 px";
             }
         }
     }
@@ -253,7 +253,7 @@ TEST(RenderPatternAa, MeasureThePatternsAliasingAtStills) {
     std::printf("[ pattern aa ] frame %ux%u, supersample %ux%u\n", kW, kH, ss, ss);
     std::printf("[ pattern aa ] %-6s %-8s %8s %6s | %9s %9s %9s\n", "surf", "kind", "height_m", "pitch", "mae_vs_ss", "off>=16", "shimmer");
     for (const Surface surface : {Surface::mesh, Surface::analytic_ground}) {
-        for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass}) {
+        for (const PatternKind kind : {PatternKind::checker, PatternKind::asphalt, PatternKind::grass, PatternKind::carbon}) {
             for (const View& v : kAllViews) {
                 const Metrics m = measure(surface, kind, v, ss);
                 std::printf("[ pattern aa ] %-6s %-8s %8.1f %5.0f* | %9.3f %8.2f%% %9.3f\n", name_of(surface), name_of(kind), v.height_m, v.pitch_deg, m.mae, m.off16_pct, m.shimmer);

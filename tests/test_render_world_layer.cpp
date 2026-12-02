@@ -165,12 +165,13 @@ namespace {
 
 }  // namespace
 
-// PL9, the copy. For each of the four kinds every field arrives equal on the render material, the kind mapped to the render enum; a material without a pattern yields none (the absent state).
+// PL9, the copy. For each of the five kinds every field arrives equal on the render material, the kind mapped to the render enum; a material without a pattern yields none (the absent state).
 TEST(RenderWorldLayer, PL9AMaterialsPatternArrivesFieldForFieldAndAbsentStaysAbsent) {
     const std::pair<SurfacePatternKind, rd::PatternKind> kinds[] = {{SurfacePatternKind::checker, rd::PatternKind::checker},
                                                                      {SurfacePatternKind::stripes, rd::PatternKind::stripes},
                                                                      {SurfacePatternKind::asphalt, rd::PatternKind::asphalt},
-                                                                     {SurfacePatternKind::grass, rd::PatternKind::grass}};
+                                                                     {SurfacePatternKind::grass, rd::PatternKind::grass},
+                                                                     {SurfacePatternKind::carbon, rd::PatternKind::carbon}};
     for (const auto& [world_kind, render_kind] : kinds) {
         const SurfacePatternDesc want = pattern_of(world_kind);
         const rd::RenderScene scene = scene_ok(world_with_material(want));
@@ -312,16 +313,52 @@ TEST(RenderWorldLayer, APbrTheRendererCannotUseIsRefusedByNameBeforeAnyPixel) {
     }
 }
 
-// CARBON, until slice D: the world can author SurfacePatternKind::carbon (Core's format) but the render's PatternKind stops at grass, so scene_from_world's kind + 1 lands on 5, which is no kind. What the
-// renderer does with it is pinned here: no crash, no silent drawing of a wrong thing, a refusal that names the material and the kind, before any pixel. Slice D replaces this test with the weave.
-TEST(RenderWorldLayer, ACarbonMaterialIsRefusedByNameUntilTheWeaveExists) {
+// CARBON (slice D): a world carbon material arrives as the render's carbon kind, field for field, and draws its two tones on the CPU raster (a 0.5 m tow on the box's front face, seen square-on: both tones in
+// share, byte-equal on a second render); a kind one past carbon, built by hand, is refused by name before any pixel (the refusal that stood for carbon until the weave existed).
+TEST(RenderWorldLayer, ACarbonMaterialArrivesAsTheCarbonKindAndDrawsItsTwoTones) {
     SurfacePatternDesc carbon;
     carbon.kind = SurfacePatternKind::carbon;
-    carbon.colour_a = glm::vec3(0.05f);
-    carbon.colour_b = glm::vec3(0.12f);
-    carbon.scale_m = 0.005f;
+    carbon.colour_a = glm::vec3(1.0f, 0.0f, 0.0f);
+    carbon.colour_b = glm::vec3(0.0f, 0.0f, 1.0f);
+    carbon.scale_m = 0.5f;
     rd::RenderScene scene = scene_ok(world_with_pbr(std::nullopt, carbon));
     ASSERT_TRUE(scene.materials[0].pattern.has_value());
+    EXPECT_EQ(scene.materials[0].pattern->kind, rd::PatternKind::carbon);
+    EXPECT_EQ(scene.materials[0].pattern->colour_a, carbon.colour_a);
+    EXPECT_EQ(scene.materials[0].pattern->colour_b, carbon.colour_b);
+    EXPECT_EQ(scene.materials[0].pattern->scale_m, carbon.scale_m);
+    scene.lighting.sky_zenith = glm::vec3(0.0f);
+    scene.lighting.sky_horizon = glm::vec3(0.0f);
+    constexpr uint32_t kSide = 64;
+    const auto frame = [&]() {
+        std::vector<uint8_t> px(static_cast<size_t>(kSide) * kSide * 4u, 0xABu);
+        rd::Camera cam;
+        cam.position = glm::vec3(0.0f, 0.0f, 5.0f);
+        rd::RenderOptions o;
+        o.overlays = false;
+        o.shadows = false;
+        rd::RenderTarget target{.pixels = std::span<uint8_t>(px), .width = kSide, .height = kSide, .stride = kSide * 4u};
+        const auto drew = rd::render(scene, cam, o, target);
+        EXPECT_TRUE(drew.has_value()) << (drew ? "" : drew.error().context);
+        return px;
+    };
+    const std::vector<uint8_t> first = frame();
+    EXPECT_EQ(first, frame()) << "two renders are byte-equal";
+    size_t red = 0, blue = 0;
+    for (size_t p = 0; p < first.size() / 4u; ++p) {
+        const int b = first[p * 4u], r = first[p * 4u + 2u];  // BGRX
+        if (r > 2 * b + 40) ++red;
+        if (b > 2 * r + 40) ++blue;
+    }
+    EXPECT_GT(red, 250u) << "the weave's colour_a tows show";
+    EXPECT_GT(blue, 250u) << "the weave's colour_b tows show";
+}
+
+TEST(RenderWorldLayer, AKindPastCarbonIsRefusedByNameBeforeAnyPixel) {
+    rd::RenderScene scene = scene_ok(world_with_pbr(std::nullopt, std::nullopt));
+    rd::SurfacePattern past;
+    past.kind = static_cast<rd::PatternKind>(6);
+    scene.materials[0].pattern = past;
     std::vector<uint8_t> px(32u * 32u * 4u, 0xABu);
     rd::Camera cam;
     cam.position = glm::vec3(0.0f, 0.0f, 5.0f);
@@ -329,8 +366,8 @@ TEST(RenderWorldLayer, ACarbonMaterialIsRefusedByNameUntilTheWeaveExists) {
     o.overlays = false;
     rd::RenderTarget target{.pixels = std::span<uint8_t>(px), .width = 32, .height = 32, .stride = 32u * 4u};
     const auto r = rd::render(scene, cam, o, target);
-    ASSERT_FALSE(r.has_value()) << "a carbon material is refused, not drawn";
+    ASSERT_FALSE(r.has_value()) << "a kind the renderers do not have is refused, not drawn";
     EXPECT_NE(r.error().context.find("materials[0].pattern"), std::string::npos) << r.error().context;
-    EXPECT_NE(r.error().context.find("kind 5"), std::string::npos) << r.error().context;
+    EXPECT_NE(r.error().context.find("kind 6"), std::string::npos) << r.error().context;
     for (const uint8_t b : px) EXPECT_EQ(b, 0xABu) << "refused before any pixel is written";
 }
