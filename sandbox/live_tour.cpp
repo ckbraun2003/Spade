@@ -1989,6 +1989,17 @@ void editor_tour(Tour& t, const fs::path& assets) {
             const glm::vec3 eye = session->camera().to_render_camera().position;
             const glm::vec3 dir = glm::normalize(target - eye);
             const std::optional<float> hit = editor::detail::march(before.sdf, eye, dir);
+            // The step places "by a click on clear ground": the ray from the eye to the target must meet the ground at the target, not
+            // something an earlier step left in the way (a box moved or a camera turned), which would be placed against instead, and its
+            // rest judged as floating. The staging's fault is named here, not read from a rest.
+            const float to_target = glm::length(target - eye);
+            const bool clear = hit.has_value() && std::abs(*hit - to_target) < 0.05f;
+            if (!s.check(clear, "clear-ground",
+                         what + (clear  ? ": the click meets the ground at its target"
+                                 : !hit ? ": the click met no surface"
+                                        : ": the click meets a surface " + fmt(to_target - *hit) + " m before the ground (an object an earlier step left in the way)"))) {
+                return std::nullopt;
+            }
             arm(item);
             click_towards(target);
             then(2);  // a frame binds it
